@@ -38,6 +38,7 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **Statistiche**: madVR (`Ctrl+J`, con azzeramento), MPC-VR e mpv, dal menu.
 - **Impostazioni dei componenti dentro l'app**: pagine native per madVR (compresa la scheda Prestazioni), MPC Video Renderer, MPV, LAV Video e LAV Audio.
 - **Schermo dei film**: si sceglie su quale schermo aprire il film.
+- **Lingue all'apertura**: traccia audio e sottotitoli scelti all'avvio di un film o di un disco, uguali con tutti i motori.
 
 ## 3. Immagine a schermo intero
 
@@ -87,12 +88,13 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 
 - **Sezioni**: Home, Film, Serie TV, Musica, Foto, Video, YouTube, Playlist, Preferiti, Diario e Rete.
 - **Home** con banner a rotazione e "Continua a guardare".
-- **Cartelle sorgenti** e volumi esterni, aggiunti e tolti dall'interfaccia; fonte predefinita della libreria (Mac o server di rete).
+- **Cartelle sorgenti** e volumi esterni, aggiunti e tolti dall'interfaccia; i file nuovi, rinominati o tolti nelle cartelle sui dischi del Mac si aggiornano da soli; fonte predefinita della libreria (Mac o server di rete).
 - **Metadati da TMDb** nella lingua dell'app: locandine, sfondi, trama, generi, cast, registi, episodi. Serve la propria chiave TMDb gratuita.
 - **Nomi dei file ripuliti** (anno, sigle da release, titoli coi punti) con una ricerca di riserva su TMDb quando il nome è incerto; anche i video aperti dal Finder prendono titolo e sfondo durante il caricamento.
 - **Correzione manuale** di titolo e copertina.
 - **Scheda del titolo**: panoramica, dettagli tecnici, recensioni e voti (TMDb, IMDb, Letterboxd, Metacritic), troupe e cast.
 - **Raccolte, filtri, ordinamenti** e **ricerca globale** su vetro.
+- **Preferiti** divisi in Film, Serie TV, Album, Brani, Video e Foto.
 - **Diario** di ciò che è stato visto, con rimozione delle voci; *Nascondi dalla libreria*, *Mostra nel Finder*, *Apri con*.
 - **Playlist** e **coda** modificabili, *Aggiungi a playlist*, *Riproduci da qui*.
 - **Rapporto della libreria**: titoli, spazio, formati e casi da controllare.
@@ -104,13 +106,15 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 
 - **Spotlight**: la sala a tutto schermo con sfondi grandi preparati in anticipo, ricerca, preferiti e cast; fonte libreria del Mac o server di rete; può aprirsi all'avvio. Usabile tutto dal telecomando.
 - **Modalità cinema**: schermata prima del film (anche con lo sfondo automatico di TMDb) e demo prima della proiezione, scelte o casuali, dalle cartelle dell'utente.
+- **Schermata in pausa**: dopo qualche secondo di pausa compare lo sfondo del film; al primo movimento torna il fotogramma. Si può spegnere.
 
 ## 9. Rete: DLNA, Jellyfin, Emby, Plex
 
 - **Ricerca automatica** dei server DLNA, Jellyfin, Emby e Plex nella rete, oppure indirizzo aggiunto a mano.
 - **Jellyfin ed Emby**: accesso con nome e password (Jellyfin anche Quick Connect), catalogo con i metadati del server, file originale o qualità ridotta convertita dal server, punto di ripresa e stato "visto" allineati.
+- **Miniature di Jellyfin**: anteprime rapide sulla barra del film preparate dal server, da accendere libreria per libreria.
 - **DLNA e Plex**: navigazione e riproduzione.
-- **Token di accesso** nel Portachiavi, mai nei registri.
+- **Token di accesso** cifrati in un archivio locale leggibile solo dall'utente, mai nei registri.
 
 ## 10. Musica
 
@@ -129,8 +133,8 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 ## 11. Foto
 
 - **Foto aperte dal Finder**: arrivano con le altre della stessa cartella, in ordine di nome, a partire da quella scelta.
-- **Visualizzatore**: zoom, rotazione, specchio, presentazione, preferiti, info, prima e ultima foto.
-- **Editor a capsula** in basso su vetro: penna, forme, testo, filtri; salva sempre una copia.
+- **Visualizzatore**: striscia delle miniature, zoom, rotazione, specchio, presentazione, preferiti, info, prima e ultima foto.
+- **Editor a capsula** in basso su vetro: luce e colore, filtri, ritaglio, penna, forme, testo; salva sempre una copia.
 - **Azioni del Mac**: condividi, copia, stampa, *Apri con*, *Mostra nel Finder*, imposta come sfondo della scrivania, luoghi in Mappe, sposta nel Cestino.
 
 ## 12. Analisi HDR e SDR
@@ -139,11 +143,11 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **Misura reale sul film**: picco e media in nit, percentili, distribuzione della luminosità, gamut oltre Rec.709 e DCI-P3.
 - **Tempo reale**, muto, da 1 a 24 misure al secondo: forma d'onda RGB, Parade RGB (i tre canali affiancati), vettorscopio, cromaticità CIE 1931, falsi colori. Anche sui Blu-ray in chiaro (si analizza il flusso del film).
 - **Fine del film** con l'analisi aperta: resta l'ultimo fotogramma, play riparte dall'inizio.
-- **Esportazione** su file.
+- **Esportazione** in HTML, PNG, CSV e JSON.
 
 ## 13. Telecomando dal telefono
 
-- **Pagina web servita dal Mac**: abbinamento con codice QR, senza installare nulla; se il telefono non si collega si può cambiare indirizzo (consigliato il nome del Mac).
+- **Pagina web servita dal Mac**: abbinamento con codice QR e PIN, senza installare nulla; se il telefono non si collega si può cambiare indirizzo (consigliato il nome del Mac).
 - **Comandi**: play, pausa, stop, salti, scan, capitoli, volume, schermo intero, frecce e OK, tastiera.
 - **Trackpad**: muove il puntatore del Mac, clicca e scorre (serve il permesso Accessibilità).
 - **Tracce** audio e sottotitoli, **libreria e coda**, Spotlight completo.
@@ -151,7 +155,7 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 
 ## 14. Dispositivi di casa
 
-- **Amplificatore via rete** (Denon, Marantz e altri via IP): volume a passi di 1 dB e mute, con limiti di sicurezza (al massimo 3 dB per comando, mai sopra −20 dB); collegato a un'uscita audio del Mac.
+- **Amplificatore via rete** (Denon, Marantz, Yamaha MusicCast, Onkyo, Integra, Pioneer, NAD, Anthem e UPnP): volume a passi di 1 dB e mute, con limiti di sicurezza (al massimo 3 dB per comando, mai sopra −20 dB); collegato a un'uscita audio del Mac.
 - **Luci WLED**: si spengono o si abbassano durante la riproduzione.
 - **Automazioni**: all'avvio, in pausa, alla ripresa, allo stop e ai titoli di coda, richiesta HTTP o messaggio MQTT (per esempio a Home Assistant).
 
@@ -160,7 +164,7 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **Trakt**: collegamento con codice, *Consigliati per te* con *Vedi tutti*, *Segna come visto* e *Non mi interessa*, invio di ciò che si finisce di guardare e dei voti.
 - **Aggiornamenti** dell'app dalle release di GitHub, con controllo all'avvio facoltativo; aggiornamento dei componenti di terze parti (yt-dlp e motore madVR/MPC-VR).
 - **Apri Cinecore all'avvio del Mac**.
-- **Chiavi e token** cifrati nel Portachiavi di macOS, mai in chiaro nei file o nei registri; le chiavi personali (TMDb, Subdl, OpenSubtitles, Spotify, TIDAL) le inserisce ogni utente.
+- **Chiavi e token** cifrati (AES) in un archivio locale leggibile solo dall'utente, mai in chiaro nei file o nei registri; le chiavi personali (TMDb, Subdl, OpenSubtitles, Spotify, TIDAL) le inserisce ogni utente.
 - **Prestazioni**: interfaccia che ridisegna solo ciò che cambia, avvio dei processi esterni senza disturbare il film, finestre del motore tenute nello Spazio dello schermo intero.
 
 ## 16. Scorciatoie da tastiera
