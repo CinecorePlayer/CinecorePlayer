@@ -36,7 +36,7 @@
 
 ### 🆕 New on the Mac: Beta 1.2
 
-- **[CineMT](https://github.com/CinecorePlayer/CineMT)**, Cinecore's own Direct3D engine for Metal, now runs madVR and MPC Video Renderer.
+- **[CineMT](https://github.com/CinecorePlayer/CineMT)**, Cinecore's own Direct3D engine for Metal, now runs madVR and MPC Video Renderer. madVR *Ultra* on a 4K film uses **about half the GPU power** of the previous engine ([measurements](#cinemt-measured)).
 - **A far smaller Windows engine:** about 55 MB to download instead of 1.4 GB, about 0.6 GB on disk instead of 1.6 GB.
 - **3D with every engine, madVR included:** both eyes for a 3D TV or projector, or one eye in 2D. Full-SBS and Full-TAB files get the right shape by themselves.
 - **Blu-ray menus** (HDMV), like on a disc player.
@@ -265,6 +265,18 @@ Same interface; these are the main differences. Smaller ones are marked in [`fea
 | Glass | Windows acrylic / DWM (also live in the music bar, Photos and menus) | **Liquid Glass** on macOS 26+, real blur on earlier versions |
 | Remote address | Also a `….local` name, no port needed | IP + port 9234 |
 
+### CineMT, measured
+
+| 4K film, 24 fps, madVR *Ultra* | GPU power, previous engine | GPU power, CineMT |
+|---|---|---|
+| HDR, full screen | 9.0 W | **4.1 W** |
+| HDR, window | 9.6 W | **5.3 W** |
+| SDR, window | 8.1 W | **3.8 W** |
+
+Average of two runs each on a MacBook Air M4 at full power, same settings, no dropped frames with either engine. CPU use also drops by about a third to a half.
+
+In **Low Power Mode**, madVR *Medium* plays a 4K HDR film full screen and *High* a 4K SDR one with no dropped frames; *High* and *Ultra* are still too heavy for 4K HDR.
+
 ---
 
 ## ⚠️ Known limitations
@@ -288,7 +300,7 @@ Same interface; these are the main differences. Smaller ones are marked in [`fea
 - The *Automatic* preset is tuned on an M4 MacBook Air: Low Power Mode limits are measured, full-power limits are estimates. Other Macs may get a level that is too cautious or too heavy; please share the `[preset] automatico: …` log lines
 - Apple Silicon only; not notarized (ad-hoc signed). Tested on macOS 27; the libraries are built for macOS 15, but the earlier systems have not been tried
 - madVR / MPC-VR under Wine use more energy than mpv
-- In Low Power Mode, madVR's heaviest presets can't keep up on 4K 16:9 films; the player offers MPC-VR or mpv
+- In Low Power Mode, madVR *High* and *Ultra* drop frames on 4K 16:9 HDR films (about 3–4 and 12 per second on an M4 MacBook Air), and *Automatic* can still pick *High*: choose *Medium*, MPC-VR or mpv. 4K at 60 fps is too heavy for madVR in this mode: use mpv
 - Blu-ray: BD-J (Java) menus are not supported, those discs start straight on the film. Menus, AACS and UHD were checked with test discs made for the purpose, not with commercial ones
 - YouTube: when a video starts with an advert, the player has to wait as long as the advert before YouTube lets it open
 - Live HDR scopes reach about 13–15 measurements/s instead of 24

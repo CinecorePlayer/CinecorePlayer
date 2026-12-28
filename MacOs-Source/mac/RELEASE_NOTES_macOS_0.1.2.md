@@ -15,7 +15,8 @@ Download `CinecorePlayer2026-Mac-0.1.2-arm64.dmg` below, open it and drag **Cine
 
 ### CineMT and a smaller engine
 
-- **[CineMT](https://github.com/CinecorePlayer/CineMT)** replaces the previous graphics engine for madVR and MPC Video Renderer.
+- **[CineMT](https://github.com/CinecorePlayer/CineMT)** replaces the previous graphics engine for madVR and MPC Video Renderer. With madVR *Ultra* on a 4K HDR film, full screen on a MacBook Air M4, the GPU uses **4.1 W instead of 9.0 W**, with no dropped frames; CPU use is lower too.
+- **Low Power Mode:** madVR *Medium* plays 4K HDR films with no dropped frames. *High* and *Ultra* are still too heavy for 4K HDR; if *Automatic* picks *High* and the film stutters, choose *Medium*.
 - **Wine now comes inside the app**, reduced to the parts the player needs. The first launch downloads about 55 MB instead of 1.4 GB, and the engine takes about 0.6 GB on disk instead of 1.6 GB.
 - **Faster engine setup**: creating the Windows environment no longer waits several minutes for nothing.
 
