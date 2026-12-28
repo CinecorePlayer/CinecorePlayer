@@ -1,6 +1,6 @@
 # Cinecore Player: All Features
 
-Reference versions: **Windows Beta 4.1 (0.4.1)** and **macOS Beta 1.2 (0.1.2)** (Apple Silicon Mac, macOS 15 or later), December 2026.
+Reference versions: **Windows Beta 4.1 (0.4.1)** and **macOS Beta 1.3 (0.1.3)** (Apple Silicon Mac, macOS 15 or later), December 2026.
 
 Unless a line says otherwise, a feature is on both platforms. **Windows:** and **macOS:** mark what exists on one only or works differently. Features added in Windows Beta 4.1 are marked **(4.1)**.
 
@@ -31,7 +31,7 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **The engine never changes on its own.** On battery saver, or if madVR keeps dropping frames, the player warns and offers a lighter engine, resuming from the same point. The warning has *Don't show again* and does not appear when a preset is active. **(4.1)**
 - **0 dropped frames at startup and after seeking** with all engines; madVR starts with its render queue full **(4.1)** (macOS: Components › madVR › Performance).
 - **Renderer presets (4.1)** in the right-click menu, *Video › Presets*:
-  - **Automatic** (default): picks the renderer settings for each film from the engine, the graphics card or Mac (chip, GPU cores, fan, battery, heat on macOS), the file's resolution versus its size on screen, bitrate per pixel and codec, and frame rate. The chosen level is shown in grey next to the item. **macOS:** when the film needs upscaling, power goes first to the upscaler (NGU Anti-Alias and clean-up for poor sources, NGU Sharp then NGU chroma and SuperChromaRes for good ones).
+  - **Automatic** (default): picks the renderer settings for each film from the engine, the graphics card or Mac (measured GPU power, Low Power Mode and heat on macOS), the file's resolution versus its size on screen, bitrate per pixel and codec, and frame rate. The chosen level is shown in grey next to the item. **macOS:** with madVR it calibrates itself on the Mac it runs on, with a short GPU test and then GPU use and dropped frames during the films, until it has enough samples; it always chooses for the full screen and steps down by itself if frames are dropped. When the film needs upscaling, power goes first to the upscaler (NGU Anti-Alias and clean-up for poor sources, NGU Sharp then NGU chroma and SuperChromaRes for good ones).
   - **Custom**: your own automations, like Shortcuts on the iPhone, e.g. "When the film is 4K and the PC is on battery → madVR: High", on resolution, HDR, frame rate, power source and screen.
   - **Turn off presets**: only your Settings apply.
   - Ready-made **Low, Medium, High, Ultra** and **DVD and low quality** presets for each renderer, editable from *Settings › Components › Presets*; new presets start every entry from "As in Settings". A preset never changes your saved Settings.
@@ -92,7 +92,7 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 
 ## 7. Library
 
-- **Sections**: Home (rotating banner and *Continue watching*), Movies, TV Series, Music, Photos, Videos, Playlists, Favourites, Diary, Network; **macOS** also YouTube. Global search.
+- **Sections**: Home (rotating banner and *Continue watching*), Movies, TV Series, Music, Photos, Videos, Playlists, Favourites, Diary, Network; **macOS** also YouTube. Global search; **macOS:** across Movies, TV Series, Music and Videos, also by director, actor and folder.
 - **Source folders** and external volumes added and removed from the interface; **Windows:** network and rclone drives handled gently; **macOS:** new, renamed and removed files in folders on the Mac's own disks show up by themselves; a default library source (the Mac or a network server).
 - **TMDb metadata** in the app's language (English, Italian, Spanish): posters, backdrops, plots, genres, cast, directors, episodes. Changing language updates the cards without losing covers or manual fixes. Requires your own free TMDb key.
 - **Manual *Fix title and cover***: title, year, TMDb search, poster from those available or from your own file.

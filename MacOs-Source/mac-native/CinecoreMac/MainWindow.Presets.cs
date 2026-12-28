@@ -21,6 +21,10 @@ public sealed partial class MainWindow
     private string? _announcedPresetId;
     /// <summary>Cosa ha scelto Automatico per il film in corso (per il menu).</summary>
     private string? _autoPresetName;
+    private RenderAuto.Choice? _autoChoice;
+    private Func<RenderAuto.Choice?>? _autoCompute;
+    private bool _autoLowPower;
+    private long _autoSettleAt;
 
     [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")]
     private static extern int CGDisplayIsBuiltin(uint display);
@@ -40,7 +44,7 @@ public sealed partial class MainWindow
     /// <summary>Preset per il film che sta per partire con questo motore (null = Impostazioni normali).</summary>
     private async Task<RenderPresets.Preset?> ChoosePresetAsync(string file, string renderer)
     {
-        _autoPresetName = null;
+        _autoPresetName = null; _autoChoice = null; _autoCompute = null;
         if (_presetMode == "") return null;
         if (_presetMode != "auto" && _presetMode != "custom")
             return ManualPreset(renderer);
@@ -63,14 +67,45 @@ public sealed partial class MainWindow
         var context = new RenderPresets.Context(probe?.Width ?? 0, probe?.Height ?? 0, hdr, probe?.Fps ?? 0,
             MacPower.LowPowerMode, MacPower.OnBattery, internalScreen);
         if (_presetMode == "custom") return RenderPresets.Match(renderer, context);
-        // Automatico: l'area del video in pixel veri (quelli che il renderer disegna).
-        double scale = RenderScaling;
-        var choice = RenderAuto.Choose(renderer, context, probe, ClientSize.Width * scale, ClientSize.Height * scale);
+        // Automatico: sempre per lo schermo intero, in pixel veri. Il preset si sceglie una volta all'apertura: calcolato
+        // sulla finestra non reggeva piu' passando a schermo intero (4K HDR in risparmio energetico: Alto invece di Medio).
+        var screen = Screens.ScreenFromWindow(this);
+        double width = ClientSize.Width * RenderScaling, height = ClientSize.Height * RenderScaling;
+        if (screen != null) { width = Math.Max(width, screen.Bounds.Width); height = Math.Max(height, screen.Bounds.Height); }
+        RenderAuto.Choice? Compute() => RenderAuto.Choose(renderer, context, probe, width, height);
+        if (renderer == "madvr") await GpuCalibration.MeasureAsync(); // solo le prime volte
+        var choice = Compute();
         if (choice == null) return null;
+        _autoCompute = Compute; _autoChoice = choice; _autoLowPower = context.LowPower;
+        if (renderer == "madvr") GpuCalibration.Begin(file, context.LowPower, choice.Downscale, RenderAuto.Load(choice, context.LowPower, MacPower.ThermalState));
         Console.Error.WriteLine("[preset] automatico: " + choice.Preset.Name + " (" + renderer + ") - " + choice.Reason);
         _autoPresetName = choice.Preset.Name;
         return choice.Preset;
     }
+
+    /// <summary>
+    /// Automatico su madVR: il livello scelto perde fotogrammi su questo Mac. Scende al primo piu' leggero, riparte dallo
+    /// stesso punto e se lo ricorda (GpuCalibration). False se non c'e' niente di piu' leggero.
+    /// </summary>
+    private bool LowerAutoPreset()
+    {
+        if (_presetMode != "auto" || _renderer != "madvr" || _file is not { } file || _autoChoice is not { Budget: > 0 } current || _autoCompute is not { } compute) return false;
+        double limit = RenderAuto.Load(current, _autoLowPower, MacPower.ThermalState) * 0.97;
+        for (int i = 0; i < 16; i++, limit *= 0.88)
+        {
+            GpuCalibration.Overloaded(_autoLowPower, limit);
+            if (compute() is not { } next || SameValues(next.Preset, current.Preset)) continue;
+            if (MacPower.ThermalState == 0) GpuCalibration.MarkFailed(); // col Mac gia' caldo vale solo per adesso
+            Console.Error.WriteLine($"[preset] automatico: {current.Preset.Name} perde fotogrammi, passo a {next.Preset.Name}");
+            _announcedPresetId = null;
+            SetRenderer(_renderer, restart: true);
+            return true;
+        }
+        return false;
+    }
+
+    private static bool SameValues(RenderPresets.Preset a, RenderPresets.Preset b) =>
+        a.Values.Count == b.Values.Count && a.Values.All(v => b.Values.TryGetValue(v.Key, out var other) && other == v.Value);
 
     /// <summary>Applica il preset per il motore e lo annuncia quando cambia.</summary>
     private void ApplyPreset(RenderPresets.Preset? preset)

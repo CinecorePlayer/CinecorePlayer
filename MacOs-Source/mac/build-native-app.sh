@@ -40,7 +40,7 @@ cp "$ROOT/dist/mac-native/aacs-bridge/cinecoreaacs.so" "$STAGE/Contents/MacOS/"
 "$DOTNET" publish "-p:PathMap=$ROOT=/cinecore" "$ROOT/IntroOutroDetector/IntroOutroDetector.csproj" -c Release -r osx-arm64 \
     -p:CinecoreMacBundle=true --self-contained -o "$STAGE/Contents/MacOS/IntroOutroDetector" >/dev/null
 xcrun clang -arch arm64 -mmacosx-version-min=13.0 -fobjc-arc -dynamiclib -framework AppKit -framework QuartzCore -framework WebKit -framework MediaPlayer \
-    -Wl,-install_name,@rpath/libCinecoreGlass.dylib "$ROOT/mac/MacLiquidGlass.m" "$ROOT/mac/MacWebSession.m" "$ROOT/mac/MacNowPlaying.m" -o "$STAGE/Contents/MacOS/libCinecoreGlass.dylib"
+    -Wl,-install_name,@rpath/libCinecoreGlass.dylib "$ROOT/mac/MacLiquidGlass.m" "$ROOT/mac/MacWebSession.m" "$ROOT/mac/MacNowPlaying.m" "$ROOT/mac/MacGpuBench.m" -framework Metal -o "$STAGE/Contents/MacOS/libCinecoreGlass.dylib"
 mv "$STAGE/Contents/MacOS/Assets" "$STAGE/Contents/Resources/Assets"
 # Script del riconoscimento dei testi (lo stesso di Windows): lo trova FasterWhisperLyricsRecognitionBackend accanto all'app.
 mkdir -p "$STAGE/Contents/MacOS/LyricsSynchronization"

@@ -1,6 +1,6 @@
 ﻿# Cinecore Player per macOS: tutte le funzioni
 
-Versione di riferimento: Beta 1.2 per macOS (0.1.2), 28 dicembre 2026. Mac con Apple Silicon, macOS 15 o successivo (madVR e MPC Video Renderer lo richiedono).
+Versione di riferimento: Beta 1.3 per macOS (0.1.3), 28 dicembre 2026. Mac con Apple Silicon, macOS 15 o successivo (madVR e MPC Video Renderer lo richiedono).
 Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voce.
 
 ## 1. Cosa riproduce
@@ -27,7 +27,7 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **Presentazione esatta** con madVR e MPC-VR: ogni fotogramma esce alla sincronia verticale giusta, sullo schermo dove si trova il film, anche su schermi esterni e proiettori a 23,976 / 24 Hz.
 - **madVR parte con la coda piena**: nessun fotogramma perso all'avvio e dopo un salto (Componenti › madVR › Prestazioni). mpv parte quando il primo fotogramma è pronto.
 - **Preset dei renderer** (Video › Preset):
-  - **Automatico**: decide quanto far lavorare il renderer guardando il motore, il Mac (chip, core della GPU, presenza della ventola), risparmio energetico, batteria e calore, e il film (risoluzione rispetto alla misura a schermo, fotogrammi al secondo, qualità della sorgente dal bitrate per pixel corretto per il codec). Se il film va ingrandito la potenza va prima all'ingrandimento (NGU Anti-Alias e pulizia per le sorgenti povere, NGU Sharp e poi crominanza NGU e SuperChromaRes per quelle buone). Accanto alla voce compare il livello scelto.
+  - **Automatico**: decide quanto far lavorare il renderer guardando il motore, la potenza misurata su quel Mac, risparmio energetico e calore, e il film (risoluzione rispetto alla misura a schermo, fotogrammi al secondo, qualità della sorgente dal bitrate per pixel corretto per il codec). Se il film va ingrandito la potenza va prima all'ingrandimento (NGU Anti-Alias e pulizia per le sorgenti povere, NGU Sharp e poi crominanza NGU e SuperChromaRes per quelle buone). Accanto alla voce compare il livello scelto. Con madVR si calibra sul Mac dove gira: una breve prova della GPU prima dei primi film, poi l'uso della GPU e i fotogrammi persi durante la visione; dopo 30 minuti di campioni su almeno tre film la calibrazione diventa definitiva (separata per risparmio energetico e piena potenza). Sceglie sempre per lo schermo intero e, se il livello perde fotogrammi, passa da solo a uno più leggero ripartendo dallo stesso punto.
   - **Personalizzato**: automazioni dell'utente, come i Comandi rapidi dell'iPhone ("Quando il film è 4K e il risparmio energetico è attivo" → "Usa madVR: Alto"), su risoluzione, HDR, fotogrammi al secondo, alimentazione e schermo.
   - **Disattiva preset**: valgono solo le Impostazioni.
   - Preset pronti per ogni renderer (Basso, Medio, Alto, Ultra, "DVD e bassa qualità"), modificabili; nuovi preset in cui ogni voce parte da "Come nelle Impostazioni". Un preset non tocca mai le Impostazioni salvate. Pagina Impostazioni › Componenti › Preset.

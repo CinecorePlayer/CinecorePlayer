@@ -1330,7 +1330,9 @@ internal sealed partial class LibraryView : Control
         double gridTop = titleY + Math.Max(74, S(74));
         bool hasFolders = _category is "Movies" or "TV Series" or "Videos" or "Favourites" or "Photos" or "Music" or "WatchHistory";
         var visible = hasFolders ? CollectionItems() : new List<LibraryItem>();
-        DrawAlsoIn(ctx, new Rect(content.X, titleY, content.Width, S(34)));
+        // Sotto la barra, sopra le copertine; nella Musica accanto al selettore "Album ⌄".
+        double alsoX = _category == "Music" ? S(170) : 0;
+        DrawAlsoIn(ctx, new Rect(content.X + alsoX, gridTop - S(49), Math.Max(1, content.Width - alsoX), S(34)));
         if (_category == "WatchHistory") DrawDiaryHeader(ctx, new Rect(content.X, BarH + S(4), content.Width, S(34)));
         if (_category == "Playlists") { DrawPlaylistsPage(ctx, new Rect(content.X, gridTop, content.Width, Math.Max(1, page.Bottom - gridTop))); return; }
         if (visible.Count == 0 && (_query.Trim().Length > 0 || _filter != "All") && _items.Count > 0)

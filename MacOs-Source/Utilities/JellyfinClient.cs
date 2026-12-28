@@ -449,6 +449,33 @@ namespace CinecorePlayer2025.Utilities
             return items;
         }
 
+        /// <summary>Nomi di registi, autori e interpreti di film e serie (id dell'elemento → nomi): il catalogo non li ha e la ricerca li usa.</summary>
+        public static async Task<Dictionary<string, string>> LoadPeopleNamesAsync(Account account, CancellationToken ct)
+        {
+            string? token = TokenOf(account);
+            if (string.IsNullOrEmpty(token)) throw new UnauthorizedException();
+            const int Page = 300;
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int start = 0; ; start += Page)
+            {
+                string path = $"/Items?userId={account.UserId}&Recursive=true&IncludeItemTypes=Movie,Series&Fields=People" +
+                              $"&EnableUserData=false&EnableImages=false&SortBy=SortName&StartIndex={start}&Limit={Page}";
+                using var doc = await SendAsync(HttpMethod.Get, account.Address, path, token, null, ct).ConfigureAwait(false);
+                if (doc == null || !doc.RootElement.TryGetProperty("Items", out var page)) break;
+                int count = 0;
+                foreach (JsonElement element in page.EnumerateArray())
+                {
+                    count++;
+                    if (Text(element, "Id") is not { Length: > 0 } id || !element.TryGetProperty("People", out var people) || people.ValueKind != JsonValueKind.Array) continue;
+                    names[id] = string.Join(" ", people.EnumerateArray()
+                        .Where(p => Text(p, "Type") is "Director" or "Writer" or "Creator" or "Actor" or "GuestStar")
+                        .Select(p => Text(p, "Name")).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().Take(40));
+                }
+                if (count < Page) break;
+            }
+            return names;
+        }
+
         private static string? Text(JsonElement element, string name) =>
             element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 

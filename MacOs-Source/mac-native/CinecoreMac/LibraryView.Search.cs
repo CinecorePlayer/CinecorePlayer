@@ -41,6 +41,8 @@ internal sealed partial class LibraryView
         DispatcherTimer.RunOnce(() => { if (_searchBox != null) { _searchBox.Text = text; _searchBox.Focus(); _searchBox.CaretIndex = text.Length; } InvalidateVisual(); }, TimeSpan.FromMilliseconds(400));
     }
 
+    internal string QaSearchState => $"\"{_query}\" sezione={_category} risultati={CollectionItems().Count} anche={string.Join(", ", _alsoIn.Select(m => $"{m.Category}:{m.Count}"))}";
+
     internal void ApplyRemoteSearch(string text)
     {
         if (text.Length == 0 && !_searchOpen) return;
@@ -344,18 +346,24 @@ internal sealed partial class LibraryView
         };
     }
 
-    // Testo su cui si cerca: titolo, serie, file, anno e generi, senza accenti e in minuscolo (TextFold).
-    private static string Haystack(LibraryItem i) =>
+    /// <summary>
+    /// Testo su cui si cerca (SearchHaystack di Windows): titolo, serie, file e cartella, anno, generi, regista, interpreti,
+    /// artista e album, senza accenti e in minuscolo.
+    /// </summary>
+    internal static string Haystack(LibraryItem i) =>
         Fold(string.Join(" ", i.Title, i.SeriesTitle, i.ArtistName, i.AlbumArtist, i.AlbumTitle,
-            i.FileName ?? System.IO.Path.GetFileNameWithoutExtension(i.Path), i.Year?.ToString(CultureInfo.InvariantCulture), string.Join(" ", i.Genres)));
+            i.FileName ?? (i.IsNetwork ? "" : System.IO.Path.GetFileNameWithoutExtension(i.Path)),
+            i.IsNetwork ? "" : System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(i.Path)),
+            i.Year?.ToString(CultureInfo.InvariantCulture), string.Join(" ", i.Genres),
+            i.Director, string.Join(" ", i.Cast.Select(c => c.Name)), i.PeopleNames));
 
-    private static string[] Tokens(string query) => Fold(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    internal static string[] Tokens(string query) => Fold(query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>Minuscole senza accenti (l'app lavora senza ICU: niente Normalize, una tabella delle lettere latine).</summary>
     private static string Fold(string value)
     {
-        const string from = "àáâãäåèéêëìíîïòóôõöùúûüýÿñçÀÁÂÃÄÅÈÉÊËÌÍÎÏÒÓÔÕÖÙÚÛÜÝÑÇ’‘`´";
-        const string to = "aaaaaaeeeeiiiiooooouuuuyyncaaaaaaeeeeiiiiooooouuuuync''''";
+        const string from = "àáâãäåèéêëìíîïòóôõöùúûüýÿñçÀÁÂÃÄÅÈÉÊËÌÍÎÏÒÓÔÕÖÙÚÛÜÝÑÇ’‘`´śšşșźżžćčńňłřěęėąāăůűūőōøğıīđďťțŚŠŞȘŹŻŽĆČŃŇŁŘĚĘĖĄĀĂŮŰŪŐŌØĞĪĐĎŤȚİ";
+        const string to = "aaaaaaeeeeiiiiooooouuuuyyncaaaaaaeeeeiiiiooooouuuuync''''sssszzzccnnlreeeaaauuuooogiiddttsssszzzccnnlreeeaaauuuooogiddtti";
         var sb = new StringBuilder(value.Length);
         foreach (char c in value)
         {
@@ -365,27 +373,61 @@ internal sealed partial class LibraryView
         return sb.ToString();
     }
 
-    /// <summary>RouteGlobalSearch: dalla Home (o con una ricerca gia' globale) si va alla sezione che ha risultati.</summary>
+    private static readonly string[] GlobalSearchCategories = { "Movies", "TV Series", "Music", "Videos" };
+
+    // Testo, gruppo e titolo di ogni elemento per sezione: prepararli a ogni lettera costa, valgono qualche secondo (come Windows).
+    private readonly Dictionary<string, List<(string Hay, string Group, string Title)>> _searchIndex = new();
+    private long _searchIndexAt;
+    private string? _searchIndexSource;
+
+    private List<(string Hay, string Group, string Title)> SearchEntries(string category)
+    {
+        string? source = ActiveServer?.Key;
+        if (source != _searchIndexSource || Environment.TickCount64 - _searchIndexAt > 4000)
+        {
+            _searchIndex.Clear(); _searchIndexSource = source; _searchIndexAt = Environment.TickCount64;
+        }
+        if (_searchIndex.TryGetValue(category, out var ready)) return ready;
+        var pool = source != null
+            ? (NetworkStore.Catalog(source) ?? Array.Empty<LibraryItem>()).Where(i => i.Category == category && !HiddenLibraryStore.Contains(i.Path))
+            : LibraryStore.Items(category);
+        // Serie e album contano una volta sola.
+        return _searchIndex[category] = pool.Select(i =>
+        {
+            string title = category switch { "TV Series" => i.SeriesTitle ?? i.Title, "Music" when !string.IsNullOrWhiteSpace(i.AlbumTitle) => i.AlbumTitle!, _ => i.Title };
+            string group = category switch
+            {
+                "TV Series" => title.Trim(),
+                "Music" => string.IsNullOrWhiteSpace(i.AlbumTitle) ? i.Path : title.Trim() + "|" + (i.AlbumArtist ?? i.ArtistName),
+                _ => i.Path,
+            };
+            return (Haystack(i), group, title);
+        }).ToList();
+    }
+
+    /// <summary>RouteGlobalSearch: la ricerca copre film, serie, musica e video e porta alla sezione che ha risultati.</summary>
     private void OnQueryChanged(string text)
     {
         if (YouTubeOpen) { YouTubeQueryChanged(text); return; }
         _query = text;
         _scroll = _scrollTarget = 0;
         var tokens = Tokens(text);
-        if (tokens.Length == 0) { _alsoIn.Clear(); InvalidateVisual(); return; }
+        // Foto, Preferiti e Diario si filtrano sul posto, senza cambiare pagina.
+        if (tokens.Length == 0 || _view == "Collection" && _category is "Photos" or "Favourites" or "WatchHistory") { _alsoIn.Clear(); InvalidateVisual(); return; }
         var matches = new List<(string Category, int Count, string First)>();
-        foreach (var cat in new[] { "Movies", "TV Series" })
+        foreach (var cat in GlobalSearchCategories)
         {
-            var pool = ActiveServer is { } server ? (NetworkStore.Catalog(server.Key) ?? Array.Empty<LibraryItem>()).Where(i => i.Category == cat) : LibraryStore.Items(cat);
-            var hits = pool.Where(i => tokens.All(Haystack(i).Contains)).ToList();
-            int count = cat == "TV Series" ? hits.Select(i => i.SeriesTitle ?? i.Title).Distinct(StringComparer.CurrentCultureIgnoreCase).Count() : hits.Count;
-            if (count > 0) matches.Add((cat, count, cat == "TV Series" ? hits[0].SeriesTitle ?? hits[0].Title : hits[0].Title));
+            var groups = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+            string first = "";
+            foreach (var entry in SearchEntries(cat))
+                if (tokens.All(entry.Hay.Contains) && groups.Add(entry.Group) && first.Length == 0) first = entry.Title;
+            if (groups.Count > 0) matches.Add((cat, groups.Count, first));
         }
         // Finche' la pagina aperta ha risultati si resta li': saltare di sezione a ogni lettera disorienta.
         string? current = _view == "Collection" ? _category : null;
         string target = matches.Any(m => m.Category == current) ? current! : matches.FirstOrDefault().Category ?? current ?? "Movies";
         _alsoIn = matches.Where(m => m.Category != target).ToList();
-        if (_view != "Collection" || _category != target) { _view = "Collection"; _category = target; Reload(); }
+        if (_view != "Collection" || _category != target) { _view = "Collection"; _category = target; _filter = "All"; Reload(); }
         InvalidateVisual();
     }
 
@@ -399,7 +441,7 @@ internal sealed partial class LibraryView
         x += leadW + S(10);
         foreach (var m in _alsoIn)
         {
-            string text = (m.Category == "TV Series" ? "Serie TV" : "Film") + "   " + m.First + (m.Count > 1 ? $" (+{m.Count - 1})" : "");
+            string text = SectionName(m.Category) + "   " + m.First + (m.Count > 1 ? $" (+{m.Count - 1})" : "");
             double w = Math.Min(S(360), Measure(text, pt, DisplaySemibold));
             if (x + w > row.Right) break;
             var link = new Rect(x, row.Y, w, row.Height);
@@ -410,13 +452,15 @@ internal sealed partial class LibraryView
         }
     }
 
+    private static string SectionName(string category) => category switch { "TV Series" => "Serie TV", "Music" => "Musica", "Videos" => "Video", _ => "Film" };
+
     private bool SearchActivate(Hit hit)
     {
         switch (hit.Kind)
         {
             case "header" when hit.Key == "sort": OpenSortMenu(); return true;
             case "header" when hit.Key == "filter": OpenFilterMenu(); return true;
-            case "also-in": _view = "Collection"; _category = hit.Key; Reload(); OnQueryChanged(_query); return true;
+            case "also-in": _view = "Collection"; _category = hit.Key; _filter = "All"; Reload(); OnQueryChanged(_query); return true;
             case "search-field": EnsureSearchBox().Focus(); return true;
             case "nav" when hit.Key == "SearchOpen":
                 EnsureSearchBox();

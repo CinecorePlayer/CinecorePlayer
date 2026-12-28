@@ -115,7 +115,7 @@ internal sealed class SpotlightView : Control
     {
         string selected = Current?.Path ?? "";
         _filtered.Clear();
-        string[] tokens = Fold(_query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string[] tokens = LibraryView.Tokens(_query);
         for (int i = 0; i < _items.Count; i++)
         {
             var item = _items[i];
@@ -123,7 +123,7 @@ internal sealed class SpotlightView : Control
             if (_filterMode == 2 && item.Category != "TV Series") continue;
             if (tokens.Length > 0)
             {
-                string hay = Fold(string.Join(" ", Title(item), item.Year?.ToString() ?? "", string.Join(" ", item.Genres)));
+                string hay = LibraryView.Haystack(item); // anche regista e interpreti, come nella libreria
                 if (!tokens.All(hay.Contains)) continue;
             }
             _filtered.Add(i);
@@ -134,13 +134,6 @@ internal sealed class SpotlightView : Control
         KeepSelectionVisible();
     }
 
-    private static string Fold(string text)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (char c in text.Normalize(System.Text.NormalizationForm.FormD))
-            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark) sb.Append(char.ToLowerInvariant(c));
-        return sb.ToString();
-    }
 
     private static string Title(LibraryItem item) => item.Category == "TV Series" ? item.SeriesTitle ?? item.Title : item.Title;
 

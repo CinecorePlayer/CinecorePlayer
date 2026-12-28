@@ -2,7 +2,7 @@
 
 App nativa per Mac con Apple Silicon: film, serie, musica, foto, dischi e server di rete, con madVR, MPC Video Renderer o mpv e un motore audio proprio per la musica.
 
-Versione: **Beta 1.2 (0.1.2)**. Tutte le funzioni sono in [`FUNZIONALITA.md`](FUNZIONALITA.md), i componenti di terze parti in [`THIRD-PARTY-CREDITS.md`](THIRD-PARTY-CREDITS.md).
+Versione: **Beta 1.3 (0.1.3)**. Tutte le funzioni sono in [`FUNZIONALITA.md`](FUNZIONALITA.md), i componenti di terze parti in [`THIRD-PARTY-CREDITS.md`](THIRD-PARTY-CREDITS.md).
 
 | | |
 |---|---|

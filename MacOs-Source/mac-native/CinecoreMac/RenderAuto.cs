@@ -28,7 +28,7 @@ namespace CinecoreMac;
 /// </summary>
 internal static class RenderAuto
 {
-    internal sealed record Choice(RenderPresets.Preset Preset, string Reason);
+    internal sealed record Choice(RenderPresets.Preset Preset, string Reason, double Cost = 0, double Budget = 0, bool Downscale = false);
 
     // ---------------------------------------------------------------- qualita' della sorgente
 
@@ -69,18 +69,29 @@ internal static class RenderAuto
 
     // ---------------------------------------------------------------- quanto regge il Mac adesso
 
-    /// <summary>Budget in ms di GPU al secondo, nelle unita' del Mac delle misure a piena potenza.</summary>
-    public static double Budget(bool lowPower, bool onBattery, int thermal)
-    {
-        // Piena potenza: Ultra (858) perdeva fotogrammi, NGU massima (752) no. Risparmio energetico: Basso (444) regge,
-        // Alto (589) no; gli stati della GPU sono piu' bassi (memoria: P1/P2), quindi il limite e' ~500.
-        double budget = lowPower ? 500 : 780;
-        budget *= MacHardware.GpuScore;
-        // Mac con ventola e alimentatore: tengono la frequenza piu' a lungo dell'Air delle misure.
-        if (!lowPower && !MacHardware.Fanless) budget *= onBattery ? 1.05 : 1.15;
-        budget *= thermal switch { 1 => 0.9, 2 => 0.7, 3 => 0.5, _ => 1.0 };
-        return budget;
-    }
+    /// <summary>
+    /// Budget in ms di GPU al secondo, nelle unita' del Mac delle misure (1 di potenza = quel Mac). Quanto regge questo
+    /// Mac lo dicono la prova GPU e i film gia' visti (GpuCalibration), non il modello.
+    /// </summary>
+    public static double Budget(bool lowPower, bool downscale, int thermal) =>
+        BaseBudget(lowPower) * Power(lowPower, downscale) * ThermalShare(thermal);
+
+    // Piena potenza: Ultra (858) perdeva fotogrammi, NGU massima (752) no. Risparmio energetico: Basso (444) regge, Alto
+    // (589) no; gli stati della GPU sono piu' bassi (memoria: P1/P2), quindi il limite e' ~500.
+    private static double BaseBudget(bool lowPower) => lowPower ? 500 : 780;
+    private static double ThermalShare(int thermal) => thermal switch { 1 => 0.9, 2 => 0.7, 3 => 0.5, _ => 1.0 };
+
+    /// <summary>
+    /// Punto di partenza: la prova GPU; se non c'e' ancora (prima volta in risparmio energetico) la stima dal chip. In
+    /// risparmio energetico vale la stessa scala, perche' la differenza e' gia' nel budget dello stato.
+    /// </summary>
+    public static double StartingPower => GpuCalibration.Score is > 0 and double score ? score : MacHardware.GpuScore;
+
+    private static double Power(bool lowPower, bool downscale) => GpuCalibration.Power(lowPower, downscale, StartingPower);
+
+    /// <summary>Carico della scelta nelle unita' di potenza (1 = tutto il Mac delle misure in quello stato).</summary>
+    public static double Load(Choice choice, bool lowPower, int thermal) => choice.Budget > 0
+        ? choice.Cost / choice.Budget * Power(lowPower, choice.Downscale) * ThermalShare(thermal) : 0;
 
     // ---------------------------------------------------------------- madVR
 
@@ -97,7 +108,7 @@ internal static class RenderAuto
     {
         double srcW = c.Width > 0 ? c.Width : 3840, srcH = c.Height > 0 ? c.Height : 2160;
         double ratio = Math.Min(outW / srcW, outH / srcH);
-        double outMp = outW * outH / 1e6, srcMp = srcW * srcH / 1e6;
+        double srcMp = srcW * srcH / 1e6, outMp = srcMp * ratio * ratio; // solo l'area del film, senza bande nere
         double fps = c.Fps > 0 ? Math.Clamp(c.Fps / 24.0, 1, 2.6) : 1;
         var quality = Quality(probe);
         double basis = BasePerOutputMp * outMp;
@@ -107,9 +118,11 @@ internal static class RenderAuto
         if (ratio <= 1.0)
         {
             // Unita' del vecchio modello: 1 = risparmio energetico dell'Air a 2588x1576; piena potenza circa il doppio.
-            double[] levelCost = { 0.30, 0.60, 0.90, 1.30 };
+            // Alto e Ultra a schermo intero in risparmio energetico (28/12): 4K SDR Alto 0 persi, 4K HDR Alto ~4 al secondo,
+            // 4K HDR Medio 0. L'HDR costa di piu' (conversione dei toni prima della riduzione).
+            double[] levelCost = { 0.30, 0.60, 0.85, 1.30 };
             string[] ids = { "madvr-low", "madvr-medium", "madvr-high", "madvr-ultra" };
-            double pixels = 0.6 * (srcMp / 8.29) + 0.4 * (outMp / 4.08);
+            double pixels = (0.6 * (srcMp / 8.29) + 0.4 * (outMp / 4.08)) * (c.Hdr == true ? 1.2 : 1);
             double capacity = budget / 500.0;
             // I livelli sono misurati con Mullion. Con CineMT il 4K HDR a 60 (2940x1844) regge anche Ultra senza perdere
             // fotogrammi, dove Mullion ne perde ~26 al secondo gia' con Basso (24/12/2026). Resta un margine per il caldo;
@@ -118,8 +131,8 @@ internal static class RenderAuto
             int pick = 0;
             for (int i = levelCost.Length - 1; i >= 0; i--) if (levelCost[i] * pixels * fps <= capacity) { pick = i; break; }
             var level = RenderPresets.BuiltIn().First(p => p.Id == ids[pick]);
-            detail = $"riduzione, costo {levelCost[pick] * pixels * fps * 500:0} su {budget:0}";
-            return new Choice(Clone(level, "auto-madvr", level.Name), detail);
+            detail = $"riduzione, costo {levelCost[pick] * pixels * fps * 500:0} su {capacity * 500:0}";
+            return new Choice(Clone(level, "auto-madvr", level.Name), detail, levelCost[pick] * pixels * fps, capacity, Downscale: true);
         }
 
         var values = new Dictionary<string, string>
@@ -185,7 +198,7 @@ internal static class RenderAuto
         // Nome tradotto pezzo per pezzo (compare nel menu e nell'avviso a schermo).
         string name = upscale + (parts.Count > 0 ? " + " + string.Join(", ", parts.Select(L10n.T)) : "");
         detail = $"ingrandimento x{ratio:0.00}, sorgente {QualityLabel(quality)} ({EffectiveBitsPerPixel(probe):0.00} bpp), costo {cost:0} su {budget:0}";
-        return new Choice(new RenderPresets.Preset { Id = "auto-madvr", Name = name, Renderer = "madvr", Automatic = false, Values = values }, detail);
+        return new Choice(new RenderPresets.Preset { Id = "auto-madvr", Name = name, Renderer = "madvr", Automatic = false, Values = values }, detail, cost, budget);
     }
 
     private static string QualityLabel(SourceQuality q) => q switch { SourceQuality.VeryPoor => "molto povera", SourceQuality.Poor => "povera", _ => "buona" };
@@ -218,7 +231,8 @@ internal static class RenderAuto
     {
         double outW = Math.Max(640, outWidth), outH = Math.Max(360, outHeight);
         int thermal = MacPower.ThermalState;
-        double budget = Budget(c.LowPower, c.OnBattery, thermal);
+        bool downscale = c.Width <= 0 || Math.Min(outW / c.Width, outH / Math.Max(1, c.Height)) <= 1;
+        double budget = Budget(c.LowPower, downscale, thermal);
         string detail = "";
         var choice = renderer == "madvr" ? MadVr(c, probe, outW, outH, budget, out detail) : Light(renderer, c, probe, outW, outH, budget);
         if (choice == null) return null;

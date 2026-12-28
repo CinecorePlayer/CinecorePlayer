@@ -54,6 +54,8 @@ internal sealed class LibraryItem
     public string? SeriesId { get; set; }
     public string? Still { get; set; }
     public List<(string Name, string Role, string? Photo)> Cast { get; set; } = new();
+    /// <summary>Titoli del server: regia, autori e interpreti (solo i nomi), per la ricerca. Salvati col catalogo.</summary>
+    public string? PeopleNames { get; set; }
     /// <summary>Id TMDb dai metadati salvati (serve alla troupe).</summary>
     public int? TmdbId { get; set; }
     public double ResumeSeconds { get; set; }

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.4.1-Avalonia-Windows"><img src="https://img.shields.io/badge/Windows-Beta%204.1%20(0.4.1)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Beta 4.1"></a>
-  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.2-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.2%20(0.1.2)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.2"></a>
+  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.3-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.3%20(0.1.3)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.3"></a>
 </p>
 
 <p align="center">
@@ -34,8 +34,9 @@
 
 > **Status: beta.** Everything below works in everyday use, but it needs more testing on other GPUs, displays, audio devices and networks, and parts of the interface may still change.
 
-### 🆕 New on the Mac: Beta 1.2
+### 🆕 New on the Mac: Beta 1.2 and 1.3
 
+- **Beta 1.3 hotfix:** the *Automatic* madVR preset calibrates itself on your Mac and no longer picks a level that stutters in Low Power Mode; search covers Movies, TV Series, Music and Videos, including directors and actors.
 - **[CineMT](https://github.com/CinecorePlayer/CineMT)**, Cinecore's own Direct3D engine for Metal, now runs madVR and MPC Video Renderer, and madVR *Ultra* needs **about half the GPU power** (table below).
 - **A far smaller Windows engine:** about 55 MB to download instead of 1.4 GB, about 0.6 GB on disk instead of 1.6 GB.
 - **3D with every engine, madVR included:** both eyes for a 3D TV or projector, or one eye in 2D. Full-SBS and Full-TAB files get the right shape by themselves.
@@ -87,9 +88,9 @@ Download `CinecorePlayer2026-Beta4.1-Windows-Setup.exe` from the release tagged 
 - Administrator approval is needed for Program Files and filter registration. Some bundled third-party installers are unsigned.
 - Updates itself from GitHub, verifying the SHA-256 before installing (Beta 3 and later; older betas need one manual install).
 
-### macOS — Beta 1.2 (0.1.2)
+### macOS — Beta 1.3 (0.1.3)
 
-Download `CinecorePlayer2026-Mac-0.1.2-arm64.dmg` from the release tagged `beta-v0.1.2-Avalonia-MacOs` and move **Cinecore Player** to *Applications*. What's new is in the release notes. Each file has its SHA-256 in the release notes and in a `.sha256` file next to it; `CinecorePlayer-Mac-0.1.2-arm64.zip` is the same app, used by the built-in updater.
+Download `CinecorePlayer2026-Mac-0.1.3-arm64.dmg` from the release tagged `beta-v0.1.3-Avalonia-MacOs` and move **Cinecore Player** to *Applications*. What's new is in the release notes. Each file has its SHA-256 in the release notes and in a `.sha256` file next to it; `CinecorePlayer-Mac-0.1.3-arm64.zip` is the same app, used by the built-in updater.
 
 - **Not notarized:** the first time, right-click › *Open*, or allow it in *System Settings › Privacy & Security*.
 - Everything for mpv, music, photos, streaming and discs is inside the app.
@@ -128,10 +129,10 @@ Advanced video features depend on the renderer, the GPU and the display.
 Each engine has its own settings pages inside Cinecore (madVR, including *Performance* with the DXVA and 3DLUT trade-offs, MPC-VR, LAV, XySubFilter, mpv), so you never need the original control panels.
 
 - **Renderer presets** (right-click › *Video › Presets*):
-  - **Automatic** (default): picks the renderer settings for each film from the GPU, the file's resolution, bitrate and codec, the frame rate, the window size and Low Power Mode, and shows in grey what it chose
+  - **Automatic** (default): picks the renderer settings for each film from the GPU, the file's resolution, bitrate and codec, the frame rate, the size on screen and Low Power Mode, and shows in grey what it chose. **macOS, madVR:** it is calibrated on your own Mac, with a short GPU test and then samples from the films you watch, and steps down by itself if frames are dropped
   - **Custom**: your own automations, e.g. *"film is 4K and the PC is on battery → madVR: High"*
   - Ready-made **Low, Medium, High, Ultra** and **DVD & low quality** for madVR, MPC-VR and mpv; picking one restarts the film from the same point and never touches your saved Settings
-- **0 dropped frames at start and after seeking** with all three engines; if madVR keeps dropping frames on a GPU that's too weak, the player offers to switch to mpv or MPC-VR — never on its own
+- **0 dropped frames at start and after seeking** with all three engines; if madVR keeps dropping frames on a GPU that's too weak, the player offers to switch to mpv or MPC-VR — the engine never changes on its own
 - **Formats:** MKV, MP4, M2TS, TS, MOV, AVI, WMV, WebM and everything LAV and mpv read; YouTube and other sites through yt-dlp, with a resolution limit from 144p to 8K
 - **Refresh-rate switching** before the film starts, with exact rational rates (23.976 stays 23.976), also on projectors and external displays; restored on exit
 - **HDR:** passthrough (EDR on Mac displays), HDR→SDR with shaders or a 3DLUT, madVR HDR profiles
@@ -297,10 +298,10 @@ Same interface; these are the main differences. Smaller ones are marked in [`fea
 - The *Automatic* preset is tuned on a small set of measurements (RTX 3080): on very different GPUs it may be too cautious or too heavy. Use *Custom* or pick a preset by hand, and please share the `[preset] automatico: …` log lines
 
 **macOS**
-- The *Automatic* preset is tuned on an M4 MacBook Air: Low Power Mode limits are measured, full-power limits are estimates. Other Macs may get a level that is too cautious or too heavy; please share the `[preset] automatico: …` log lines
+- The *Automatic* preset calibrates itself on each Mac, but has only been tried on an M4 MacBook Air. During the first films the level may be too cautious or too heavy; if it stays wrong, please share the `[preset] automatico: …` and `[calibrazione] …` log lines
 - Apple Silicon only; not notarized (ad-hoc signed). Tested on macOS 27; the libraries are built for macOS 15, but the earlier systems have not been tried
 - madVR / MPC-VR under Wine use more energy than mpv
-- In Low Power Mode, madVR *High* and *Ultra* drop frames on 4K 16:9 HDR films (about 3–4 and 12 per second on an M4 MacBook Air), and *Automatic* can still pick *High*: choose *Medium*, MPC-VR or mpv. 4K at 60 fps is too heavy for madVR in this mode: use mpv
+- In Low Power Mode, madVR *High* and *Ultra* drop frames on 4K 16:9 HDR films (about 3–4 and 12 per second on an M4 MacBook Air): *Automatic* picks *Medium* there. 4K at 60 fps is too heavy for madVR in this mode: use mpv
 - Blu-ray: BD-J (Java) menus are not supported, those discs start straight on the film. Menus, AACS and UHD were checked with test discs made for the purpose, not with commercial ones
 - YouTube: when a video starts with an advert, the player has to wait as long as the advert before YouTube lets it open
 - Live HDR scopes reach about 13–15 measurements/s instead of 24

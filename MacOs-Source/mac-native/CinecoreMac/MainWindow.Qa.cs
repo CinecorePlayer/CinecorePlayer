@@ -267,6 +267,7 @@ public sealed partial class MainWindow
                         case "mix-seek": _library.TestMusicSeekBeforeMix(argument.Length > 0 ? double.Parse(argument, System.Globalization.CultureInfo.InvariantCulture) : 6); break;
                         case "cd-open": OpenAudioCd(argument); break;
                         case "lib-search": _library.TestSearch(argument); break;
+                        case "lib-search-state": Console.Error.WriteLine("[qa] ricerca " + _library.QaSearchState); break;
                         case "spot-search": _spotlight.TestSearch(argument); break;
                         case "spot-step": _spotlight.TestStep(int.Parse(argument)); break;
                         case "open-link": _web.Open(); break;

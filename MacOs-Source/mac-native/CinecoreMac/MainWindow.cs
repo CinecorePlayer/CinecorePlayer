@@ -1305,7 +1305,39 @@ public sealed partial class MainWindow : Window
     private const int StutterDrops = 30;        // fotogrammi persi...
     private const long StutterWindowMs = 10_000; // ...in 10 s di riproduzione continua
 
+    // Automatico: perdita continua anche piccola (piu' di un fotogramma al secondo), non lo strappo di un salto.
+    private const int AutoDrops = 12, AutoSeconds = 6;
+
     private void WatchMadVrStutter(int dropped)
+    {
+        if (_presetMode == "auto" && _autoChoice != null) { WatchAutoPreset(dropped); return; }
+        WatchHeavyMadVr(dropped);
+    }
+
+    private readonly System.Collections.Generic.Queue<(long Tick, int Dropped)> _autoSamples = new();
+    private int _autoToken = -1;
+
+    private void WatchAutoPreset(int dropped)
+    {
+        long now = Environment.TickCount64;
+        if (_renderer != "madvr" || !_hud.IsPlaying || !_videoReady || _library.IsVisible || _autoToken != _loadToken)
+        {
+            // Dopo l'avvio e dopo una pausa madVR perde qualche fotogramma mentre si aggancia: i primi secondi non contano.
+            _autoSamples.Clear(); _autoToken = _loadToken; _autoSettleAt = now + 4000; GpuCalibration.Interrupt(); return;
+        }
+        if (now < _autoSettleAt) return;
+        if (MacPower.LowPowerMode == _autoLowPower) GpuCalibration.Sample(dropped); // cambiato a meta' film: non vale
+        else GpuCalibration.Interrupt();
+        _autoSamples.Enqueue((now, dropped));
+        while (now - _autoSamples.Peek().Tick > StutterWindowMs) _autoSamples.Dequeue();
+        var samples = _autoSamples.ToArray();
+        int bad = samples.Zip(samples.Skip(1), (a, b) => b.Dropped > a.Dropped).Count(x => x);
+        bool overloaded = now - samples[0].Tick >= StutterWindowMs - 2000 && dropped - samples[0].Dropped >= AutoDrops && bad >= AutoSeconds;
+        if (!overloaded || !LowerAutoPreset()) { WatchHeavyMadVr(dropped); return; }
+        _autoSamples.Clear();
+    }
+
+    private void WatchHeavyMadVr(int dropped)
     {
         if (_stutterWarned || _renderer != "madvr" || !_hud.IsPlaying || !_videoReady || _library.IsVisible || _hud.RendererPromptVisible
             || _dropToken != _loadToken || MacSettings.Get("madvr-stutter-ask", "1") != "1")
