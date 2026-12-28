@@ -15,10 +15,19 @@ Download `CinecorePlayer2026-Mac-0.1.2-arm64.dmg` below, open it and drag **Cine
 
 ### CineMT and a smaller engine
 
-- **[CineMT](https://github.com/CinecorePlayer/CineMT)** replaces the previous graphics engine for madVR and MPC Video Renderer. With madVR *Ultra* on a 4K HDR film, full screen on a MacBook Air M4, the GPU uses **4.1 W instead of 9.0 W**, with no dropped frames; CPU use is lower too.
-- **Low Power Mode:** madVR *Medium* plays 4K HDR films with no dropped frames. *High* and *Ultra* are still too heavy for 4K HDR; if *Automatic* picks *High* and the film stutters, choose *Medium*.
+- **[CineMT](https://github.com/CinecorePlayer/CineMT)** replaces the previous graphics engine for madVR and MPC Video Renderer. madVR *Ultra* now needs **about half the GPU power** (table below).
 - **Wine now comes inside the app**, reduced to the parts the player needs. The first launch downloads about 55 MB instead of 1.4 GB, and the engine takes about 0.6 GB on disk instead of 1.6 GB.
 - **Faster engine setup**: creating the Windows environment no longer waits several minutes for nothing.
+
+| 4K film, 24 fps, madVR *Ultra* | Previous engine | CineMT | GPU power |
+|---|---|---|---|
+| HDR, full screen | 9.0 W | **4.1 W** | **−54%** |
+| HDR, window | 9.6 W | **5.3 W** | **−45%** |
+| SDR, window | 8.1 W | **3.8 W** | **−53%** |
+
+GPU power only, average of two runs each on a MacBook Air M4 at full power, same settings, no dropped frames with either engine. CPU use was also about 30–50% lower.
+
+**In Low Power Mode** on the same Mac, full screen at 24 fps, madVR *Medium* on 4K HDR, madVR *High* on 4K SDR and MPC Video Renderer *High* on 4K HDR play with no dropped frames. madVR *High* and *Ultra* are still too heavy for 4K HDR: if *Automatic* picks *High* and the film stutters, choose *Medium*.
 
 ### 3D and image size
 
