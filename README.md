@@ -36,11 +36,23 @@
 
 ### 🆕 New on the Mac: Beta 1.2
 
-- **[CineMT](https://github.com/CinecorePlayer/CineMT)**, Cinecore's own Direct3D engine for Metal, now runs madVR and MPC Video Renderer. madVR *Ultra* on a 4K film uses **about half the GPU power** of the previous engine ([measurements](#cinemt-measured)).
+- **[CineMT](https://github.com/CinecorePlayer/CineMT)**, Cinecore's own Direct3D engine for Metal, now runs madVR and MPC Video Renderer, and madVR *Ultra* needs **about half the GPU power** (table below).
 - **A far smaller Windows engine:** about 55 MB to download instead of 1.4 GB, about 0.6 GB on disk instead of 1.6 GB.
 - **3D with every engine, madVR included:** both eyes for a 3D TV or projector, or one eye in 2D. Full-SBS and Full-TAB files get the right shape by themselves.
 - **Blu-ray menus** (HDMV), like on a disc player.
 - **A new music mini player** on real glass, and a smarter **Automix** with an editor that explains every choice.
+
+#### ⚡ CineMT vs the previous engine
+
+| 4K film, 24 fps, madVR *Ultra* | Previous engine | CineMT | GPU power |
+|---|---|---|---|
+| HDR, full screen | 9.0 W | **4.1 W** | **−54%** |
+| HDR, window | 9.6 W | **5.3 W** | **−45%** |
+| SDR, window | 8.1 W | **3.8 W** | **−53%** |
+
+<sub>GPU power only, average of two runs each on a MacBook Air M4 at full power, same settings, no dropped frames with either engine. CPU use was also about 30–50% lower.</sub>
+
+**In Low Power Mode** on the same Mac, full screen, these play with no dropped frames: madVR *Medium* on 4K HDR, madVR *High* on 4K SDR, and MPC Video Renderer *High* on 4K HDR, all at 24 fps. Heavier settings still drop frames: see [Known limitations](#-known-limitations).
 
 ---
 
@@ -264,18 +276,6 @@ Same interface; these are the main differences. Smaller ones are marked in [`fea
 | Picture in Picture | Music mini player only | Music mini player only |
 | Glass | Windows acrylic / DWM (also live in the music bar, Photos and menus) | **Liquid Glass** on macOS 26+, real blur on earlier versions |
 | Remote address | Also a `….local` name, no port needed | IP + port 9234 |
-
-### CineMT, measured
-
-| 4K film, 24 fps, madVR *Ultra* | GPU power, previous engine | GPU power, CineMT |
-|---|---|---|
-| HDR, full screen | 9.0 W | **4.1 W** |
-| HDR, window | 9.6 W | **5.3 W** |
-| SDR, window | 8.1 W | **3.8 W** |
-
-Average of two runs each on a MacBook Air M4 at full power, same settings, no dropped frames with either engine. CPU use also drops by about a third to a half.
-
-In **Low Power Mode**, madVR *Medium* plays a 4K HDR film full screen and *High* a 4K SDR one with no dropped frames; *High* and *Ultra* are still too heavy for 4K HDR.
 
 ---
 
