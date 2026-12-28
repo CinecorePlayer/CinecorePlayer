@@ -1,6 +1,6 @@
 ﻿# Cinecore Player per macOS: tutte le funzioni
 
-Versione di riferimento: Beta 1.3 per macOS (0.1.3), 28 dicembre 2026. Mac con Apple Silicon, macOS 15 o successivo (madVR e MPC Video Renderer lo richiedono).
+Versione di riferimento: Beta 1.2 per macOS (0.1.2), 28 dicembre 2026. Mac con Apple Silicon, macOS 15 o successivo (madVR e MPC Video Renderer lo richiedono).
 Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voce.
 
 ## 1. Cosa riproduce

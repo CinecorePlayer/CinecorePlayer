@@ -1,6 +1,6 @@
 # Cinecore Player: All Features
 
-Reference versions: **Windows Beta 4.1 (0.4.1)** and **macOS Beta 1.3 (0.1.3)** (Apple Silicon Mac, macOS 15 or later), December 2026.
+Reference versions: **Windows Beta 4.1 (0.4.1)** and **macOS Beta 1.2 (0.1.2)** (Apple Silicon Mac, macOS 15 or later), December 2026.
 
 Unless a line says otherwise, a feature is on both platforms. **Windows:** and **macOS:** mark what exists on one only or works differently. Features added in Windows Beta 4.1 are marked **(4.1)**.
 
@@ -127,7 +127,7 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
   - 10- or 31-band graphic EQ or parametric EQ (frequency, gain, Q; graph editor), presets, preamp.
   - ReplayGain per track or album, crossfeed, stereo width, balance, mono, loudness compensation / dynamic AutoEQ, true-peak limiter.
 - **Gapless** (also exclusive/bit-perfect), **crossfade** (3, 6 or 10 s, skipped between tracks of the same album) and silence skipping (macOS).
-- **Automix**: beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch; on macOS also inside albums, with style and intensity (three-band EQ, filters, echo, brake, loop). **Crossfade only** style, and no club effects on soundtracks, piano and non-dance music. *Sort queue for mix* by tempo, key and energy. **macOS (0.1.3):** half and double tempo mixed in time; when a tempo mix is not safe it loops, overlaps softly or crossfades instead of cutting.
+- **Automix**: beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch; on macOS also inside albums, with style and intensity (three-band EQ, filters, echo, brake, loop). **Crossfade only** style, and no club effects on soundtracks, piano and non-dance music. *Sort queue for mix* by tempo, key and energy. **macOS (0.1.2):** half and double tempo mixed in time; when a tempo mix is not safe it loops, overlaps softly or crossfades instead of cutting.
 - **Manual mix editor**: both waveforms with beat markers, cue points, tempo and effects; **draw volume, filter and effect curves by hand** and the incoming track follows the outgoing tempo **(4.1)**. A saved transition is reused every time those two tracks play in that order. **macOS:** it shows the real Automix plan, explains every choice, and has undo and redo.
 - **Radio**: when the queue ends, similar tracks from your own library, offline.
 - **Lyrics**: LRCLIB, Genius, lyrics.ovh, synced when available; unsynced lyrics aligned to the vocals with faster-whisper (optional; on macOS from *Sync the lyrics* in the ••• menu of the bar). **(4.1)** *Tools › Genius: verify connection…* when the site asks for a check.

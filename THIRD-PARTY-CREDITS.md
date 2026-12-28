@@ -1,6 +1,6 @@
 # Cinecore Player: Third-Party Credits and Licenses
 
-Reference versions: **Windows Beta 4.1 (0.4.1)**, November 2026, and **macOS Beta 1.3 (0.1.3)**, December 2026.
+Reference versions: **Windows Beta 4.1 (0.4.1)**, November 2026, and **macOS Beta 1.2 (0.1.2)**, December 2026.
 
 Cinecore Player includes or downloads the components listed below. Each third-party component remains subject to its own license and to the terms given by its authors. The PolyForm Noncommercial 1.0.0 license applies only to Cinecore's original code; it does not replace the licenses of these components.
 

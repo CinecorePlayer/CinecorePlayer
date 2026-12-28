@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.4.1-Avalonia-Windows"><img src="https://img.shields.io/badge/Windows-Beta%204.1%20(0.4.1)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Beta 4.1"></a>
-  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.3-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.3%20(0.1.3)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.3"></a>
+  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.2-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.2%20(0.1.2)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.2"></a>
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 
 > **Status: beta.** Everything below works in everyday use, but it needs more testing on other GPUs, displays, audio devices and networks, and parts of the interface may still change.
 
-### 🆕 New on the Mac: Beta 1.3
+### 🆕 New on the Mac: Beta 1.2
 
 - **[CineMT](https://github.com/CinecorePlayer/CineMT)**, Cinecore's own Direct3D engine for Metal, now runs madVR and MPC Video Renderer.
 - **A far smaller Windows engine:** about 55 MB to download instead of 1.4 GB, about 0.6 GB on disk instead of 1.6 GB.
@@ -75,9 +75,9 @@ Download `CinecorePlayer2026-Beta4.1-Windows-Setup.exe` from the release tagged 
 - Administrator approval is needed for Program Files and filter registration. Some bundled third-party installers are unsigned.
 - Updates itself from GitHub, verifying the SHA-256 before installing (Beta 3 and later; older betas need one manual install).
 
-### macOS — Beta 1.3 (0.1.3)
+### macOS — Beta 1.2 (0.1.2)
 
-Download `CinecorePlayer2026-Mac-0.1.3-arm64.dmg` from the release tagged `beta-v0.1.3-Avalonia-MacOs` and move **Cinecore Player** to *Applications*. What's new is in the release notes. Each file has its SHA-256 in the release notes and in a `.sha256` file next to it; `CinecorePlayer-Mac-0.1.3-arm64.zip` is the same app, used by the built-in updater.
+Download `CinecorePlayer2026-Mac-0.1.2-arm64.dmg` from the release tagged `beta-v0.1.2-Avalonia-MacOs` and move **Cinecore Player** to *Applications*. What's new is in the release notes. Each file has its SHA-256 in the release notes and in a `.sha256` file next to it; `CinecorePlayer-Mac-0.1.2-arm64.zip` is the same app, used by the built-in updater.
 
 - **Not notarized:** the first time, right-click › *Open*, or allow it in *System Settings › Privacy & Security*.
 - Everything for mpv, music, photos, streaming and discs is inside the app.
@@ -160,8 +160,8 @@ The **Cinecore Audio Engine**: FFmpeg decoding, double-precision DSP, output thr
 
 - **DSP:** 10/31-band or parametric EQ with a graph editor, ReplayGain (track/album), crossfeed, stereo width, balance, mono, loudness compensation / dynamic AutoEQ, true-peak limiter
 - **Gapless** (also in exclusive mode) and **crossfade** (3/6/10 s, skipped between tracks of the same album); on macOS also silence skipping between tracks
-- **Automix:** beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch, then eased back. A **Crossfade only** style, and no club effects (echo, tape stop) on soundtracks, piano and music that isn't for dancing. *Sort queue for mix* by tempo, key and energy. **On macOS (0.1.3)** half and double tempo are mixed in time, and when a tempo mix isn't safe it loops, overlaps softly or crossfades instead of cutting
-- **Manual mix editor:** both waveforms with beat markers, cue points, tempo and effects; **draw the volume, filter and effect curves by hand**; the incoming track follows the outgoing tempo so beats stay locked. A saved transition is reused every time those two tracks play in that order. **On macOS (0.1.3)** it shows the real Automix plan and explains every choice, with undo and redo
+- **Automix:** beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch, then eased back. A **Crossfade only** style, and no club effects (echo, tape stop) on soundtracks, piano and music that isn't for dancing. *Sort queue for mix* by tempo, key and energy. **On macOS (0.1.2)** half and double tempo are mixed in time, and when a tempo mix isn't safe it loops, overlaps softly or crossfades instead of cutting
+- **Manual mix editor:** both waveforms with beat markers, cue points, tempo and effects; **draw the volume, filter and effect curves by hand**; the incoming track follows the outgoing tempo so beats stay locked. A saved transition is reused every time those two tracks play in that order. **On macOS (0.1.2)** it shows the real Automix plan and explains every choice, with undo and redo
 - **Radio:** when the queue ends, it continues with similar tracks from *your* library — offline, no external service
 - **Lyrics:** LRCLIB, Genius, lyrics.ovh; unsynced lyrics aligned to the vocals with faster-whisper. If Genius asks for a check, *Tools › Genius: verify connection…* opens a window for it, and it stays valid across restarts
 - **Library:** rotating artist banner, Continue listening, artist photos and covers (Spotify, TIDAL, Deezer), `.wpl` playlists, audio CDs via MusicBrainz

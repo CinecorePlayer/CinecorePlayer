@@ -10,7 +10,7 @@ Only the latest beta of each platform receives security fixes. The built-in upda
 | -------- | ------- | --------- |
 | Windows  | Beta 4.1 (0.4.1) | :white_check_mark: |
 | Windows  | Beta 4 (0.4.0) and earlier | :x: |
-| macOS    | Beta 1.3 (0.1.3) | :white_check_mark: |
+| macOS    | Beta 1.2 (0.1.2) | :white_check_mark: |
 | macOS    | Beta 1.1 (0.1.1) and earlier | :x: |
 
 Builds made from source with local changes are not supported.

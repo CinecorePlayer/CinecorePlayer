@@ -7,8 +7,8 @@
     <TargetFramework>net9.0</TargetFramework>
     <Nullable>enable</Nullable>
     <AssemblyName>CinecoreMac</AssemblyName>
-    <Version>0.1.3</Version>
-    <InformationalVersion>Beta 1.3</InformationalVersion>
+    <Version>0.1.2</Version>
+    <InformationalVersion>Beta 1.2</InformationalVersion>
     <RootNamespace>CinecoreMac</RootNamespace>
     <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
