@@ -34,7 +34,7 @@
 
 > **Status: beta.** Everything below works in everyday use, but it needs more testing on other GPUs, displays, audio devices and networks, and parts of the interface may still change.
 
-### 🆕 New on the Mac: Beta 1.2 and 1.3
+### 🆕 New on the Mac: Beta 1.2 and hotfix 1.3
 
 - **Beta 1.3 hotfix:** the *Automatic* madVR preset calibrates itself on your Mac and no longer picks a level that stutters in Low Power Mode; search covers Movies, TV Series, Music and Videos, including directors and actors.
 - **[CineMT](https://github.com/CinecorePlayer/CineMT)**, Cinecore's own Direct3D engine for Metal, now runs madVR and MPC Video Renderer, and madVR *Ultra* needs **about half the GPU power** (table below).
@@ -88,7 +88,7 @@ Download `CinecorePlayer2026-Beta4.1-Windows-Setup.exe` from the release tagged 
 - Administrator approval is needed for Program Files and filter registration. Some bundled third-party installers are unsigned.
 - Updates itself from GitHub, verifying the SHA-256 before installing (Beta 3 and later; older betas need one manual install).
 
-### macOS — Beta 1.3 (0.1.3)
+### macOS — Beta 1.3 (0.1.3), hotfix
 
 Download `CinecorePlayer2026-Mac-0.1.3-arm64.dmg` from the release tagged `beta-v0.1.3-Avalonia-MacOs` and move **Cinecore Player** to *Applications*. What's new is in the release notes. Each file has its SHA-256 in the release notes and in a `.sha256` file next to it; `CinecorePlayer-Mac-0.1.3-arm64.zip` is the same app, used by the built-in updater.
 

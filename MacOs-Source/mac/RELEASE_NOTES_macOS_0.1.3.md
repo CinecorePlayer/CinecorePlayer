@@ -1,6 +1,6 @@
-# Cinecore Player Beta 1.3 for macOS (0.1.3)
+# Cinecore Player Beta 1.3 for macOS (0.1.3) — Hotfix
 
-A hotfix for Beta 1.2 on **Apple Silicon**: the *Automatic* madVR preset now adapts to your own Mac, and search covers the whole library.
+**This is a hotfix** for Beta 1.2 on **Apple Silicon**: the *Automatic* madVR preset now adapts to your own Mac, and search covers the whole library.
 
 Release date: 28 December 2026.
 
