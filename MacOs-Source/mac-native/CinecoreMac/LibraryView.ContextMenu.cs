@@ -47,10 +47,11 @@ internal sealed partial class LibraryView
                 () => PlayRequested?.Invoke(item, ResumeOf(item)?.Position)));
             if (resume != null)
                 entries.Add(new MenuEntry("Riproduci dall’inizio", "play", () => PlayRequested?.Invoke(item, null)));
-            entries.Add(new MenuEntry("Altre info", "info", () =>
-            {
-                if (item.Category == "TV Series") OpenSeries(item); else OpenDetail(item);
-            }));
+            if (item.Category != "Videos")
+                entries.Add(new MenuEntry("Altre info", "info", () =>
+                {
+                    if (item.Category == "TV Series") OpenSeries(item); else OpenDetail(item);
+                }));
             if (CanEditMetadata(item)) entries.Add(new MenuEntry("Correggi titolo e copertina…", "edit", () => MetadataEditRequested?.Invoke(item)));
             entries.Add(MenuEntry.Sep());
             entries.Add(AddToPlaylistMenu(new[] { item }));
@@ -58,7 +59,7 @@ internal sealed partial class LibraryView
                 entries.Add(new MenuEntry("Rimuovi dal diario", "trash", () => RemoveFromDiary(item)));
             entries.Add(new MenuEntry(Favorites.Contains(item.Path) ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti", "star", () =>
             {
-                Favorites.Toggle(item.Path); Reload();
+                ToggleFavourite(item.Path);
             }));
             if (!item.IsNetwork) entries.Add(new MenuEntry("Mostra nel Finder", "folder", () => RevealFile(item.Path)));
             // Anche per i titoli di rete (DLNA, Jellyfin, Emby, Plex): si nascondono solo qui, il server non cambia.
@@ -71,6 +72,7 @@ internal sealed partial class LibraryView
             entries.Add(new MenuEntry("Altre info", "info", () => OpenAlbum(album.Key)));
             entries.Add(MenuEntry.Sep());
             entries.Add(AddToPlaylistMenu(album.Tracks));
+            entries.Add(AlbumFavouriteEntry(album));
             if (AlbumHideEntry(album) is { } hide) entries.Add(hide);
         }
         else if (hit.Kind == "album-play" && _album != null && int.TryParse(hit.Key, out int track) && track >= 0 && track < _album.Tracks.Count)
@@ -195,6 +197,15 @@ internal sealed partial class LibraryView
     {
         var hit = _hits.FirstOrDefault(h => h.Kind == kind && h.Item != null);
         if (hit != null) ShowItemContextMenu(hit.Bounds.Center);
+    }
+
+    // Attiva l'ultima zona di questo tipo come un clic, senza muovere il puntatore dell'utente.
+    internal string TestActivateHit(string kind)
+    {
+        var hit = _hits.LastOrDefault(h => h.Kind == kind);
+        if (hit == null) return "nessuna zona " + kind;
+        Activate(hit);
+        return "attivata " + kind + " " + hit.Key;
     }
 
     internal string TestTextMenu(string label)

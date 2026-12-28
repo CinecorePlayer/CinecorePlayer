@@ -237,7 +237,7 @@ internal sealed unsafe class MacMusicEngine : IDisposable
     // ------------------------------------------------------------------ passaggi (dissolvenza, Automix)
     private readonly Timer _control;
     private AutomixPlanner.MixPlan? _plan;
-    private string? _planFor;
+    private string? _planFor, _lateFor;
     private int _controlling;
     private int _previousCrossfade;
 
@@ -257,7 +257,11 @@ internal sealed unsafe class MacMusicEngine : IDisposable
             if (DirectMode) CheckRateSwitch(cur);
             if (s.BitPerfect) return; // bit perfect: niente dissolvenze, Automix o mix manuale (solo gapless)
             // Passaggio scelto a mano per questa coppia (Mix con il prossimo brano…): vale anche con la dissolvenza spenta.
-            if (nextPath != null && ManualMixStore.Get(cur.Path, nextPath) is { } manual && ManualMix(cur, next, nextPath, manual, s)) return;
+            if (nextPath != null && s.ManualMixEnabled && ManualMixStore.Get(cur.Path, nextPath) is { Disabled: false } manual)
+            {
+                if (!ManualMix(cur, next, nextPath, manual, s)) LateFade(cur, next, nextPath, s, "oltre il mix manuale");
+                return;
+            }
             if (s.CrossfadeSeconds > 0)
             {
                 if (next is not { Failed: false } || cur.DurationFrames <= 0 || SameAlbumInOrder(cur, next)) return;
@@ -296,6 +300,13 @@ internal sealed unsafe class MacMusicEngine : IDisposable
         if (next != null && SameAlbumInOrder(cur, next) && !(s.AutomixWithinAlbum && pa is { } e && (e.Duration - e.End > 1.0 || e.End - e.OutroStart >= 4))) return;
 
         string key = cur.Path + "\n" + nextPath;
+        // [NOI, 2026-11-25] Arrivati a meno di 30 s dalla fine prima che l'Automix decidesse (salto in avanti): niente
+        // Automix, che con poco spazio sceglieva tagli brutti; dissolvenza semplice.
+        if (_lateFor == key && endAt - pos > 75) _lateFor = null; // stessa coppia riascoltata dall'inizio
+        // Piano gia' fatto ma il punto d'inizio e' passato (salto in avanti): anche qui dissolvenza semplice.
+        if (_planFor == key && _plan is { } passed && pos > passed.Start + 3) { _lateFor = key; _plan = null; }
+        if (_lateFor == key) { LateFade(cur, next, nextPath, s, "Automix in ritardo"); return; }
+        if (_planFor != key && endAt - pos < 30) { _lateFor = key; LateFade(cur, next, nextPath, s, "Automix in ritardo"); return; }
         if (pa != null && pb != null && _planFor != key && endAt - pos < 75)
         {
             _planFor = key;
@@ -306,11 +317,14 @@ internal sealed unsafe class MacMusicEngine : IDisposable
                 VerifyPlanPhase(_plan, cur.Path, nextPath);
             }
         }
-        var plan = _planFor == key ? _plan : null;
-        if (plan != null && pos > plan.Start + 3) { _plan = null; plan = null; }
-        double entry = plan?.S0 ?? (s.AutomixTrimSilence && pb is { LeadIn: > 0.2 } ? pb.LeadIn : 0);
-        double fade = plan?.Fade ?? (pa != null ? Math.Clamp(pa.FadeSeconds + 1, 1.5, 12) : 2);
-        double start = plan?.Start ?? endAt - fade;
+        // [NOI, 2026-11-25] Automix non riuscito (nessun piano per questi due brani): dissolvenza semplice, come per il mix
+        // manuale. Senza analisi ancora pronte si aspetta (a 30 s dalla fine scatta la regola del ritardo).
+        if ((_planFor == key ? _plan : null) is not { } plan)
+        {
+            if (_planFor == key) LateFade(cur, next, nextPath, s, "Automix non riuscito");
+            return;
+        }
+        double entry = plan.S0, fade = plan.Fade, start = plan.Start;
         if (pos < start - 20) return; // il successivo si prepara 20 s prima
         if (CdBusy(cur, nextPath)) return;
         // Il brano successivo deve partire dal punto d'ingresso scelto.
@@ -325,31 +339,17 @@ internal sealed unsafe class MacMusicEngine : IDisposable
             }
             return;
         }
-        if (duration < fade * 2 + 8 && plan == null) return;
-        TransitionShape shape;
-        double fadeIn, gainDb = 0;
-        string kind;
-        if (plan != null)
+        double swapAfter = double.IsNaN(plan.Swap) ? fade / 2 : plan.Swap - plan.Start;
+        double beat = Math.Clamp(plan.Bpm > 0 ? 60 / plan.Bpm : 0.5, 0.25, 1.0);
+        var shape = new TransitionShape(plan.Style, Math.Clamp(swapAfter, 0.5, Math.Max(0.5, fade - 0.5)), Math.Clamp(beat, 0.25, 0.8))
         {
-            double swapAfter = double.IsNaN(plan.Swap) ? fade / 2 : plan.Swap - plan.Start;
-            double beat = Math.Clamp(plan.Bpm > 0 ? 60 / plan.Bpm : 0.5, 0.25, 1.0);
-            shape = new TransitionShape(plan.Style, Math.Clamp(swapAfter, 0.5, Math.Max(0.5, fade - 0.5)), Math.Clamp(beat, 0.25, 0.8))
-            {
-                TempoRatio = double.IsNaN(plan.SyncT0) || plan.Style is TransitionStyle.EchoOut or TransitionStyle.ReverbOut or TransitionStyle.PhraseCut ? 0 : plan.Ratio,
-                AllowTempoSync = s.AutomixTempoSync, TempoRelation = plan.TempoRelation, TempoReturnSeconds = plan.TempoReturnSeconds,
-                EchoSeconds = beat / 2, IncomingAtSwap = plan.IncomingAtSwap, Curves = plan.Curves,
-                CutAfterSeconds = double.IsNaN(plan.Cut) ? 0 : Math.Max(0, plan.Cut - plan.Start),
-            };
-            fadeIn = plan.FadeIn; gainDb = plan.GainDb; kind = "Automix " + plan.Kind;
-        }
-        else
-        {
-            // Senza battute in comune: un brano ritmato se ne va con il filtro che sale, uno lento con la dissolvenza.
-            var style = s.AutomixEffects && fade >= 4 && pa is { } e2 && e2.Tail.Reliable && e2.TailConfidence >= 2 && e2.End - e2.OutroStart < 4 ? TransitionStyle.FilterOut : TransitionStyle.Plain;
-            shape = new TransitionShape(style);
-            fadeIn = Math.Clamp(fade * .4, 1.5, 4);
-            kind = "Automix semplice";
-        }
+            TempoRatio = double.IsNaN(plan.SyncT0) || plan.Style is TransitionStyle.EchoOut or TransitionStyle.ReverbOut or TransitionStyle.PhraseCut ? 0 : plan.Ratio,
+            AllowTempoSync = s.AutomixTempoSync, TempoRelation = plan.TempoRelation, TempoReturnSeconds = plan.TempoReturnSeconds,
+            EchoSeconds = beat / 2, IncomingAtSwap = plan.IncomingAtSwap, Curves = plan.Curves,
+            CutAfterSeconds = double.IsNaN(plan.Cut) ? 0 : Math.Max(0, plan.Cut - plan.Start),
+        };
+        double fadeIn = plan.FadeIn, gainDb = plan.GainDb;
+        string kind = "Automix " + plan.Kind;
         long startFrame = (long)(start * Rate) - cur.StartFrame;
         // Time-stretch creato qui, fuori dal callback dell'audio (Rubber Band alloca e prepara le sue finestre).
         ITimeStretch? stretch = null;
@@ -375,10 +375,13 @@ internal sealed unsafe class MacMusicEngine : IDisposable
     /// a OutAt, per Fade secondi, con lo stile scelto nell'editor (volume, EQ, filtro, effetto). False se il punto e'
     /// gia' passato (es. dopo un salto): si torna al comportamento normale.
     /// </summary>
+
     private bool ManualMix(Track cur, Track? next, string nextPath, ManualMix mix, CinecoreAudioSettings s)
     {
         double duration = cur.DurationFrames / (double)Rate, pos = (cur.StartFrame + cur.MediaFrame) / (double)Rate;
         if (duration <= 0 || mix.OutAt >= duration) return false;
+        // [NOI, 2026-11-25] Gia' oltre il punto scelto (salto in avanti): il mix manuale non si usa e nemmeno l'Automix,
+        // alla fine del brano una dissolvenza semplice (LateFade, decisione dell'utente).
         if (pos > mix.OutAt + 2) return false;
         if (pos < mix.OutAt - 20) return true; // in attesa del punto scelto: niente automix nel frattempo
         if (CdBusy(cur, nextPath)) return true;
@@ -399,8 +402,8 @@ internal sealed unsafe class MacMusicEngine : IDisposable
         double ratio = 1;
         var pa = AutomixAnalyzer.TryGet(cur.Path);
         var pb = AutomixAnalyzer.TryGet(nextPath);
-        if (s.AutomixTempoSync && pa is { Tail.Reliable: true } && pb is { Head.Reliable: true } && Math.Abs(pa.Tail.Bpm / pb.Head.Bpm - 1) <= 0.06)
-            ratio = pa.Tail.Bpm / pb.Head.Bpm;
+        if (s.AutomixTempoSync && pa is { Tail.Reliable: true } && pb is { Head.Reliable: true } && AutomixPlanner.MatchTempo(pa.Tail.Bpm, pb.Head.Bpm) is double matched)
+            ratio = matched;
         // Velocita' del brano che finisce (scelta nel mix manuale): dall'inizio del passaggio. Il brano che entra in Auto si
         // aggancia al suo tempo effettivo; scelto a mano resta quello.
         double outSpeed = mix.OutgoingSpeed is double o && double.IsFinite(o) ? Math.Clamp(o, .5, 1.1) : 1;
@@ -416,6 +419,7 @@ internal sealed unsafe class MacMusicEngine : IDisposable
             double beatIn = pb is { Head.Reliable: true } incoming && incoming.Head.Period > 0 ? incoming.Head.Period : beat;
             var curves = TransitionCurves.Compose(mix.Volume, Math.Max(0, mix.Eq), Math.Max(0, mix.Filter), bars)
                 .ApplyFx(Math.Clamp(mix.Fx, 0, TransitionCurves.FxCount - 1), bars, beat, beatIn)
+                .WithLoop(mix.LoopBeats, beat)
                 .WithLanes(mix.Lanes, beat, beatIn);
             shape = new TransitionShape(TransitionStyle.Curves) { Curves = curves };
             fadeIn = fade;
@@ -436,7 +440,7 @@ internal sealed unsafe class MacMusicEngine : IDisposable
             if (_mix == null && ReferenceEquals(_current, cur) && ReferenceEquals(_next, next) && _nextSource == nextPath &&
                 (next.Available >= Rate * Channels / 2 || next.Eof && next.Available > 0))
             {
-                _mix = NewMix(cur, next, Math.Max((long)cur.MediaFrame, startFrame), Math.Min(fade, Math.Max(0.08, duration - mix.OutAt)), fadeIn, shape, 0, "mix manuale",
+                _mix = NewMix(cur, next, Math.Max((long)cur.MediaFrame, startFrame), Math.Min(fade, Math.Max(0.08, duration - mix.OutAt)), fadeIn, shape, mix.NoTransition ? 0 : AutomixPlanner.ManualLevelMatch(pa, pb, mix.OutAt, fade, mix.InAt, ratio, AutomixPreferences.From(s)), "mix manuale",
                     // Anche con il tempo scelto a mano il brano nuovo parte agganciato al punto scelto (sulla battuta) e lo
                     // tiene: prima con una velocita' manuale non c'era aggancio e le casse si allontanavano subito.
                     stretch != null ? mix.OutAt : double.NaN, mix.InAt, stretch);
@@ -446,6 +450,41 @@ internal sealed unsafe class MacMusicEngine : IDisposable
         if (!used) (stretch as IDisposable)?.Dispose();
         else Console.Error.WriteLine($"[musica] mix manuale a {mix.OutAt:0.00} s, il successivo entra da {mix.InAt:0.0} s per {fade:0.0} s");
         return true;
+    }
+
+    /// <summary>
+    /// [NOI, 2026-11-25] Dissolvenza semplice di ripiego quando si e' troppo avanti nel brano: oltre il punto del mix
+    /// manuale, o vicini alla fine quando l'Automix dovrebbe ancora decidere (passaggi tagliati male per mancanza di
+    /// spazio). Il successivo parte dall'inizio; 6 s alla fine del brano (senza il silenzio in coda), o subito se manca meno.
+    /// </summary>
+    private void LateFade(Track cur, Track? next, string nextPath, CinecoreAudioSettings s, string why)
+    {
+        double duration = cur.DurationFrames / (double)Rate, pos = (cur.StartFrame + cur.MediaFrame) / (double)Rate;
+        if (duration <= 0 || CdBusy(cur, nextPath)) return;
+        double endAt = s.AutomixTrimSilence && AutomixAnalyzer.TryGet(cur.Path) is { } pa ? Math.Min(duration, pa.End) : duration;
+        const double Fade = 6;
+        double start = Math.Max(pos + 0.5, endAt - Fade), length = Math.Max(0.5, Math.Min(Fade, duration - start));
+        if (pos < start - 20) return;
+        if (next == null || next.Path != nextPath || next.FramesOut > 0 || next.StartFrame != 0)
+        {
+            var prepared = StartTrack(nextPath, 0);
+            lock (_gate)
+            {
+                if (!ReferenceEquals(_current, cur) || _mix != null || _nextSource != nextPath) { DisposeTrack(prepared); return; }
+                if (_next != null && !ReferenceEquals(_next, prepared)) DisposeTrack(_next);
+                _next = prepared;
+            }
+            return;
+        }
+        bool used = false;
+        lock (_gate)
+            if (_mix == null && ReferenceEquals(_current, cur) && ReferenceEquals(_next, next) && _nextSource == nextPath && next.Available > 0)
+            {
+                _mix = NewMix(cur, next, Math.Max((long)cur.MediaFrame, (long)(start * Rate) - cur.StartFrame), length, length,
+                    new TransitionShape(TransitionStyle.Plain), 0, "dissolvenza (" + why + ")");
+                used = true;
+            }
+        if (used) Console.Error.WriteLine($"[musica] dissolvenza semplice ({why}) da {start:0.0} s per {length:0.0} s");
     }
 
     /// <summary>
@@ -741,13 +780,24 @@ internal sealed unsafe class MacMusicEngine : IDisposable
     public void Pause()
     {
         if (_fallback != null) { _fallback.Pause(); return; }
-        lock (_gate)
+        // [NOI, 2026-11-26] La pausa arriva dal thread dell'interfaccia (anche all'avvio di un film): se il motore tiene il
+        // lucchetto troppo a lungo non si resta fermi per sempre; la coda si mette in pausa lo stesso (AudioQueuePause e'
+        // sicura da qualsiasi thread) e lo stato si sistema alla prossima occasione.
+        if (!Monitor.TryEnter(_gate, 1000))
+        {
+            Console.Error.WriteLine("[musica] pausa: motore occupato da oltre 1 s, pausa della coda senza lucchetto");
+            _playing = false;
+            if (_queue != IntPtr.Zero && !NullOutput) AudioQueuePause(_queue);
+            return;
+        }
+        try
         {
             _playing = false;
             if (_queue != IntPtr.Zero && _queueRunning) QPause();
             // In pausa l'uscita torna libera (un film o un'altra app possono suonare).
             if (_exHog) { MacAudioDevices.SetHog(_exDevice, false); _exHog = false; }
         }
+        finally { Monitor.Exit(_gate); }
     }
 
     public bool IsPlaying { get { if (_fallback != null) return _fallback.IsPlaying; lock (_gate) return _playing && _current != null && !(_endOutFrame >= 0 && Played() >= _endOutFrame); } }
@@ -927,6 +977,9 @@ internal sealed unsafe class MacMusicEngine : IDisposable
             {
                 if (format.TryGetProperty("duration", out var d) && double.TryParse(d.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds))
                     track.DurationFrames = (long)(seconds * track.Rate);
+                // File senza durata nell'intestazione (registrazioni e file salvati da un flusso, FLAC/WebM/Ogg scritti su un
+                // tubo): la barra restava senza timeline e senza ricerca. Si contano i pacchetti, senza decodificarli.
+                if (track.DurationFrames <= 0) track.DurationFrames = (long)(CountedDuration(track.Path) * track.Rate);
                 var tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 void Collect(JsonElement e) { if (e.ValueKind == JsonValueKind.Object) foreach (var p in e.EnumerateObject()) tags[p.Name] = p.Value.GetString() ?? ""; }
                 if (format.TryGetProperty("tags", out var ft)) Collect(ft);
@@ -943,6 +996,18 @@ internal sealed unsafe class MacMusicEngine : IDisposable
             }
         }
         catch { }
+    }
+
+    /// <summary>Durata contata leggendo tutto il file (copia dei pacchetti, pochi centesimi di secondo); 0 per flussi e radio.</summary>
+    private static double CountedDuration(string path)
+    {
+        if (!File.Exists(path) || MacTools.Ffmpeg is not { } ffmpeg) return 0;
+        var (_, stdout, _) = ProcessLauncher.Run(ffmpeg, new[] { "-nostdin", "-v", "error", "-i", path, "-map", "0:a:0", "-c", "copy", "-f", "null", "-progress", "pipe:1", "-" }, false, 30000, CancellationToken.None);
+        double seconds = 0;
+        foreach (string line in System.Text.Encoding.UTF8.GetString(stdout).Split('\n'))
+            if (line.StartsWith("out_time_us=", StringComparison.Ordinal) && long.TryParse(line.AsSpan(12).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long us))
+                seconds = us / 1e6;
+        return Math.Max(0, seconds);
     }
 
     /// <summary>ReplayGain del brano o dell'album (Impostazioni › Cinecore Audio), con il preamp per i brani senza tag.</summary>
@@ -974,6 +1039,7 @@ internal sealed unsafe class MacMusicEngine : IDisposable
     // Solo prove: l'uscita del motore (float stereo 48 kHz) scritta su file, per cercare vuoti e salti nei passaggi.
     private static readonly System.IO.FileStream? QaDump = Environment.GetEnvironmentVariable("CINECORE_QA_MUSIC_DUMP") is { Length: > 0 } dumpPath
         ? new System.IO.FileStream(dumpPath, System.IO.FileMode.Create, System.IO.FileAccess.Write, System.IO.FileShare.Read, 1 << 16) : null;
+    private static readonly string? QaMixOnly = Environment.GetEnvironmentVariable("CINECORE_QA_MIX_ONLY");
     private static readonly bool QaTiming = Environment.GetEnvironmentVariable("CINECORE_QA_AUDIO_TIMING") == "1";
     private readonly Stopwatch _nullClock = new();
     private long _nullConsumed;
@@ -1123,8 +1189,9 @@ internal sealed unsafe class MacMusicEngine : IDisposable
         public TransitionShaper Out = null!, In = null!;
         public TransitionCurves? Curves;
         public bool Plain, Started;
-        public float GainB = 1;
+        public float GainB = 1, GainBNow = 1;
         public double CurveNorm = 1, CurveNormStep;
+        public double LoudRef = -1, LoudSum = -1;   // potenze medie (scorrevoli) del brano piu' forte da solo e della somma
         public string Kind = "";
         // A tempo: il brano nuovo deve trovarsi in SyncS0 + (posizione del vecchio - SyncT0) * MediaRatio (secondi).
         public double SyncT0 = double.NaN, SyncS0, MediaRatio = 1;
@@ -1136,6 +1203,46 @@ internal sealed unsafe class MacMusicEngine : IDisposable
     private Mix? _mix;
     private TransitionShaper? _tailShaper; private long _tailPos, _tailTotal;
     private float[] _mixA = new float[BufferFrames * Channels], _mixB = new float[BufferFrames * Channels];
+
+    /// <summary>
+    /// [NOI, 2026-11-25] Correzione di livello del brano che entra: piena fino a meta' passaggio, poi torna a 0 dB con una
+    /// curva dolce entro la fine. Prima restava fissa e a passaggio finito il brano tornava di colpo al suo livello (uno
+    /// scalino fino a 4 dB).
+    /// </summary>
+    // [NOI, 2026-11-25] Margine dei passaggi misurato sul suono vero. Prima si abbassava tutto appena la somma dei due fader
+    // superava la potenza di uno (fino a -3 dB), anche quando il brano che entra era quasi muto per i filtri (passa-alto a
+    // 9 kHz): misurato un vuoto di 5 dB nella prima meta' di "melt". Ora si abbassa solo quanto la somma suona piu' forte del
+    // piu' forte dei due brani da solo (medie scorrevoli di ~0,3 s), sempre entro -3 dB.
+    private static readonly bool QaOldNorm = Environment.GetEnvironmentVariable("CINECORE_QA_OLD_NORM") == "1";
+    private static double Power(float[] x, int n)
+    {
+        double sum = 0;
+        for (int i = 0; i < n; i++) sum += x[i] * x[i];
+        return n > 0 ? sum / n : 0;
+    }
+    private void EnergyNorm(Mix mix, double rawA, double rawB, int n, int want)
+    {
+        float g = GainBAt(mix, mix.Pos + want / 2.0);
+        double sum = 0;
+        for (int i = 0; i < n; i++) { double v = _mixA[i] + _mixB[i] * g; sum += v * v; }
+        sum /= n;
+        double reference = Math.Max(rawA, rawB * g * g);
+        double k = 1 - Math.Exp(-want / (0.3 * Rate));
+        mix.LoudRef = mix.LoudRef < 0 ? reference : mix.LoudRef + (reference - mix.LoudRef) * k;
+        mix.LoudSum = mix.LoudSum < 0 ? sum : mix.LoudSum + (sum - mix.LoudSum) * k;
+        double target = mix.LoudSum <= 1e-10 ? 1 : Math.Clamp(Math.Sqrt(mix.LoudRef / mix.LoudSum), 0.70710678, 1);
+        mix.CurveNormStep = (target - mix.CurveNorm) / want;
+    }
+
+    // Solo prove: il comportamento di prima (correzione fissa per tutto il passaggio), per misurare la differenza.
+    private static readonly bool QaFlatGain = Environment.GetEnvironmentVariable("CINECORE_QA_FLAT_GAIN") == "1";
+    private static float GainBAt(Mix mix, double frame)
+    {
+        if (mix.GainB == 1 || mix.Total <= 0 || QaFlatGain) return mix.GainB;
+        double u = Math.Clamp((frame / mix.Total - 0.5) / 0.5, 0, 1);
+        double w = 1 - u * u * (3 - 2 * u);
+        return (float)Math.Pow(mix.GainB, w);
+    }
 
     private Mix NewMix(Track a, Track b, long startFrame, double seconds, double fadeInSeconds, TransitionShape shape, double gainDb, string kind,
         double syncT0 = double.NaN, double syncS0 = 0, ITimeStretch? stretch = null)
@@ -1203,7 +1310,7 @@ internal sealed unsafe class MacMusicEngine : IDisposable
                         }
                         catch (Exception ex) { Console.Error.WriteLine("[musica] mix manuale: velocita' in uscita non disponibile: " + ex.Message); }
                     }
-                    Console.Error.WriteLine($"[musica] passaggio {mix.Kind}: {mix.Total / (double)Rate:0.0} s" + (mix.B.Stretch != null ? $", tempo {mix.B.StretchNominal:0.000}x" : ""));
+                    Console.Error.WriteLine($"[musica] passaggio {mix.Kind}: {mix.Total / (double)Rate:0.0} s" + (mix.B.Stretch != null ? $", tempo {mix.B.StretchNominal:0.000}x" : "") + (mix.GainB != 1 ? $", livello del nuovo {20 * Math.Log10(mix.GainB):+0.0;-0.0} dB" : "") + $" [dump {(QaDump?.Position ?? 0) / 8 + done}]");
                     AlignMix(mix);
                 }
                 else want = (int)Math.Min(want, until);
@@ -1225,8 +1332,13 @@ internal sealed unsafe class MacMusicEngine : IDisposable
                     mix.SilenceFrames -= silent;
                     if (silent < want) Take(mix.B, _mixB.AsSpan(silent * Channels, (want - silent) * Channels), mix.B.Gain, 1);
                 }
+                double rawA = 0, rawB = 0;
+                if (mix.Curves != null && !QaOldNorm) { rawA = Power(_mixA, n); rawB = Power(_mixB, n); }
                 mix.Out.Process(_mixA, n, mix.Pos, mix.Total);
                 mix.In.Process(_mixB, n, mix.Pos, mix.InTotal);
+                // Prove: CINECORE_QA_MIX_ONLY=A o B fa sentire un solo brano del passaggio (confronti sul file).
+                if (QaMixOnly == "A") Array.Clear(_mixB, 0, n); else if (QaMixOnly == "B") Array.Clear(_mixA, 0, n);
+                if (mix.Curves != null && !QaOldNorm && want > 0) EnergyNorm(mix, rawA, rawB, n, want);
                 for (int f = 0; f < want; f++)
                 {
                     double frame = mix.Pos + f;
@@ -1236,6 +1348,11 @@ internal sealed unsafe class MacMusicEngine : IDisposable
                         double ga = Math.Cos(Math.Min(1, frame / mix.Total) * Math.PI / 2), gb = Math.Sin(Math.Min(1, frame / mix.InTotal) * Math.PI / 2);
                         norm = (float)(1 / Math.Max(1, Math.Sqrt(ga * ga + gb * gb)));
                     }
+                    else if (mix.Curves != null && !QaOldNorm)
+                    {
+                        norm = (float)mix.CurveNorm;
+                        mix.CurveNorm += mix.CurveNormStep;
+                    }
                     else if (mix.Curves is { } curves)
                     {
                         // Ogni 256 campioni: margine quando i due fader insieme superano la potenza di uno (max -3 dB).
@@ -1244,17 +1361,18 @@ internal sealed unsafe class MacMusicEngine : IDisposable
                         {
                             double span = Math.Min(interval, mix.Total - frame);
                             double pp = (frame + span) / mix.Total;
-                            double va = curves.OutVolumeAt(pp), vb = curves.InVolumeAt(pp) * mix.GainB;
+                            double va = curves.OutVolumeAt(pp), vb = curves.InVolumeAt(pp) * GainBAt(mix, frame + span);
                             double target = Math.Clamp(1 / Math.Sqrt(Math.Max(1, va * va + vb * vb)), 0.70710678, 1);
                             mix.CurveNormStep = (target - mix.CurveNorm) / span;
                         }
                         norm = (float)mix.CurveNorm;
                         mix.CurveNorm += mix.CurveNormStep;
                     }
+                    float gainB = (mix.Pos + f) % 64 == 0 || f == 0 ? (mix.GainBNow = GainBAt(mix, frame)) : mix.GainBNow;
                     for (int c = 0; c < Channels; c++)
                     {
                         int i = f * Channels + c;
-                        outSpan[(done + f) * Channels + c] = (_mixB[i] * mix.GainB + _mixA[i]) * norm;
+                        outSpan[(done + f) * Channels + c] = (_mixB[i] * gainB + _mixA[i]) * norm;
                     }
                 }
                 // Si sente il brano nuovo dallo scambio (o da meta' dissolvenza): titolo, posizione e coda lo seguono.
@@ -1270,7 +1388,7 @@ internal sealed unsafe class MacMusicEngine : IDisposable
                 done += want;
                 if (mix.Pos >= mix.Total)
                 {
-                    Console.Error.WriteLine($"[musica] passaggio finito ({mix.Kind})");
+                    Console.Error.WriteLine($"[musica] passaggio finito ({mix.Kind}) [dump {(QaDump?.Position ?? 0) / 8 + done}]");
                     DisposeTrack(cur);
                     _current = mix.B; _next = null; _mix = null; ResetAnalysis();
                     // Finito il passaggio il brano nuovo torna al suo tempo (curva dolce, TempoReturnSeconds).

@@ -80,16 +80,19 @@ internal sealed class HdrAnalysisView : Control
     private long _posStamp;
     private double _liveRequested = double.NaN;
     private bool _liveRequestedExact;
-    private DateTime _liveLastStart, _liveDue;
+    // [NOI, 2026-11-24] Partono da un'ora vera: con DateTime.MinValue, AddMilliseconds(-15) lanciava un'eccezione a ogni
+    // scatto del timer e con un ritmo scelto (24 fps...) il tempo reale restava per sempre su "In attesa del fotogramma".
+    private DateTime _liveLastStart = DateTime.UtcNow, _liveDue = DateTime.UtcNow;
     private long _tickPaint;
     private float _liveHoldPeak;
     private readonly List<(DateTime Stamp, float Peak, float Average)> _history = new();
     private DispatcherTimer? _timer;
     // Letto dai thread dell'analisi (le proprieta' di Avalonia vanno lette solo dal thread dell'interfaccia).
     private volatile bool _playingNow;
-    private WriteableBitmap? _waveBitmap, _chromaBitmap, _vectorBitmap, _pictureBitmap, _viewBitmap;
+    private WriteableBitmap? _waveBitmap, _paradeBitmap, _chromaBitmap, _vectorBitmap, _pictureBitmap, _viewBitmap;
     private Rect _pictureSource, _viewSource;
     private readonly int[] _wavePixels = new int[HdrAnalyzer.ScopeData.WaveColumns * HdrAnalyzer.ScopeData.WaveLevels];
+    private readonly int[] _paradePixels = new int[3 * HdrAnalyzer.ScopeData.WaveColumns * HdrAnalyzer.ScopeData.WaveLevels];
     private readonly int[] _chromaPixels = new int[HdrAnalyzer.ScopeData.ChromaSize * HdrAnalyzer.ScopeData.ChromaSize];
     private readonly int[] _vectorPixels = new int[HdrAnalyzer.ScopeData.VectorSize * HdrAnalyzer.ScopeData.VectorSize];
     private readonly byte[] _waveTone = new byte[4096];
@@ -113,6 +116,7 @@ internal sealed class HdrAnalysisView : Control
     public HdrAnalyzer.FrameStats? LiveStats => _liveStats;
     public bool Running => _running;
     public bool LiveView => _liveView;
+    internal string QaLive => $"vista={_liveView} meter={_live != null} occupato={_liveBusy} misure={_liveMeasuring} posizione={PositionProvider != null} timer={_timer?.IsEnabled} richiesta={_liveRequested:0.00}";
 
     public void Open(string path, string title, string? backdropPath)
     {
@@ -122,7 +126,7 @@ internal sealed class HdrAnalysisView : Control
         _result = null; _running = true; _progress = 0; _exportNote = null;
         _live?.StopStream();
         _live = null; _liveStats = null; _liveBusy = false; _liveRequested = double.NaN; _liveHoldPeak = 0; _history.Clear();
-        _viewBitmap = _waveBitmap = _chromaBitmap = _vectorBitmap = _pictureBitmap = null;
+        _viewBitmap = _waveBitmap = _paradeBitmap = _chromaBitmap = _vectorBitmap = _pictureBitmap = null;
         _liveView = PositionProvider != null;
         _holdFull = _liveView;
         _openedAt = DateTime.UtcNow;
@@ -319,11 +323,12 @@ internal sealed class HdrAnalysisView : Control
             switch (_liveChart)
             {
                 case 0: RenderWave(data); break;
-                case 1: RenderChroma(data); break;
-                case 2: RenderVector(data); break;
-                case 3: RenderPicture(data); break;
+                case 1: RenderWave(data); RenderParade(data); break;
+                case 2: RenderChroma(data); break;
+                case 3: RenderVector(data); break;
+                case 4: RenderPicture(data); break;
             }
-            if (_exporting) { RenderWave(data); RenderChroma(data); RenderVector(data); RenderPicture(data); }
+            if (_exporting) { RenderWave(data); RenderParade(data); RenderChroma(data); RenderVector(data); RenderPicture(data); }
         }
     }
 
@@ -381,6 +386,31 @@ internal sealed class HdrAnalysisView : Control
                 _wavePixels[(levels - 1 - level) * columns + column] = WavePixel(_waveTone[Math.Min(4095, data.WaveR[source])], _waveTone[Math.Min(4095, data.WaveG[source])], _waveTone[Math.Min(4095, data.WaveB[source])]);
         }
         Write(ref _waveBitmap, columns, levels, _wavePixels);
+    }
+
+    // Parade RGB (come negli strumenti di correzione colore): gli stessi conteggi della forma d'onda, un canale per
+    // riquadro. Mostra le dominanti (un canale piu' alto sui grigi) e il canale che satura per primo nelle alte luci.
+    private static readonly int[] ParadeInk = { 0xFF5A52, 0x4EE36A, 0x5C8DFF };
+
+    private void RenderParade(HdrAnalyzer.ScopeData data)
+    {
+        const int columns = HdrAnalyzer.ScopeData.WaveColumns, levels = HdrAnalyzer.ScopeData.WaveLevels;
+        var channels = new[] { data.WaveR, data.WaveG, data.WaveB };
+        for (int c = 0; c < 3; c++)
+        {
+            int[] counts = channels[c];
+            int ink = ParadeInk[c];
+            for (int column = 0; column < columns; column++)
+            {
+                int source = column * levels;
+                for (int level = 0; level < levels; level++, source++)
+                {
+                    int a = _waveTone[Math.Min(4095, counts[source])];
+                    _paradePixels[(levels - 1 - level) * columns * 3 + c * columns + column] = a == 0 ? 0 : (a << 24) | ink;
+                }
+            }
+        }
+        Write(ref _paradeBitmap, columns * 3, levels, _paradePixels);
     }
 
     private static int[] ChromaColors()
@@ -447,7 +477,7 @@ internal sealed class HdrAnalysisView : Control
 
     // ------------------------------------------------------------------ testo e numeri
 
-    private static string[] LiveCharts => new[] { "Forma d'onda", "Cromaticità", "Vettorscopio", "Falsi colori", "Ultimo minuto" };
+    private static string[] LiveCharts => new[] { "Forma d'onda", "Parade RGB", "Cromaticità", "Vettorscopio", "Falsi colori", "Ultimo minuto" };
     private static string[] FilmCharts => new[] { "Luminosità nel film", "Distribuzione", "Colori" };
 
     private double U(double v) => v * Math.Max(0.7, Bounds.Height / 1080);
@@ -792,6 +822,31 @@ internal sealed class HdrAnalysisView : Control
                 }
                 case 1:
                 {
+                    DrawLegendRow(ctx, new[] { ("rosso, verde e blu affiancati", 0) }, Nits(live.PeakNits) + " nit", "picco");
+                    var plot = new Rect(new Point(_vPlot.Left, _vPlot.Top), new Point(_vPlot.Right - gutter, _vPlot.Bottom - U(30)));
+                    double gap = U(14), each = (plot.Width - gap * 2) / 3;
+                    double shown = topPq * HdrAnalyzer.ScopeData.WaveLevels;
+                    string[] names = { "R", "G", "B" };
+                    for (int c = 0; c < 3; c++)
+                    {
+                        var part = new Rect(plot.Left + c * (each + gap), plot.Top, each, plot.Height);
+                        ctx.FillRectangle(B(Ink(A(8))), part);
+                        if (_paradeBitmap != null)
+                            DrawImage(ctx, _paradeBitmap, new Rect(c * HdrAnalyzer.ScopeData.WaveColumns, HdrAnalyzer.ScopeData.WaveLevels - shown, HdrAnalyzer.ScopeData.WaveColumns, shown), part);
+                        var ink = Color.FromArgb((byte)A(230), (byte)(ParadeInk[c] >> 16), (byte)(ParadeInk[c] >> 8), (byte)ParadeInk[c]);
+                        ctx.DrawText(Text(names[c], SmallPx, Semibold, ink), new Point(part.Left + (part.Width - Measure(names[c], SmallPx, Semibold)) / 2, plot.Bottom + U(8)));
+                    }
+                    DrawRightScale(ctx, plot, top, topPq, plot.Right + U(14));
+                    if (_result?.DeclaredMaxCll is int declared && declared < top)
+                    {
+                        double y = YOf(plot, declared, topPq);
+                        ctx.DrawLine(Dashed(Ink(A(150)), Math.Max(1, U(1.4))), new Point(plot.Left, y), new Point(plot.Right, y));
+                        Say(ctx, "MaxCLL", SmallPx, Regular, A(150), plot.Left + U(6), y - LineH(SmallPx) - U(2));
+                    }
+                    break;
+                }
+                case 2:
+                {
                     string beyond = live.GamutMeasured ? Share(1 - live.GamutRec709) : "—";
                     DrawLegendRow(ctx, new[] { ("Rec.709", 10), ("P3", 11), ("BT.2020", 12) }, beyond, "oltre Rec.709");
                     double height = _vPlot.Height, width = Math.Round(height * HdrAnalyzer.ScopeData.ChromaMaxX / HdrAnalyzer.ScopeData.ChromaMaxY);
@@ -799,14 +854,14 @@ internal sealed class HdrAnalysisView : Control
                     DrawChromaPlot(ctx, new Rect(_vPlot.Left + (_vPlot.Width - width) / 2, _vPlot.Top, width, height));
                     break;
                 }
-                case 2:
+                case 3:
                 {
                     DrawLegendRow(ctx, new[] { ("tinta e saturazione", 0) });
                     double d = Math.Min(_vPlot.Width, _vPlot.Height) - U(40);
                     DrawVectorPlot(ctx, new Rect(_vPlot.Left + (_vPlot.Width - d) / 2, _vPlot.Top + U(20), d, d));
                     break;
                 }
-                case 3:
+                case 4:
                     DrawLegendRow(ctx, new[] { ("fasce di luminosità", 0) });
                     DrawFalseColorPlot(ctx, _vPlot);
                     break;

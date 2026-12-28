@@ -1,4 +1,4 @@
-# italiano	inglese	spagnolo
+﻿# italiano	inglese	spagnolo
 Film	Movies	Películas
 Serie TV	TV Shows	Series
 Leggo il file…	Reading the file…	Leyendo el archivo…
@@ -771,6 +771,9 @@ NOME UTENTE	USERNAME	NOMBRE DE USUARIO
 Nascondi dalla libreria	Hide from library	Ocultar de la biblioteca
 Nascondi info	Hide info	Ocultar información
 Nascondi sottotitoli	Hide subtitles	Ocultar subtítulos
+Nativo: adatta Full-SBS e Full-TAB	Native: fit Full-SBS and Full-TAB	Nativo: ajustar Full-SBS y Full-TAB
+3D nativo: formato adattato	Native 3D: aspect ratio adjusted	3D nativo: formato ajustado
+3D nativo: formato originale	Native 3D: original aspect ratio	3D nativo: formato original
 Nativo (immagine doppia)	Native (double image)	Nativo (imagen doble)
 Nella tua libreria	In your library	En tu biblioteca
 Nero (0,1° percentile)	Black (0.1st percentile)	Negro (percentil 0,1)
@@ -827,6 +830,7 @@ Non riesco a leggere il CD	Can't read the CD	No puedo leer el CD
 Non riesco a riprendere il disco	Can't resume the disc	No puedo reanudar el disco
 Non riesco ad analizzare uno dei due brani	Can't analyse one of the two tracks	No puedo analizar una de las dos pistas
 Non riesco ad aprire il catalogo	Can't open the catalogue	No puedo abrir el catálogo
+Non riesco ad aprire questo brano	Can't open this track	No puedo abrir esta canción
 Non riesco ad aprire questo titolo	Can't open this title	No puedo abrir este título
 Non riuscito: 	Failed: 	Error: 
 Non sono riuscito a leggere i fotogrammi di questo file.	I couldn't read this file's frames.	No he podido leer los fotogramas de este archivo.
@@ -2136,3 +2140,203 @@ Controlla se c’è una versione nuova (la finestra si apre sul Mac).	Checks for
 Audio dei film	Film audio	Audio de las películas
 MaxCLL {0} nit oltre lo schermo di mastering ({1} nit)	MaxCLL {0} nits above the mastering display ({1} nits)	MaxCLL {0} nits por encima de la pantalla de masterización ({1} nits)
 quello di prima	the previous one	el anterior
+Incrocio	Crossover	Cruce
+Calda	Warm blend	Cálida
+# [2026-11-24] mix manuale: stili allineati a Spotify, nuova impaginazione
+Volume	Volume	Volumen
+Effetti	Effects	Efectos
+Looping	Looping	Bucle
+Beatmatching	Beatmatching	Beatmatching
+volume	volume	volumen
+filtra	filter	filtro
+effetti	effects	efectos
+looping	looping	bucle
+beatmatching	beatmatching	beatmatching
+Loop di 1 battito	1-beat loop	Bucle de 1 tiempo
+Loop di {0} battiti	{0}-beat loop	Bucle de {0} tiempos
+Dimezzamento del loop	Loop halving	Bucle que se reduce a la mitad
+1 battuta	1 bar	1 compás
+{0} secondi	{0} seconds	{0} segundos
+Auto	Auto	Auto
+Non disponibile	Unavailable	No disponible
+Stile del passaggio: i passaggi pronti e le tecniche da DJ. Personalizzato quando ritocchi le voci o le linee	Transition style: ready-made transitions and DJ techniques. Custom when you adjust the settings or the lines	Estilo de la transición: transiciones listas y técnicas de DJ. Personalizado cuando retocas los ajustes o las líneas
+Durata del passaggio	Transition length	Duración de la transición
+Annulla (Ctrl+Z)	Undo (Ctrl+Z)	Deshacer (Ctrl+Z)
+Niente da annullare	Nothing to undo	Nada que deshacer
+Ripeti (Ctrl+Y)	Redo (Ctrl+Y)	Rehacer (Ctrl+Y)
+Niente da ripetere	Nothing to redo	Nada que rehacer
+Volume: come si incrociano i due brani (la linea bianca)	Volume: how the two songs cross (the white line)	Volumen: cómo se cruzan las dos canciones (la línea blanca)
+EQ: quando i bassi passano da un brano all'altro (la linea gialla)	EQ: when the bass moves from one song to the other (the yellow line)	EQ: cuándo pasan los graves de una canción a la otra (la línea amarilla)
+Filtra: passa-alto e passa-basso durante il passaggio (la linea rosa)	Filter: high-pass and low-pass during the transition (the pink line)	Filtro: paso alto y paso bajo durante la transición (la línea rosa)
+Effetti da DJ sul brano che esce: eco (la linea viola), riverbero, brake, spinback…	DJ effects on the outgoing song: echo (the purple line), reverb, brake, spinback…	Efectos de DJ en la canción que sale: eco (la línea morada), reverberación, brake, spinback…
+Looping: il brano che esce ripete i primi battiti del passaggio finché l'altro non è entrato; il dimezzamento lo accorcia verso la fine	Looping: the outgoing song repeats the first beats of the transition until the other one is in; halving shortens it toward the end	Bucle: la canción que sale repite los primeros tiempos de la transición hasta que entra la otra; la reducción lo acorta hacia el final
+Beatmatching: non disponibile, le battute sono incerte o i BPM troppo diversi	Beatmatching: unavailable, the beats are uncertain or the BPMs too different	Beatmatching: no disponible, los tiempos son inciertos o los BPM demasiado distintos
+Beatmatching: porta il brano che entra al tempo di quello che esce. Spento, ognuno resta al suo tempo	Beatmatching: brings the incoming song to the tempo of the outgoing one. Off, each keeps its own tempo	Beatmatching: lleva la canción que entra al tempo de la que sale. Apagado, cada una mantiene su tempo
+Eco a metà, taglio alla fine	Half-beat echo, cut	Eco de 1/2 tiempo, corte final
+Eco a metà, sfuma alla fine	Half-beat echo, fade	Eco de 1/2 tiempo, fundido final
+Eco a tre quarti, taglio	Three-quarter echo, cut	Eco de tres cuartos, corte
+Eco a tre quarti, sfuma	Three-quarter echo, fade	Eco de tres cuartos, fundido
+Ritardo a metà, taglio alla fine	Half-beat delay, cut	Retardo de 1/2 tiempo, corte
+Riverbero al centro	Reverb from the middle	Reverberación desde el centro
+Riverbero, taglio alla fine	Reverb, cut at the end	Reverberación, corte final
+Riverbero, sfuma alla fine	Reverb, fade at the end	Reverberación, fundido final
+Taglio centrale	Center cut	Corte central
+Taglio in entrata, sfuma in uscita	Cut in, fade out	Entra en seco, sale con fundido
+Sfuma in entrata, taglio in uscita	Fade in, cut out	Entra con fundido, sale en seco
+Veloce in entrata, lenta in uscita	Fast in, slow out	Entra rápido, sale lento
+Sfuma in entrata, veloce in uscita	Fade in, fast out	Entra con fundido, sale rápido
+Sfuma in entrata e in uscita	Fade in and out	Fundido al entrar y salir
+Scambio dei bassi centrale	Bass swap in the middle	Cambio de graves en el centro
+Scambio dei bassi finale	Bass swap at the end	Cambio de graves al final
+Dissolvenza a 3 bande	3-band fade	Fundido de 3 bandas
+Scambio dei bassi iniziale	Bass swap at the start	Cambio de graves al inicio
+Taglio dei bassi rapido	Quick bass cut	Corte de graves rápido
+Taglio dei bassi lungo	Long bass cut	Corte de graves largo
+Bassi in dissolvenza	Bass fade-out	Graves que se desvanecen
+Bassi sfumati a metà	Bass faded by the middle	Graves atenuados a la mitad
+Entra passa basso, esce passa alto	Low-pass in, high-pass out	Entra paso bajo, sale paso alto
+Passa alto in entrata e in uscita	High-pass in and out	Paso alto al entrar y salir
+Passa basso in entrata e in uscita	Low-pass in and out	Paso bajo al entrar y salir
+Passa alto in uscita	High-pass out	Paso alto de salida
+Passa basso in uscita	Low-pass out	Paso bajo de salida
+Passa alto in entrata	High-pass in	Paso alto de entrada
+Passa basso in entrata	Low-pass in	Paso bajo de entrada
+Entra passa alto, esce passa basso	High-pass in, low-pass out	Entra paso alto, sale paso bajo
+Passa alto a metà in uscita	Half high-pass out	Paso alto suave de salida
+Rumore in uscita alla fine	Noise out at the end	Ruido de salida al final
+Torna alle curve del preset	Back to the preset curves	Volver a las curvas del preset
+Trascina la linea: aggiunge un punto. Gli stessi colori delle righe sotto	Drag the line to add a point. Same colors as the settings below	Arrastra la línea para añadir un punto. Los mismos colores que los ajustes de abajo
+passa-alto	high-pass	paso alto
+passa-basso	low-pass	paso bajo
+passa-alto {s}	high-pass {s}	paso alto {s}
+passa-basso {s}	low-pass {s}	paso bajo {s}
+Auto {s}	Auto {s}	Auto {s}
+In alto scegli lo stile del passaggio (quelli pronti e le tecniche da DJ) e la durata; in fondo Volume, EQ, Filtra, Effetti e Looping lo regolano voce per voce. Ogni voce ha la sua linea colorata sulle onde: trascinala per ritoccarla, il tasto destro toglie un punto.	At the top, pick the transition style (ready-made ones and DJ techniques) and the length; at the bottom, Volume, EQ, Filter, Effects and Looping adjust it one setting at a time. Each setting has its own colored line on the waveforms: drag it to adjust, right-click removes a point.	Arriba eliges el estilo de la transición (los listos y las técnicas de DJ) y la duración; abajo, Volumen, EQ, Filtro, Efectos y Bucle lo ajustan uno por uno. Cada ajuste tiene su línea de color sobre las ondas: arrástrala para retocarla, el clic derecho quita un punto.
+Tempo	Tempo	Tempo
+eq	eq	eq
+stessa tonalità	same key	misma tonalidad
+si mescolano bene	mix well	se mezclan bien
+abbastanza vicine	fairly close	bastante cercanas
+tonalità lontane	distant keys	tonalidades lejanas
+loop sul brano che esce	loop on the outgoing track	bucle en la canción que sale
+sovrapposizione breve e morbida	short, soft overlap	superposición breve y suave
+riverbero in uscita	reverb out	reverberación de salida
+fusione con filtro	filtered blend	fusión con filtro
+loop roll e drop	loop roll and drop	loop roll y drop
+frenata	brake	frenada
+gate in uscita	gate out	gate de salida
+filtro che sale	rising filter	filtro ascendente
+con loop	with loop	con bucle
+mix a tempo	beat-matched mix	mezcla a tempo
+si ripete ×	repeats ×	se repite ×
+loop	loop	bucle
+tonalità incerta	uncertain key	tonalidad incierta
+loop sull'inizio del brano che entra	loop on the start of the incoming track	bucle al inicio de la canción que entra
+entrambi pieni, poi il primo esce	both at full volume, then the first leaves	ambas a tope, luego sale la primera
+uno sale mentre l'altro scende	one rises as the other falls	una sube mientras la otra baja
+incrocio a velocità costante	steady crossfade	cruce a velocidad constante
+lento all'inizio e alla fine	slow at the start and the end	lento al principio y al final
+cambio netto a metà	clean switch halfway	cambio seco a la mitad
+il nuovo parte quando l'altro finisce	the new track starts when the other ends	la nueva empieza cuando termina la otra
+il nuovo entra di colpo, il vecchio sfuma	the new track cuts in, the old one fades	la nueva entra de golpe, la anterior se desvanece
+il nuovo sale, il vecchio si ferma di colpo	the new track rises, the old one stops dead	la nueva sube, la anterior se corta de golpe
+il nuovo arriva subito, il vecchio resta a lungo	the new track arrives fast, the old one lingers	la nueva llega enseguida, la anterior se queda
+il nuovo sale piano, il vecchio va via presto	the new track rises slowly, the old one leaves early	la nueva sube despacio, la anterior se va pronto
+i bassi seguono il volume	the bass follows the volume	los graves siguen el volumen
+i bassi passano al nuovo a metà	the bass moves to the new track halfway	los graves pasan a la nueva a la mitad
+i bassi passano al nuovo alla fine	the bass moves to the new track at the end	los graves pasan a la nueva al final
+bassi, medi e alti si scambiano uno alla volta	lows, mids and highs swap one at a time	graves, medios y agudos se cambian uno a uno
+i bassi passano al nuovo subito	the bass moves to the new track straight away	los graves pasan a la nueva enseguida
+il vecchio perde i bassi in fretta	the old track loses its bass quickly	la anterior pierde los graves rápido
+il vecchio perde i bassi piano piano	the old track loses its bass gradually	la anterior pierde los graves poco a poco
+i bassi si incrociano dolcemente	the bass lines cross gently	los graves se cruzan suavemente
+i bassi del vecchio spariscono entro metà	the old track's bass is gone by halfway	los graves de la anterior desaparecen a la mitad
+suono pieno	full sound	sonido completo
+il nuovo entra ovattato, il vecchio si fa sottile	the new track comes in muffled, the old one thins out	la nueva entra apagada, la anterior se adelgaza
+entrambi sottili durante il passaggio	both thin during the transition	ambas finas durante la transición
+entrambi ovattati durante il passaggio	both muffled during the transition	ambas apagadas durante la transición
+il vecchio si fa sottile mentre esce	the old track thins out as it leaves	la anterior se adelgaza al salir
+il vecchio si fa ovattato mentre esce	the old track gets muffled as it leaves	la anterior se apaga al salir
+il nuovo entra sottile e si riempie	the new track comes in thin and fills out	la nueva entra fina y se llena
+il nuovo entra ovattato e si apre	the new track comes in muffled and opens up	la nueva entra apagada y se abre
+il nuovo entra sottile, il vecchio si chiude	the new track comes in thin, the old one closes down	la nueva entra fina, la anterior se cierra
+il vecchio si assottiglia a metà	the old track thins out halfway	la anterior se adelgaza a la mitad
+un fruscio che sale sul finale	a rising noise at the end	un ruido que sube al final
+nessun effetto	no effect	sin efecto
+il vecchio lascia una scia di eco	the old track leaves an echo trail	la anterior deja una estela de eco
+il vecchio si scioglie in un riverbero	the old track melts into reverb	la anterior se disuelve en reverberación
+il vecchio ripete una battuta	the old track repeats one bar	la anterior repite un compás
+ripetizioni sempre più fitte	ever faster repeats	repeticiones cada vez más rápidas
+il vecchio rallenta fino a fermarsi	the old track slows to a stop	la anterior frena hasta pararse
+il vecchio gira all'indietro, come un vinile	the old track spins back like vinyl	la anterior gira hacia atrás, como un vinilo
+il vecchio si spezza a ritmo	the old track chops in rhythm	la anterior se corta a ritmo
+un suono che sale verso il nuovo	a sound rising into the new track	un sonido que sube hacia la nueva
+la tensione sale, poi il nuovo esplode	tension builds, then the new track drops	la tensión sube y luego entra la nueva
+eco da metà, poi stop netto	echo from halfway, then a hard stop	eco desde la mitad, luego corte seco
+eco da metà che si spegne	echo from halfway that fades out	eco desde la mitad que se apaga
+eco sul finale, poi stop netto	echo near the end, then a hard stop	eco al final, luego corte seco
+eco sul finale che si spegne	echo near the end that fades out	eco al final que se apaga
+ripetizioni da metà, poi stop netto	repeats from halfway, then a hard stop	repeticiones desde la mitad, luego corte seco
+riverbero nel mezzo del passaggio	reverb in the middle of the transition	reverberación en mitad de la transición
+riverbero, poi stop netto	reverb, then a hard stop	reverberación, luego corte seco
+riverbero che si spegne	reverb that fades out	reverberación que se apaga
+il brano che esce suona normale	the outgoing track plays normally	la canción que sale suena normal
+il loop si accorcia sempre di più	the loop keeps getting shorter	el bucle se acorta cada vez más
+ripete un pezzo mentre entra l'altro	repeats a slice while the other comes in	repite un fragmento mientras entra la otra
+tempi troppo diversi	tempos too far apart	tempos demasiado distintos
+il nuovo va al tempo del vecchio	the new track follows the old one's tempo	la nueva sigue el tempo de la anterior
+ognuno al suo tempo	each at its own tempo	cada una a su tempo
+scelto dall'automix	chosen by Automix	elegido por Automix
+ripete un pezzo del vecchio mentre entra il nuovo	repeats a slice of the old track while the new one comes in	repite un fragmento de la anterior mientras entra la nueva
+ripete l'inizio del nuovo finché l'altro finisce	repeats the new track's opening until the other ends	repite el inicio de la nueva hasta que termina la otra
+il nuovo va a mezzo tempo del vecchio	the new track runs at half the old one's tempo	la nueva va a mitad de tempo de la anterior
+il nuovo va a doppio tempo del vecchio	the new track runs at double the old one's tempo	la nueva va al doble de tempo de la anterior
+Ora	Now	Ahora
+Attiva dissolvenza	Turn on crossfade	Activar fundido
+Disattiva dissolvenza	Turn off crossfade	Desactivar fundido
+Attiva gapless	Turn on gapless	Activar gapless
+Disattiva gapless	Turn off gapless	Desactivar gapless
+Attiva mix manuale	Turn on manual mix	Activar mezcla manual
+Disattiva mix manuale	Turn off manual mix	Desactivar mezcla manual
+Attiva mix	Turn on mix	Activar mezcla
+Disattiva mix	Turn off mix	Desactivar mezcla
+Mix manuale disattivato	Manual mix turned off	Mezcla manual desactivada
+Riattiva il mix salvato per questo passaggio	Turn the saved mix for this transition back on	Reactiva la mezcla guardada para esta transición
+Spegne il mix salvato: il passaggio torna a quello delle impostazioni. Si riattiva da qui o dal menu della musica	Turns off the saved mix: the transition goes back to the one in Settings. Turn it back on here or from the music menu	Desactiva la mezcla guardada: la transición vuelve a la de los ajustes. Se reactiva aquí o desde el menú de música
+Editor transizione…	Transition editor…	Editor de transición…
+Schermata in pausa	Pause screen	Pantalla de pausa
+Album	Albums	Álbumes
+Aggiunto ai preferiti	Added to favourites	Añadido a favoritos
+Tolto dai preferiti	Removed from favourites	Quitado de favoritos
+Aggiungi il brano ai preferiti	Add song to favourites	Añadir la canción a favoritos
+Rimuovi il brano dai preferiti	Remove song from favourites	Quitar la canción de favoritos
+Riprendi film	Resume movie	Reanudar película
+Questa cartella è già nei Film: in Video vanno i video personali	This folder is already in Movies: Videos is for your own videos	Esta carpeta ya está en Películas: en Vídeos van tus propios vídeos
+Questa cartella è già nelle Serie TV: in Video vanno i video personali	This folder is already in TV Series: Videos is for your own videos	Esta carpeta ya está en Series: en Vídeos van tus propios vídeos
+Disco protetto: manca libaacs per leggerlo	Protected disc: libaacs is missing	Disco protegido: falta libaacs para leerlo
+Disco protetto: installa MakeMKV oppure importa il tuo KEYDB.cfg (Impostazioni › Blu-ray protetti)	Protected disc: install MakeMKV or import your KEYDB.cfg (Settings › Protected Blu-rays)	Disco protegido: instala MakeMKV o importa tu KEYDB.cfg (Ajustes › Blu-ray protegidos)
+Disco protetto: MakeMKV non riesce ad aprirlo	Protected disc: MakeMKV can't open it	Disco protegido: MakeMKV no puede abrirlo
+Disco protetto: nel tuo KEYDB.cfg non c'è la chiave di questo disco	Protected disc: your KEYDB.cfg has no key for this disc	Disco protegido: tu KEYDB.cfg no tiene la clave de este disco
+MakeMKV rilevato	MakeMKV detected	MakeMKV detectado
+MakeMKV rilevato; KEYDB.cfg di riserva	MakeMKV detected; KEYDB.cfg as fallback	MakeMKV detectado; KEYDB.cfg de reserva
+Audio all’apertura	Audio when opening	Audio al abrir
+La traccia scelta da MPV, madVR e MPC-VR quando apri un film o un disco, se c’è in quella lingua.	The track MPV, madVR and MPC-VR pick when you open a movie or a disc, if there is one in that language.	La pista que eligen MPV, madVR y MPC-VR al abrir una película o un disco, si existe en ese idioma.
+Sottotitoli all’apertura	Subtitles when opening	Subtítulos al abrir
+Con una lingua scelta si accendono quando l’audio è in un’altra lingua. Altrimenti solo i forzati.	With a language chosen they turn on when the audio is in another language. Otherwise forced only.	Con un idioma elegido se activan cuando el audio está en otro idioma. Si no, solo los forzados.
+Lingua dell’app	App language	Idioma de la app
+Originale del disco	Disc original	Original del disco
+Solo forzati	Forced only	Solo forzados
+Lingue all’apertura	Languages when opening	Idiomas al abrir
+Menu del disco come un lettore da tavolo. I dischi con menu in Java (BD-J) vanno comunque dritti al film.	Disc menus like a standalone player. Discs with Java menus (BD-J) still go straight to the movie.	Menús del disco como un reproductor de sobremesa. Los discos con menús en Java (BD-J) van igualmente directos a la película.
+Menu dei Blu-ray	Blu-ray menus	Menús de Blu-ray
+Menu del Blu-ray	Blu-ray menu	Menú del Blu-ray
+Menu pop-up	Pop-up menu	Menú emergente
+Blu-ray	Blu-ray	Blu-ray
+Parade RGB	RGB parade	Desfile RGB
+rosso, verde e blu affiancati	red, green and blue side by side	rojo, verde y azul lado a lado
+Miniature di Jellyfin	Jellyfin thumbnails	Miniaturas de Jellyfin
+Anteprime rapide sulla barra dei film del server. Il server elabora di notte tutti i film delle librerie scelte: può lavorare per molte ore e le miniature occupano spazio. Da spente le cancella.	Fast previews on the timeline of server films. The server processes every film in the chosen libraries at night: it can work for many hours and the thumbnails take up space. When turned off it deletes them.	Vistas previas rápidas en la barra de las películas del servidor. El servidor procesa de noche todas las películas de las bibliotecas elegidas: puede trabajar muchas horas y las miniaturas ocupan espacio. Al desactivarlas, las borra.
+Attive	On	Activadas
+Disattivate	Off	Desactivadas
+Serve un amministratore	Administrator required	Se requiere un administrador
+Server non raggiungibile	Server unreachable	Servidor no accesible

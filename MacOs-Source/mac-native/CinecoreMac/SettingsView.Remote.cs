@@ -37,8 +37,16 @@ internal sealed partial class SettingsView
         }
 
         // ----- Riproduzione -----
+        var trackLanguages = Languages.Where(l => AudioTrackPreference.Known(l.Code) && l.Code != "pt-br")
+            .Select(l => new RemoteChoice(l.Code, l.Code == "pt-pt" ? "Portoghese" : l.Italian)).ToArray();
+        Add("play", "Lingue all’apertura",
+            Sel("audio-track-language", "Audio", "La traccia scelta da MPV, madVR e MPC-VR quando apri un film o un disco, se c’è in quella lingua.",
+                AudioTrackPreference.AudioSetting, new[] { new RemoteChoice("", "Lingua dell’app"), new RemoteChoice("orig", "Originale del disco") }.Concat(trackLanguages).ToArray()),
+            Sel("subtitle-track-language", "Sottotitoli", "Con una lingua scelta si accendono quando l’audio è in un’altra lingua. Altrimenti solo i forzati.",
+                AudioTrackPreference.SubtitleSetting, new[] { new RemoteChoice("", "Solo forzati") }.Concat(trackLanguages).ToArray()));
         Add("play", "Altro",
             Tg("dvdMenus", "Menu dei DVD", "Come un lettore da tavolo: avvertenze, menu e contenuti speciali. Spento si va dritti al film.", MacDvdNav.Enabled),
+            Tg("blurayMenus", "Menu dei Blu-ray", "Menu del disco come un lettore da tavolo. I dischi con menu in Java (BD-J) vanno comunque dritti al film.", MacBlurayNav.Enabled),
             VideoHostClient.WineAvailable ? Sel("madvr-lowpower", "madVR in risparmio energetico",
                 "Con il Mac in risparmio energetico la GPU rallenta: madVR può andare a scatti con le impostazioni più pesanti.",
                 MacSettings.MadVrLowPower, Ch(("ask", "Chiedi"), ("light", "Profilo leggero"), ("asis", "Non chiedere"))) : null,
@@ -196,6 +204,7 @@ internal sealed partial class SettingsView
         switch (key)
         {
             case "dvdMenus": MacDvdNav.Enabled = On(); break;
+            case "blurayMenus": MacBlurayNav.Enabled = On(); break;
             case "madvr-lowpower" when value is "ask" or "light" or "asis":
                 MacSettings.MadVrLowPower = value; RendererChanged?.Invoke(MacSettings.EffectiveRenderer); break;
             case "jellyfin-quality" when int.TryParse(value, NumberStyles.Integer, inv, out int bitrate) && TranscodeChoices.Contains(bitrate):
@@ -211,6 +220,8 @@ internal sealed partial class SettingsView
             case "bitstream": if (RemoteBitstream != null) RemoteBitstream(On()); else MacSettings.Bitstream = On(); break;
             case "start-fullscreen": MacSettings.StartFullscreen = On(); break;
             case "bitstreamTrueHd": MacSettings.Set("bitstreamTrueHd", On()); break;
+            case "audio-track-language" when value is "" or "orig" || AudioTrackPreference.Known(value): AudioTrackPreference.AudioSetting = value; break;
+            case "subtitle-track-language" when value == "" || AudioTrackPreference.Known(value): AudioTrackPreference.SubtitleSetting = value; break;
             case "subtitle-language" when Languages.Any(l => l.Code == value): MacSettings.SubtitleLanguage = value; break;
             case "film-screen": MacSettings.Set("filmScreen", value); break;
             case "matchRefresh":

@@ -16,7 +16,10 @@ namespace CinecoreMac;
 /// </summary>
 internal static class ProcessLauncher
 {
-    private const string Done = "__cinecore_done__";
+    private const string Done = "__cinecore_done__", Started = "__cinecore_pid__";
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "kill")] private static extern int SendSignal(int pid, int signal);
+    /// <summary>Shell aperte finora: ognuna e' un fork dell'app (prove: scorrendo la barra non deve crescere).</summary>
+    public static int ShellsOpened;
 
     private sealed class Shell
     {
@@ -36,6 +39,7 @@ internal static class ProcessLauncher
             var psi = new ProcessStartInfo("/bin/sh", "-s") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
             var process = Process.Start(psi);
             if (process == null) return null;
+            Interlocked.Increment(ref ShellsOpened);
             process.ErrorDataReceived += (_, _) => { };
             process.BeginErrorReadLine();
             return new Shell { Process = process, Input = process.StandardInput, Output = process.StandardOutput };
@@ -63,7 +67,7 @@ internal static class ProcessLauncher
         }
         line.Append(Quote(exe));
         foreach (var a in args) line.Append(' ').Append(Quote(a));
-        line.Append(" </dev/null >").Append(Quote(outFile)).Append(" 2>").Append(Quote(errFile)).Append("; echo \"").Append(Done).Append(" $?\"");
+        line.Append(" </dev/null >").Append(Quote(outFile)).Append(" 2>").Append(Quote(errFile)).Append(" & echo \"").Append(Started).Append(" $!\"; wait $!; echo \"").Append(Done).Append(" $?\"");
 
         if (!Idle.TryTake(out var shell) || shell.Process.HasExited) shell = NewShell();
         if (shell == null) return (-1, Array.Empty<byte>(), "shell");
@@ -72,9 +76,23 @@ internal static class ProcessLauncher
         // Lettura bloccante sul thread di chi chiama: prima ReadLineAsync(...).Wait() teneva fermo un thread del pool e ne
         // chiedeva un altro per finire la lettura; con molti comandi insieme (analisi HDR) il pool si esauriva e con lui
         // tutto cio' che ne dipende. Scadenza e annullamento chiudono la shell, e la lettura torna subito.
+        // Si ferma solo il programma, non la shell: riaprirla e' un fork dell'app, e scorrendo la barra di un film di rete
+        // (anteprime annullate di continuo) l'audio scoppiettava. Se il programma non esce entro 1,5 s si chiude tutto.
         bool timedOut = false;
-        using (var timer = new Timer(_ => { timedOut = true; try { shell.Process.Kill(true); } catch { } }, null, timeoutMs, Timeout.Infinite))
-        using (ct.Register(() => { try { shell.Process.Kill(true); } catch { } }))
+        int child = 0; bool stop = false, ended = false; object gate = new();
+        Timer? force = null;
+        void Stop()
+        {
+            lock (gate)
+            {
+                if (stop || ended) return;
+                stop = true;
+                if (child > 0) SendSignal(child, 9);
+                force = new Timer(_ => { lock (gate) { if (ended) return; } try { shell.Process.Kill(true); } catch { } }, null, 1500, Timeout.Infinite);
+            }
+        }
+        using (var timer = new Timer(_ => { timedOut = true; Stop(); }, null, timeoutMs, Timeout.Infinite))
+        using (ct.Register(Stop))
         {
             try
             {
@@ -84,17 +102,25 @@ internal static class ProcessLauncher
                 {
                     string? got = shell.Output.ReadLine();
                     if (got == null) break; // la shell e' morta (o chiusa per scadenza/annullamento)
+                    if (got.StartsWith(Started, StringComparison.Ordinal))
+                    {
+                        int.TryParse(got.AsSpan(Started.Length).Trim(), out int pid);
+                        lock (gate) { child = pid; if (stop && pid > 0) SendSignal(pid, 9); }
+                        continue;
+                    }
                     if (got.StartsWith(Done, StringComparison.Ordinal))
                     {
+                        lock (gate) ended = true;
                         int.TryParse(got.AsSpan(Done.Length).Trim(), out exit);
-                        healthy = !timedOut;
+                        healthy = true;
                         break;
                     }
                 }
             }
             catch { }
         }
-        if (healthy && !ct.IsCancellationRequested) Idle.Add(shell);
+        force?.Dispose();
+        if (healthy) Idle.Add(shell);
         else { try { shell.Process.Kill(true); } catch { } try { shell.Process.Dispose(); } catch { } }
 
         byte[] stdout = Array.Empty<byte>();
@@ -104,6 +130,6 @@ internal static class ProcessLauncher
         try { File.Delete(outFile); } catch { }
         try { File.Delete(errFile); } catch { }
         ct.ThrowIfCancellationRequested();
-        return (healthy ? exit : -1, stdout, stderr);
+        return (healthy && !timedOut ? exit : -1, stdout, stderr);
     }
 }

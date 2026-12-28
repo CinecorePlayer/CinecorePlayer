@@ -22,6 +22,12 @@ namespace CinecorePlayer2025.Audio
         /// <summary>[NOI, 2026-11-22] Automazioni disegnate a mano ("out.vol", "in.filter"...: x,y,x,y...), vedi
         /// <see cref="TransitionCurves.WithLanes"/>. null = le curve dei selettori.</summary>
         public Dictionary<string, double[]>? Lanes { get; init; }
+        /// <summary>[NOI, 2026-11-24] Loop del brano che esce durante il passaggio, in battiti (0 = nessuno), vedi
+        /// <see cref="TransitionCurves.WithLoop"/>.</summary>
+        public int LoopBeats { get; init; }
+        /// <summary>[NOI, 2026-11-25] Mix tenuto ma spento (menu della musica, "Disattiva mix manuale"): il passaggio
+        /// torna a quello scelto nelle impostazioni finche' non si riattiva.</summary>
+        public bool Disabled { get; init; }
 #endif
         public bool HasStyle => Volume >= 0;
         /// <summary>"Nessuna transizione": il brano nuovo parte quando finisce il vecchio, senza sovrapposizione.</summary>

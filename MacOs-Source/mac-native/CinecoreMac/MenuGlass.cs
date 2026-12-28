@@ -91,6 +91,7 @@ internal static class MenuAmbient
             foreach (var a in new[] { "-threads", "1" }) psi.ArgumentList.Add(a);
             // Anteprime: il fotogramma chiave da cui parte il punto, senza decodificare fino al tempo esatto
             // (4K60 HEVC: 0,11 s invece di 0,75). VideoToolbox qui non aiuta: per un fotogramma pesa l'avvio.
+            if (file.StartsWith("http", StringComparison.OrdinalIgnoreCase)) foreach (var a in new[] { "-probesize", "1000000", "-analyzeduration", "0" }) psi.ArgumentList.Add(a);
             if (keyframes) foreach (var a in new[] { "-skip_frame", "nokey", "-noaccurate_seek" }) psi.ArgumentList.Add(a);
             psi.ArgumentList.Add("-ss"); psi.ArgumentList.Add(Math.Max(0, times[i]).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
             psi.ArgumentList.Add("-i"); psi.ArgumentList.Add(pathOf(file));

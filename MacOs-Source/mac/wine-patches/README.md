@@ -101,3 +101,7 @@ Precedente in dist/backups/wined3d.dll.IOSurface-prima-fence-20261119.
 ATTENZIONE MISURE: sul virtuale in risparmio energetico un singolo giro varia da 7 a 11 persi/s anche con lo STESSO DLL (prova: DLL identico
 con la sola data cambiata = 7,1-9,1). Mai concludere da una coppia: almeno 3 coppie alternate. La ricompilazione in ms-build e' sana
 (DLL ricompilato dal sorgente originale = identico al bit salvo le due date).
+
+## 0021 — schermo scelto per i giochi (spostata)
+Solo Cinecore Games: dal 04/12/2026 la patch, la sua nota e il backup dei sorgenti stanno in
+`~/Downloads/CinecoreGames/mac/wine-patches` (progetto separato). Il winemac del player non la usa.

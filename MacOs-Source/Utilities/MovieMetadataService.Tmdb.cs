@@ -882,6 +882,8 @@ namespace CinecorePlayer2025.Utilities
                 if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
                     folded.Append(c);
             normalized = folded.ToString().Normalize(System.Text.NormalizationForm.FormC);
+            // Con InvariantGlobalization la scomposizione sopra non toglie gli accenti: tabella a mano.
+            normalized = MediaNameCleaner.FoldDiacritics(normalized);
             normalized = Regex.Replace(normalized, @"[^\p{L}\p{N}]+", " ");
             normalized = Regex.Replace(normalized, @"\s+", " ").Trim();
             return normalized;

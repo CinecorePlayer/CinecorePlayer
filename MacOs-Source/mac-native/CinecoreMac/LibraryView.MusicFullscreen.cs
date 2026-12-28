@@ -529,6 +529,8 @@ internal sealed partial class LibraryView
                     var service = new MusicLyricsService(new FasterWhisperLyricsRecognitionBackend());
                     // La riga con la percentuale sopra il testo segue il riconoscimento.
                     service.SynchronizationStatusChanged += () => Dispatcher.UIThread.Post(() => { if (_musicView == 4) InvalidateVisual(); });
+                    // Testo arrivato per un brano in coda: l'Automix lo rimisura con la voce dalle righe.
+                    service.SyncedLyricsPrefetched += path => CinecorePlayer2025.Audio.AutomixAnalyzer.Forget(path);
                     _lyricsService = service;
                 }
             }
@@ -656,7 +658,7 @@ internal sealed partial class LibraryView
     }
 
     /// <summary>La copertina ridotta a side x side, in RGB 0..1.</summary>
-    private static float[]? ReadSeed(string file, int side)
+    internal static float[]? ReadSeed(string file, int side)
     {
         using var fs = File.OpenRead(file);
         using var decoded = Bitmap.DecodeToWidth(fs, side, BitmapInterpolationMode.HighQuality);
@@ -685,7 +687,7 @@ internal sealed partial class LibraryView
     /// sfocata in virgola mobile, con la luce media portata verso 0,30 perche' il testo bianco si legga. Si disegna
     /// allargata con interpolazione: niente bande.
     /// </summary>
-    private static WriteableBitmap BuildMusicBackground(float[]? seed, int side, double aspect)
+    internal static WriteableBitmap BuildMusicBackground(float[]? seed, int side, double aspect)
     {
         int cw = 40, ch = Math.Max(4, (int)Math.Round(cw / Math.Max(.2, aspect)));
         var cells = new float[cw * ch * 3];
@@ -809,6 +811,8 @@ internal sealed partial class LibraryView
     public void SetMiniPlayer(bool on)
     {
         _miniPlayer = on;
+        // La coda aperta restava attiva sotto la finestrella: prendeva i clic e il suo tasto la chiudeva invece di aprirla.
+        if (on) { _queueOpen = _queueShownOpen = false; _queueAnimStart = -1; }
         // Il mini player non e' piu' il brano a schermo intero rimpicciolito con la barra sotto (titolo e copertina
         // comparivano due volte): e' la barra stessa, a tutta finestra, su vetro.
         if (_musicView != 0 || _fsExitStart >= 0) { _musicView = 0; _fsExitStart = -1; _fsEntryStart = -1; _fsPageCache?.Dispose(); _fsPageCache = null; }

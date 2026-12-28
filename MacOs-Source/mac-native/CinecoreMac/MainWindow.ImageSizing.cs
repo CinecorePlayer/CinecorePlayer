@@ -28,13 +28,15 @@ public sealed partial class MainWindow
     private double SizingFrameAspect()
     {
         if (_cropAspect > 0) return _cropAspect;
-        if (_probe is { Width: > 0, Height: > 0 } p) return p.Width / (double)p.Height;
-        return 16 / 9.0;
+        return FrameDisplayAspect();
     }
+
+    // Formato a schermo del fotogramma: con i soli pixel un DVD (4:3 o 16:9) e un video del telefono girato erano sbagliati.
+    private double FrameDisplayAspect() => _probe is { DisplayAspect: > 0 } p ? p.DisplayAspect : 16 / 9.0;
 
     // Solo a schermo intero, con un video vero (in finestra resta "Riempi", come su Windows).
     private bool ImageSizingApplies() =>
-        _imageSizing.Mode != ImageSizingMode.Fill && _video.IsRunning && _probe?.HasVideo != false && IsFullscreen && _afterDemo == null && SizingSupported && _stereo == StereoMode.None;
+        _imageSizing.Mode != ImageSizingMode.Fill && _video.IsRunning && _probe?.HasVideo != false && IsFullscreen && _afterDemo == null && SizingSupported && _stereo == StereoMode.None && Native3D == StereoMode.None;
 
     /// <summary>Tutti i renderer: madVR riceve la destinazione ridotta dal VideoHost come MPC-VR.</summary>
     private bool SizingSupported => true;
@@ -44,7 +46,7 @@ public sealed partial class MainWindow
     private double ImageSizingTargetScale()
     {
         if (!ImageSizingApplies()) return 1;
-        if (SizingOnHold) return _sizingScale;
+        if (SizingOnHold) return _sizingAnimation?.IsEnabled == true ? _sizingTo : _sizingScale;
         double w = ClientSize.Width, h = ClientSize.Height;
         if (w < 16 || h < 16) return 1;
         double frame = SizingFrameAspect(), active = _sizingAspect?.Current ?? frame;
@@ -70,6 +72,8 @@ public sealed partial class MainWindow
         }
         UpdateImageSizingDetection();
         double target = ImageSizingTargetScale();
+        // Gia' in viaggio verso la stessa misura: ricominciare da capo a ogni chiamata non la faceva mai arrivare.
+        if (animate && _sizingAnimation?.IsEnabled == true && Math.Abs(target - _sizingTo) < 0.002) return;
         if (!animate || _imageSizing.TransitionMs <= 0 || Math.Abs(target - _sizingScale) < 0.002)
         {
             _sizingAnimation?.Stop();
@@ -102,7 +106,10 @@ public sealed partial class MainWindow
         bool wanted = _imageSizing.Mode != ImageSizingMode.Fill && _video.IsRunning;
         if (!wanted) { _sizingDetectTimer?.Stop(); return; }
         _sizingDetectTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) => SampleActiveAspect());
-        _sizingDetectTimer.Interval = TimeSpan.FromMilliseconds(_sizingFastSamples > 0 ? 600 : 2000);
+        // Chiamato di continuo (UpdateWindowButtons): riassegnare l'intervallo azzerava il timer, che non scattava mai e le
+        // bande nere non si misuravano.
+        var interval = TimeSpan.FromMilliseconds(_sizingFastSamples > 0 ? 600 : 2000);
+        if (_sizingDetectTimer.Interval != interval) _sizingDetectTimer.Interval = interval;
         if (!_sizingDetectTimer.IsEnabled) _sizingDetectTimer.Start();
     }
 
@@ -114,7 +121,7 @@ public sealed partial class MainWindow
         if (!ImageSizingApplies() || !_imageSizing.DetectBars || !_hud.IsPlaying || _sizingAspect is not AspectStabilizer stabilizer) return;
         if (_file is not { } file || IsStream(file) || MacTools.Ffmpeg is not { } ffmpeg) { stabilizer.Offer(null); return; }
         if (Interlocked.Exchange(ref _sizingDetectBusy, 1) != 0) return;
-        double position = _hud.Position, frameAspect = _probe is { Width: > 0, Height: > 0 } p ? p.Width / (double)p.Height : SizingFrameAspect();
+        double position = _hud.Position, frameAspect = FrameDisplayAspect();
         const int w = 256;
         int h = Math.Max(32, (int)Math.Round(w / frameAspect / 2) * 2);
         _ = Task.Run(() =>

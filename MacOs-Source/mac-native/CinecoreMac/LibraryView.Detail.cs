@@ -24,6 +24,8 @@ internal sealed partial class LibraryView
 
     private void OpenDetail(LibraryItem item)
     {
+        // [NOI, 2026-12-03] Video personali: niente scheda da film (trama, cast, recensioni), partono e basta.
+        if (item.Category == "Videos") { PlayRequested?.Invoke(item, ResumeOf(item)?.Position); return; }
         _detail = item;
         _detailCandidates = ActiveServer is { } server ? NetworkStore.Catalog(server.Key) ?? _items : LibraryStore.Items(item.Category);
         _detailInfo = _detailReviews = _detailCast = false; _detailCastFirst = 0;

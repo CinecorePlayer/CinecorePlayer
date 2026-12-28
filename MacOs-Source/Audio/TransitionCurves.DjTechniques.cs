@@ -15,7 +15,11 @@ internal sealed partial record TransitionCurves
 
     /// <summary>Effetti del mix manuale oltre ai primi quattro (FxNone, FxEcho, FxReverb, FxLoop).</summary>
     public const int FxRoll = 4, FxBrake = 5, FxSpin = 6, FxGate = 7, FxRiser = 8, FxBuild = 9;
-    public const int FxCount = 10;
+    /// <summary>[NOI, 2026-11-24] Varianti di eco, ritardo e riverbero come gli effetti di Spotify: "taglio" = l'effetto si
+    /// spegne di colpo, "uscita" = sfuma; meta' / tre quarti = da dove parte nel passaggio.</summary>
+    public const int FxEchoHalfCut = 10, FxEchoHalfOut = 11, FxEcho3qCut = 12, FxEcho3qOut = 13, FxDelayHalfCut = 14,
+        FxReverbCenter = 15, FxReverbCutEnd = 16, FxReverbOutEnd = 17;
+    public const int FxCount = 18;
 
     private static AutomationCurve Steps(params (double Start, double End, double Value)[] steps)
     {
@@ -167,11 +171,14 @@ internal sealed partial record TransitionCurves
 
     /// <summary>Qualunque effetto del mix manuale (0..FxCount-1) sopra le curve scelte.</summary>
     internal TransitionCurves ApplyFx(int fx, int bars, double beatA, double beatB)
-        => fx <= FxLoop ? WithFx(Math.Max(0, fx), beatA) : WithDjFx(fx, bars, beatA, beatB);
+        => fx <= FxLoop || fx >= FxEchoHalfCut ? WithFx(Math.Max(0, fx), beatA) : WithDjFx(fx, bars, beatA, beatB);
 
     public static string FxName(int fx) => fx switch
     {
         FxEcho => "echo", FxReverb => "reverb", FxLoop => "loop", FxRoll => "roll", FxBrake => "brake", FxSpin => "spinback",
-        FxGate => "gate", FxRiser => "riser", FxBuild => "build", _ => "none",
+        FxGate => "gate", FxRiser => "riser", FxBuild => "build",
+        FxEchoHalfCut => "echo-half-cut", FxEchoHalfOut => "echo-half-out", FxEcho3qCut => "echo-3q-cut", FxEcho3qOut => "echo-3q-out",
+        FxDelayHalfCut => "delay-half-cut", FxReverbCenter => "reverb-centre", FxReverbCutEnd => "reverb-cut-end", FxReverbOutEnd => "reverb-out-end",
+        _ => "none",
     };
 }

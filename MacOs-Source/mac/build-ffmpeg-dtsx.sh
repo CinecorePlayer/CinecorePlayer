@@ -20,13 +20,18 @@ SRC="$WORK/ffmpeg-$VERSION"
 patch -d "$SRC" -p1 < "$ROOT/mac/ffmpeg-patches/dca-xll-x-heights.patch"
 patch -d "$SRC" -p1 < "$ROOT/mac/ffmpeg-patches/dca-xll-x-heights-unfold.patch"
 
+# Come il resto del pacchetto: deve girare da macOS 15, non solo sul macOS di chi compila.
+export MACOSX_DEPLOYMENT_TARGET=15.0
 export PATH="$BREW/bin:$PATH" PKG_CONFIG_PATH="$BREW/lib/pkgconfig:$BREW/opt/openssl/lib/pkgconfig"
 # Le opzioni di Homebrew (ffmpeg -buildconf), con spenti i componenti che qui verrebbero rilevati da soli e che la
-# libavutil di Homebrew non ha (Vulkan, X11, SDL).
+# libavutil di Homebrew non ha (X11, SDL). Vulkan segue Homebrew: dalla 9.1 lo rileva dagli header (vulkan-headers)
+# e la sua libavcodec importa le funzioni Vulkan di libavutil; se non le importa, spento.
+VULKAN="--disable-vulkan"
+nm -u "$BREW_AVCODEC" | grep -q '^_av_vkfmt_from_pixfmt$' && VULKAN="--enable-vulkan"
 (cd "$SRC" && ./configure --prefix="$WORK/inst" --enable-shared --disable-static --enable-pthreads --enable-version3 --cc=clang \
     --enable-gpl --enable-libsvtav1 --enable-libopus --enable-libx264 --enable-libmp3lame --enable-libdav1d --enable-libvmaf \
     --enable-libvpx --enable-libx265 --enable-openssl --enable-videotoolbox --enable-audiotoolbox --enable-neon \
-    --disable-programs --disable-doc --disable-vulkan --disable-sdl2 --disable-libxcb --disable-xlib \
+    --disable-programs --disable-doc $VULKAN --disable-sdl2 --disable-libxcb --disable-xlib \
     --extra-cflags="-I$BREW/include" --extra-ldflags="-L$BREW/lib" >/dev/null)
 make -C "$SRC" -j"$(sysctl -n hw.ncpu)" >/dev/null
 make -C "$SRC" install >/dev/null

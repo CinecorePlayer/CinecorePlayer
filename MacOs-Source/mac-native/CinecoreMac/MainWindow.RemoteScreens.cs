@@ -56,5 +56,4 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Chiave dei metadati salvati: sul Mac e' il percorso stesso.</summary>
-    private static string MetadataKey(string path) => path;
 }

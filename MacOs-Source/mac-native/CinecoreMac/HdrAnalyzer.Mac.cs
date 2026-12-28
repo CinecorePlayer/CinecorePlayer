@@ -70,6 +70,8 @@ internal static class HdrAnalyzer
         public string ColorSpace { get; set; } = "";
         public int Width { get; set; }
         public int Height { get; set; }
+        /// <summary>Video girato di 90 gradi: Width e Height sono gia' quelli dell'immagine dritta.</summary>
+        public bool Rotated { get; set; }
         public int BitDepth { get; set; }
         public double Duration { get; set; }
         public double StartTime { get; set; }
@@ -179,8 +181,9 @@ internal static class HdrAnalyzer
         {
             var info = new FileInfo(path);
             if (!info.Exists) return null;
-            // "|keyframes-v2": dal 18/11 si misurano solo fotogrammi chiave interi (prima nei TS anche fotogrammi rovinati).
-            string identity = info.FullName.ToUpperInvariant() + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks + "|keyframes-v2";
+            // "|matrice-v3": dal 28/12 matrice dei colori giusta per i file senza etichette, video ruotati e bianco SDR a 100
+            // nit; le misure salvate prima si rifanno.
+            string identity = info.FullName.ToUpperInvariant() + "|" + info.Length + "|" + info.LastWriteTimeUtc.Ticks + "|matrice-v3";
             string hash = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(identity)));
             return Path.Combine(CacheFolder, hash + ".json");
         }
@@ -290,6 +293,13 @@ internal static class HdrAnalyzer
                 result.MasteringMaxNits = Num(sd, "max_luminance");
                 result.MasteringMinNits = Num(sd, "min_luminance");
             }
+            else if (type.Contains("Display Matrix", StringComparison.OrdinalIgnoreCase))
+            {
+                // Video verticali (telefono): ffmpeg li raddrizza da solo, quindi le misure sono quelle dell'immagine dritta.
+                // Il metadato puo' comparire sia nel flusso sia nel fotogramma: si scambia una volta sola.
+                if (!result.Rotated && Math.Abs(Math.Round(Num(sd, "rotation"))) % 180 == 90)
+                { result.Rotated = true; (result.Width, result.Height) = (result.Height, result.Width); }
+            }
             else if (type.Contains("DOVI", StringComparison.OrdinalIgnoreCase))
             {
                 result.DolbyVisionProfile = Math.Max(1, (int)Num(sd, "dv_profile"));
@@ -309,11 +319,28 @@ internal static class HdrAnalyzer
 
     // ===== Fotogrammi dal programma ffmpeg =====
 
+    /// <summary>
+    /// Matrice Y'CbCr del film. Senza etichetta ffmpeg assume sempre BT.601: un HD SDR non etichettato usciva con i colori
+    /// e le luminosita' sbagliati. Regola dei lettori: HDR = BT.2020, HD = BT.709, definizione standard = BT.601.
+    /// </summary>
+    private static string Matrix(Result format) => format.ColorSpace switch
+    {
+        "bt709" => "bt709",
+        "smpte170m" or "bt470bg" => "smpte170m",
+        "" or "unknown" or "unspecified" or "reserved" => format.Transfer != "SDR" ? "bt2020"
+            : Math.Max(format.Width, format.Height) >= 1280 || Math.Min(format.Width, format.Height) > 576 ? "bt709" : "smpte170m",
+        _ => "bt2020"
+    };
+
+    /// <summary>Opzione di scale: si dichiara la matrice solo se il file non la dice.</summary>
+    private static string MatrixOption(Result format) =>
+        format.ColorSpace is "" or "unknown" or "unspecified" or "reserved" ? "in_color_matrix=" + Matrix(format) + ":" : "";
+
     public sealed record Grab(double Time, byte[] Pixels, int Width, int Height, bool Hdr10Plus);
 
     private static (int W, int H, int Step) MeterSize(int srcW, int srcH)
     {
-        int step = Math.Max(1, (int)Math.Round(srcW / 960.0));
+        int step = Math.Max(1, (int)Math.Round(Math.Max(srcW, srcH) / 960.0));
         return (Math.Max(16, srcW / step), Math.Max(16, srcH / step), step);
     }
 
@@ -337,7 +364,7 @@ internal static class HdrAnalyzer
         if (!accurate) { args.Add("-noaccurate_seek"); args.AddRange(new[] { "-skip_frame", "nokey" }); }
         args.AddRange(new[] { "-ss", Math.Max(0, seconds).ToString("0.###", CultureInfo.InvariantCulture), "-copyts", "-i", path,
             "-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn",
-            "-vf", $"scale={w}:{h}:flags=neighbor+accurate_rnd+full_chroma_int:out_range=full,format=gbrp16le,showinfo",
+            "-vf", $"scale={w}:{h}:flags=neighbor+accurate_rnd+full_chroma_int:{MatrixOption(format)}out_range=full,format=gbrp16le,showinfo",
             "-f", "rawvideo", "pipe:1" });
         var (_, buffer, log) = CinecoreMac.ProcessLauncher.Run(exe, args, gentle, 30000, ct);
         int expected = w * h * 6;
@@ -425,7 +452,7 @@ internal static class HdrAnalyzer
                 {
                     lastTime = grab.Time;
                     if (grab.Hdr10Plus) result.Hdr10Plus = true;
-                    meter.Measure(grab, result.Width, result.Height, result.ColorSpace == "bt709");
+                    meter.Measure(grab, result.Width, result.Height, Matrix(result));
                     totals.Add(meter);
                     result.ActiveWidth = meter.ActiveWidth; result.ActiveHeight = meter.ActiveHeight;
                     float peak = meter.PeakNits, average = meter.AverageNits;
@@ -491,9 +518,12 @@ internal static class HdrAnalyzer
 
         public FrameStats? MeasureStream(double seconds, int fps, CancellationToken ct)
         {
+            if (ct.IsCancellationRequested) return null;
             double streamTime;
             lock (_frameGate) streamTime = _streamStart + Math.Max(0, _frameIndex) / (double)Math.Max(1, _streamFps);
             if (_stream == null || _stream.HasExited || fps != _streamFps || Math.Abs(seconds - streamTime) > 3) StartStream(seconds, fps);
+            // Scheda chiusa proprio mentre il flusso partiva: ffmpeg non deve restare a leggere il film da solo.
+            if (ct.IsCancellationRequested) { StopStream(); return null; }
             var wait = Stopwatch.StartNew();
             while (!ct.IsCancellationRequested && wait.ElapsedMilliseconds < 2500)
             {
@@ -523,7 +553,7 @@ internal static class HdrAnalyzer
             args.AddRange(new[] { "-threads", GentleThreads, "-readrate", "1",
                 "-ss", Math.Max(0, seconds).ToString("0.###", CultureInfo.InvariantCulture), "-i", _path,
                 "-map", "0:v:0", "-an", "-sn", "-dn",
-                "-vf", $"fps={fps},scale={w}:{h}:flags=neighbor+accurate_rnd+full_chroma_int:out_range=full,format=gbrp16le",
+                "-vf", $"fps={fps},scale={w}:{h}:flags=neighbor+accurate_rnd+full_chroma_int:{MatrixOption(_format)}out_range=full,format=gbrp16le",
                 "-f", "rawvideo", "pipe:1" });
             var line = new StringBuilder("exec /usr/sbin/taskpolicy -b ").Append(Q(exe));
             foreach (var a in args) line.Append(' ').Append(Q(a));
@@ -573,7 +603,7 @@ internal static class HdrAnalyzer
         {
             lock (Scopes)
             {
-                _meter.Measure(grab, _format.Width, _format.Height, _format.ColorSpace == "bt709", Scopes);
+                _meter.Measure(grab, _format.Width, _format.Height, Matrix(_format), Scopes);
                 var m = _meter;
                 double count = Math.Max(1, m.Count);
                 var stats = new FrameStats
@@ -677,7 +707,7 @@ internal static class HdrAnalyzer
         private readonly float[] _nitsLut;
         private readonly byte[] _binOfLut = new byte[LutSize];
         private readonly short[] _codeOfLut = new short[LutSize];
-        private readonly bool _measureGamut;
+        private readonly bool _measureGamut, _sdr, _p3;
         private readonly float _xr, _xg, _xb, _yr, _yg, _yb, _zr, _zg, _zb;
         private readonly int _barIndex;
         private int _outW, _outH, _srcW, _srcH, _step = 1;
@@ -698,6 +728,7 @@ internal static class HdrAnalyzer
         {
             _nitsLut = transfer == "HLG" ? HlgNitsLut() : transfer == "SDR" ? SdrNitsLut() : PqNitsLut();
             _measureGamut = primaries == "BT.2020";
+            _sdr = transfer == "SDR"; _p3 = primaries is "P3-D65" or "DCI-P3";
             float[] m = primaries switch
             {
                 "Rec.709" => new[] { 0.412391f, 0.357584f, 0.180481f, 0.212639f, 0.715169f, 0.072192f, 0.019331f, 0.119195f, 0.950532f },
@@ -709,7 +740,7 @@ internal static class HdrAnalyzer
             for (int i = 0; i < LutSize; i++)
             {
                 _binOfLut[i] = (byte)Math.Min(HistogramBins - 1, (int)(NitsToPq(_nitsLut[i]) * HistogramBins));
-                _codeOfLut[i] = (short)Math.Min(1023, (int)(NitsToPq(_nitsLut[i]) * 1023));
+                _codeOfLut[i] = (short)Math.Min(1023, (int)Math.Round(NitsToPq(_nitsLut[i]) * 1023));
                 if (_barIndex == LutSize - 1 && _nitsLut[i] > 0.3f) _barIndex = i;
             }
         }
@@ -733,7 +764,7 @@ internal static class HdrAnalyzer
             return false;
         }
 
-        public void Measure(Grab grab, int srcW, int srcH, bool bt709, ScopeData? scopes = null)
+        public void Measure(Grab grab, int srcW, int srcH, string matrix, ScopeData? scopes = null)
         {
             if (_outW != grab.Width || _outH != grab.Height || _srcW != srcW || _srcH != srcH)
             {
@@ -742,7 +773,7 @@ internal static class HdrAnalyzer
                 _top = int.MaxValue; _bottom = -1; _left = int.MaxValue; _right = -1; _columnWidth = -1;
                 _planeG = new ushort[_outW * _outH]; _planeB = new ushort[_outW * _outH]; _planeR = new ushort[_outW * _outH];
             }
-            _kr = bt709 ? 0.2126f : 0.2627f; _kb = bt709 ? 0.0722f : 0.0593f;
+            (_kr, _kb) = matrix switch { "bt709" => (0.2126f, 0.0722f), "smpte170m" => (0.299f, 0.114f), _ => (0.2627f, 0.0593f) };
             int plane = _outW * _outH * 2;
             var bytes = grab.Pixels.AsSpan();
             MemoryMarshal.Cast<byte, ushort>(bytes.Slice(0, plane)).CopyTo(_planeG);
@@ -879,12 +910,23 @@ internal static class HdrAnalyzer
                         int ri = pr[x] >> 4, gi = pg[x] >> 4, bi = pb[x] >> 4;
                         int top = ri > gi ? (ri > bi ? ri : bi) : (gi > bi ? gi : bi);
                         picture[p++] = colors[codeOf[top]];
+                        // SDR: il fotogramma e' gia' come si vede. Passando dalla conversione dell'HDR usciva scuro e troppo saturo.
+                        if (_sdr && !_measureGamut)
+                        {
+                            view[v] = (byte)(bi >> 4); view[v + 1] = (byte)(gi >> 4); view[v + 2] = (byte)(ri >> 4); view[v + 3] = 255;
+                            v += 4;
+                            continue;
+                        }
                         // Immagine "normale": BT.2020 -> Rec.709, poi le luci compresse (Reinhard esteso,
                         // bianco a ~1500 nit) sul canale piu' alto, cosi' la tinta non cambia.
                         float lr = nitsLut[ri], lg = nitsLut[gi], lb = nitsLut[bi];
                         float r7 = 1.6605f * lr - 0.5876f * lg - 0.0728f * lb;
                         float g7 = -0.1246f * lr + 1.1329f * lg - 0.0083f * lb;
                         float b7 = -0.0182f * lr - 0.1006f * lg + 1.1187f * lb;
+                        if (_p3)
+                        {
+                            r7 = 1.2249f * lr - 0.2247f * lg; g7 = -0.0420f * lr + 1.0419f * lg; b7 = -0.0197f * lr - 0.0786f * lg + 1.0979f * lb;
+                        }
                         if (r7 < 0) r7 = 0; if (g7 < 0) g7 = 0; if (b7 < 0) b7 = 0;
                         float m = r7 > g7 ? (r7 > b7 ? r7 : b7) : (g7 > b7 ? g7 : b7);
                         float k = 0;

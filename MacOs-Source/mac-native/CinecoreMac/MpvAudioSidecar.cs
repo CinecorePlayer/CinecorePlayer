@@ -120,8 +120,11 @@ internal sealed class MpvAudioSidecar : IDisposable
             if (_ctx == IntPtr.Zero) throw new InvalidOperationException("libmpv non disponibile");
             void Opt(string k, string v) => mpv_set_option_string(_ctx, U(k), U(v));
             Opt("vid", "no"); Opt("sid", "no"); Opt("audio-display", "no"); Opt("terminal", "no");
+            // Senza video mpv legge in anticipo 150 MB di solo audio, cioe' decine di minuti di film scaricati a tutta banda:
+            // il video restava senza dati. Bastano pochi secondi.
+            if (file.StartsWith("http", StringComparison.OrdinalIgnoreCase)) { Opt("cache", "yes"); Opt("cache-secs", "8"); Opt("demuxer-readahead-secs", "8"); }
             Opt("idle", "yes"); Opt("pause", "yes"); Opt("keep-open", "yes");
-            Opt("alang", "it,ita,en,eng");
+            Opt("alang", AudioTrackPreference.MpvAlang());
             Opt("audio-pitch-correction", "no"); // le correzioni di velocita' sono minime: niente scaletempo
             string uid = outputUid ?? MacAudioDevices.ConfiguredOutputUid;
             if (uid.Length > 0) Opt("audio-device", "coreaudio/" + uid);
@@ -155,9 +158,12 @@ internal sealed class MpvAudioSidecar : IDisposable
             if (file.StartsWith("cinecore-bd:", StringComparison.Ordinal))
             {
                 var parts = file["cinecore-bd:".Length..].Split('|', 2);
+                MacDisc.PrepareProtection(parts[0]);
                 Opt("bluray-device", parts[0]);
                 file = "bd://" + (parts.Length > 1 ? parts[1] : "");
             }
+            // YouTube: file a pezzi da 10 MB, se no 403 (vedi MpvEngine).
+            if (file.Contains(".googlevideo.com/", StringComparison.OrdinalIgnoreCase)) { Opt("curl-max-request-size", "10000000"); Opt("stream-lavf-o", "request_size=10000000"); }
             int init = mpv_initialize(_ctx);
             MacAppIcon.RestoreSoon(); // libmpv mette la sua icona all'app
             if (init < 0) throw new InvalidOperationException("mpv audio non inizializzato");
@@ -170,7 +176,10 @@ internal sealed class MpvAudioSidecar : IDisposable
     /// <summary>Posizione del video (righe "pos" del VideoHost): e' l'orologio che l'audio segue.</summary>
     public void VideoPosition(double seconds, bool playing)
     {
-        _videoPos = seconds; _videoAt = _clock.ElapsedMilliseconds; _videoPlaying = playing;
+        long now = _clock.ElapsedMilliseconds;
+        // Nei primi istanti madVR sposta l'inizio: la posizione corre, si ferma e riparte. Conta quando avanza col tempo vero.
+        _videoSteady = playing && _videoPlaying && now - _videoAt >= 100 && Math.Abs(seconds - _videoPos - (now - _videoAt) / 1000.0) < 0.06;
+        _videoPos = seconds; _videoAt = now; _videoPlaying = playing;
     }
 
     /// <summary>Uscita audio cambiata dal vivo (mpv riapre solo l'uscita, la posizione resta).</summary>
@@ -190,9 +199,9 @@ internal sealed class MpvAudioSidecar : IDisposable
         Set("ad-lavc-o", want ? "x_heights=1" : "");
         Set("ad-truehd-atmos", want ? "yes" : "no");
     }
-    public void Play() => _work.Add(() => { Set("pause", "no"); _audioPlaying = true; });
-    public void Pause() => _work.Add(() => { Set("pause", "yes"); _audioPlaying = false; });
-    public void Seek(double seconds) => _work.Add(() => { _resyncPending = false; SeekExact(seconds - _offsetSeconds); });
+    public void Play() => _work.Add(() => { if (_held || _aligning) return; Set("pause", "no"); _audioPlaying = true; });
+    public void Pause() => _work.Add(() => { Set("pause", "yes"); _audioPlaying = false; StopAligning(); });
+    public void Seek(double seconds) => _work.Add(() => { StopAligning(); _userSeekAt = _clock.ElapsedMilliseconds; SeekExact(seconds - _offsetSeconds); });
     public void Volume(int percent) => _work.Add(() => Set("volume", Math.Clamp(percent, 0, 100).ToString(CultureInfo.InvariantCulture)));
     /// <summary>Ritardo audio (menu Audio): l'audio atteso e' "video - ritardo"; lo scarto lo riallinea il passo successivo.</summary>
     public void Offset(int ms) => _work.Add(() =>
@@ -220,8 +229,55 @@ internal sealed class MpvAudioSidecar : IDisposable
     /// <summary>Traccia audio per posizione fra quelle del file (1 = la prima), come l'ordine dei flussi di LAV.</summary>
     public void SelectAudio(int order) => _work.Add(() => Set("aid", Math.Max(1, order).ToString(CultureInfo.InvariantCulture)));
 
-    private double _seekLead;
-    private bool _resyncPending;
+    // Partenza e riallineo "all'appuntamento": l'audio aspetta fermo in un punto poco piu' avanti e parte quando il video ci
+    // arriva. Prima partiva subito e saltava a riproduzione in corso: si sentivano ripetizioni e buchi, uno dopo l'altro.
+    private const double FirstLead = 0.25;
+    private double _seekLead = FirstLead;
+    private volatile bool _videoSteady;
+    private bool _held, _aligning, _alignSeek;
+    private int _alignTicket;
+    private long _heldPlayingSince = -1, _userSeekAt = -10000;
+
+    /// <summary>Prima di Start: l'audio si prepara ma tace fino a Release.</summary>
+    public void Hold() => _held = true;
+    public void Release() => Later(0, () => { if (!_held) return; _held = false; SyncStep(); });
+
+    private void Later(int ms, Action action)
+    {
+        if (ms > 0) { _ = Task.Delay(ms).ContinueWith(_ => Later(0, action), TaskScheduler.Default); return; }
+        try { if (!_disposed) _work.Add(action); } catch (InvalidOperationException) { } // chiuso nel frattempo
+    }
+
+    private void StopAligning() { _aligning = _alignSeek = false; _alignTicket++; }
+
+    private void Align()
+    {
+        long now = _clock.ElapsedMilliseconds;
+        if (now - _userSeekAt < 400) return; // la posizione del video puo' essere ancora quella di prima del salto
+        if (!_aligning) { _aligning = true; _alignSeek = false; _seekLead = FirstLead; _alignTicket++; }
+        int ticket = _alignTicket;
+        void Again() => Later(40, () => { if (ticket == _alignTicket && _aligning && _videoPlaying) Align(); });
+        if (!_videoSteady || Get("seeking") == "yes" || mpv_get_property(_ctx, U("time-pos"), FormatDouble, out double audio) < 0) { Again(); return; }
+        double ahead = audio - (_videoPos + (now - _videoAt) / 1000.0 - _offsetSeconds);
+        if (ahead > -0.06 && ahead < 3)
+        {
+            _alignTicket++; int start = _alignTicket;
+            Later((int)Math.Max(0, ahead * 1000), () =>
+            {
+                if (start != _alignTicket || !_videoPlaying || _held) return;
+                StopAligning();
+                Set("pause", "no"); _audioPlaying = true;
+                _lastSeekAt = _clock.ElapsedMilliseconds; _diffCount = 0;
+                _log($"info audio nativo: parte a {audio:0.00} s (attesa {Math.Max(0, ahead) * 1000:0} ms)");
+            });
+            return;
+        }
+        // Il salto precedente e' arrivato tardi (rete lenta): il prossimo punta piu' avanti.
+        if (_alignSeek && ahead < 0) _seekLead = Math.Min(5, _seekLead - ahead + 0.1);
+        _alignSeek = true;
+        SeekExact(audio - ahead + _seekLead);
+        Again();
+    }
 
     private void SeekExact(double seconds)
     {
@@ -243,7 +299,17 @@ internal sealed class MpvAudioSidecar : IDisposable
         bool bitstream = OutputFormat?.StartsWith("spdif-", StringComparison.Ordinal) == true;
         long now = _clock.ElapsedMilliseconds;
         // Pausa e ripresa seguono il video (anche quelle decise dal VideoHost, es. fine file).
-        if (_videoPlaying != _audioPlaying) { Set("pause", _videoPlaying ? "no" : "yes"); _audioPlaying = _videoPlaying; }
+        if (_held)
+        {
+            // Rete di sicurezza: se nessuno la libera (caricamento gia' chiuso) l'audio non resta muto.
+            if (!_videoPlaying) { _heldPlayingSince = -1; return; }
+            if (_heldPlayingSince < 0) _heldPlayingSince = now;
+            if (now - _heldPlayingSince < 4000) return;
+            _held = false;
+        }
+        if (_videoPlaying && !_audioPlaying) { if (!_aligning) Align(); return; }
+        if (!_videoPlaying && _audioPlaying) { Set("pause", "yes"); _audioPlaying = false; }
+        if (!_videoPlaying) StopAligning();
         if (!_videoPlaying || now - _lastSeekAt < 700) return;
         double video = _videoPos + (now - _videoAt) / 1000.0;
         if (mpv_get_property(_ctx, U("time-pos"), FormatDouble, out double audio) < 0) return;
@@ -254,17 +320,12 @@ internal sealed class MpvAudioSidecar : IDisposable
         LastDiffMs = avg * 1000;
         if (Math.Abs(avg) > (bitstream ? 0.08 : 0.3))
         {
-            // Un salto a riproduzione in corso arriva in ritardo (tempo di lettura e decodifica: ~0,3 s da file, ~1 s in
-            // streaming) e l'audio restava indietro, riallineo dopo riallineo. Se un riallineo non e' bastato si impara
-            // l'anticipo che serve e il salto successivo punta piu' avanti.
-            if (_resyncPending) _seekLead = Math.Clamp(_seekLead - avg, 0, 3);
-            _resyncPending = true;
-            _log($"info audio nativo: scarto {avg * 1000:0} ms, riallineo (anticipo {_seekLead * 1000:0} ms)");
-            SeekExact(video - _offsetSeconds + _seekLead);
+            _log($"info audio nativo: scarto {avg * 1000:0} ms, riallineo");
+            Set("pause", "yes"); _audioPlaying = false;
+            StopAligning(); Align();
             if (_speed != 1) { _speed = 1; Set("speed", "1"); }
             return;
         }
-        _resyncPending = false;
         if (_spdif) return; // A subsequent track may open in bitstream and needs speed=1.
         // PCM: velocita' leggermente diversa finche' lo scarto rientra (max 0,5%, impercettibile).
         double target = 1 - Math.Clamp(avg * 0.25, -0.005, 0.005);

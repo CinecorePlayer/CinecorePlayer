@@ -164,7 +164,10 @@ internal sealed partial class LibraryView
         // Riproduci parte dal brano scelto (all'apertura il primo: l'album dall'inizio).
         _hits.Add(new Hit(play, "album-play", _albumSelected.ToString(CultureInfo.InvariantCulture)));
         double bx = play.Right + K(26);
-        bool favOn = Favorites.Contains(selected.Path);
+        // [NOI, 2026-11-26] La stella accanto a Riproduci e' dell'album intero (prima segnava il brano scelto e l'album
+        // non compariva nei Preferiti); per un artista resta quella del brano.
+        string favKey = IsArtistSheet(album) ? selected.Path : AlbumFavouriteKey(album);
+        bool favOn = Favorites.Contains(favKey);
         foreach (var (icon, hit, tip) in new[]
         {
             ("star", "album-favorite", favOn ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti"),
@@ -474,8 +477,8 @@ internal sealed partial class LibraryView
                 InvalidateVisual();
                 return true;
             case "album-favorite":
-                if (AlbumSelectedTrack(album) is { } fav) { Favorites.Toggle(fav.Path); if (_category == "Favourites") Reload(); }
-                InvalidateVisual();
+                if (!IsArtistSheet(album)) ToggleFavourite(AlbumFavouriteKey(album));
+                else if (AlbumSelectedTrack(album) is { } fav) ToggleFavourite(fav.Path);
                 return true;
             case "album-queue":
                 AddToMusicQueue(tracks);
@@ -511,7 +514,7 @@ internal sealed partial class LibraryView
             new("Aggiungi alla coda", "queue", () => AddToMusicQueue(new[] { track })),
             AddToPlaylistMenu(new[] { track }),
             new("Aggiungi tutto l’album alla coda", "queue", () => AddToMusicQueue(tracks)),
-            new(Favorites.Contains(track.Path) ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti", "star", () => { Favorites.Toggle(track.Path); InvalidateVisual(); }),
+            new(Favorites.Contains(track.Path) ? "Rimuovi il brano dai preferiti" : "Aggiungi il brano ai preferiti", "star", () => ToggleFavourite(track.Path)),
         };
         if (albumActions && !IsArtistSheet(album) && AlbumHideEntry(album) is { } hide) entries.Add(hide);
         ShowTextMenu(entries, at);

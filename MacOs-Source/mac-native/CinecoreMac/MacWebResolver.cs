@@ -14,7 +14,7 @@ namespace CinecoreMac;
 /// </summary>
 internal static class MacWebResolver
 {
-    public sealed record Resolved(string Video, string? Audio, string? Title, int Height = 0, int[]? Heights = null);
+    public sealed record Resolved(string Video, string? Audio, string? Title, int Height = 0, int[]? Heights = null, double AvailableAt = 0);
 
     /// <summary>Limite di altezza per YouTube (0 = nessun limite), come "Risoluzione web" di Windows.</summary>
     public static int MaxHeight
@@ -64,7 +64,19 @@ internal static class MacWebResolver
             ct.ThrowIfCancellationRequested();
             (exit, stdout, stderr) = ProcessLauncher.Run(ytdlp, args, false, 60000, ct);
         }
-        if (youtube && exit == 0 && ParseYouTubeInfo(stdout) is { } video) return video;
+        if (youtube && exit == 0 && ParseYouTubeInfo(stdout) is { } video)
+        {
+            // Gli indirizzi dell'app per la TV (quelli di serie di yt-dlp, con l'audio 5.1) valgono solo dopo la durata
+            // della pubblicita': aperti prima il server risponde 403 e il video non partiva.
+            double wait = video.AvailableAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+            if (wait > 0) { ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(Math.Min(wait + 1.5, 40))); ct.ThrowIfCancellationRequested(); }
+            if (WholeFileAllowed(video.Video, ct) && (video.Audio == null || WholeFileAllowed(video.Audio, ct))) return video;
+            // Riserva: gli indirizzi del Vision Pro, senza attesa.
+            Console.Error.WriteLine("[web] indirizzi rifiutati dal server, provo un altro client");
+            var other = args.SkipLast(1).Concat(new[] { "--extractor-args", "youtube:player_client=visionos", url }).ToArray();
+            (exit, stdout, _) = ProcessLauncher.Run(ytdlp, other, false, 60000, ct);
+            return exit == 0 && ParseYouTubeInfo(stdout) is { } spare ? spare : video;
+        }
         var lines = Encoding.UTF8.GetString(stdout).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var urls = youtube ? new() : lines.Skip(1).Where(IsWebAddress).ToList();
         if (exit != 0 || urls.Count == 0)
@@ -75,6 +87,26 @@ internal static class MacWebResolver
             return youtube ? null : new Resolved(url, null, null);
         }
         return new Resolved(urls[0], urls.Count > 1 ? urls[1] : null, lines.Length > 0 ? lines[0] : null);
+    }
+
+    private static readonly System.Net.Http.HttpClient Probe = new() { Timeout = TimeSpan.FromSeconds(6) };
+
+    /// <summary>
+    /// Falso se il server rifiuta gli ultimi byte del file: certi indirizzi di YouTube danno solo il primo minuto, e il
+    /// video restava muto o si fermava. Nel dubbio (rete lenta, niente dimensione) vero: si prova ad aprirlo.
+    /// </summary>
+    private static bool WholeFileAllowed(string url, CancellationToken ct)
+    {
+        var size = System.Text.RegularExpressions.Regex.Match(url, @"[?&]clen=(\d+)");
+        if (!size.Success || !long.TryParse(size.Groups[1].Value, out long length) || length < 2) return true;
+        try
+        {
+            using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, url);
+            request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(Math.Max(0, length - 1000), length - 1);
+            using var answer = Probe.Send(request, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, ct);
+            return answer.StatusCode != System.Net.HttpStatusCode.Forbidden;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested) { return true; }
     }
 
     internal static Resolved? ParseYouTubeInfo(byte[] json)
@@ -105,7 +137,8 @@ internal static class MacWebResolver
             int h = Height(video);
             int[] heights = formats.Where(f => Video(f) && (Audio(f) || separateAudio)).Select(Height)
                 .Append(h).Where(n => n > 0).Distinct().OrderByDescending(n => n).ToArray();
-            return new Resolved(path, Field(audio, "url"), Field(root, "title"), h, heights);
+            double available = selected.Select(f => f.TryGetProperty("available_at", out var at) && at.ValueKind == JsonValueKind.Number ? at.GetDouble() : 0).Append(0).Max();
+            return new Resolved(path, Field(audio, "url"), Field(root, "title"), h, heights, available);
         }
         catch (JsonException) { return null; }
     }

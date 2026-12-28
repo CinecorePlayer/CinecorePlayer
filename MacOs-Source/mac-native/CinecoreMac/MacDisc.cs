@@ -268,13 +268,17 @@ internal static class MacDisc
     /// </summary>
     public static string? NativeAudioSource(Source source, string hostPath, int featureSet)
     {
-        if (source.Kind == DiscKind.Bluray) return MpvUrl(source);
+        if (source.Kind == DiscKind.Bluray)
+            return featureSet > 0 ? "cinecore-bd:" + source.Root + "|mpls/" + featureSet : MpvUrl(source);
         if (hostPath.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return hostPath;
         var vobs = featureSet > 0 && VobGroups(source).TryGetValue(featureSet.ToString("00"), out var list) ? list : MainTitleVobs(source);
         return vobs.Count == 1 ? vobs[0] : null;
     }
 
-    /// <summary>Per ffprobe (informazioni, durata): i VOB uniti o il flusso piu' grande del Blu-ray.</summary>
+    /// <summary>Una playlist del Blu-ray per il VideoHost: il film scelto nei menu del disco passa a madVR / MPC-VR.</summary>
+    public static string VideoHostPathForPlaylist(Source source, int playlist) =>
+        VideoHostClient.ToWinePath(Path.Combine(source.Root, "BDMV", "PLAYLIST", playlist.ToString("00000") + ".mpls"));
+
     /// <summary>Un gruppo di titoli del DVD (VTS_xx) per il VideoHost: il film scelto nei menu passa a madVR / MPC-VR.</summary>
     public static string VideoHostPathForTitleSet(Source source, int titleSet)
     {
@@ -288,6 +292,7 @@ internal static class MacDisc
         };
     }
 
+    /// <summary>Per ffprobe (informazioni, durata): i VOB uniti o il flusso piu' grande del Blu-ray.</summary>
     public static string ProbePath(Source source) => source.Kind == DiscKind.Bluray
         ? LargestM2ts(source) ?? source.Root
         : DvdTitleUrl(source) ?? "concat:" + string.Join("|", MainTitleVobs(source));
@@ -346,13 +351,125 @@ internal static class MacDisc
     }
 
     // ----- Blu-ray protetti (DiscProtection di Windows): libbluray + libaacs con il KEYDB.cfg dell'utente -----
-    /// <summary>Dove libaacs del Mac cerca le chiavi (~/.config/aacs) e dove la cerca la libaacs di Windows sotto Wine.</summary>
-    public static string MacKeyDb => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "aacs", "KEYDB.cfg");
+    /// <summary>
+    /// Dove libaacs del Mac cerca le chiavi: $AACS_HOME, altrimenti ~/Library/Preferences/aacs (dirs_darwin.c di libaacs;
+    /// ~/.config/aacs vale solo su Linux). Le importazioni fatte prima in ~/.config/aacs vengono spostate qui.
+    /// </summary>
+    public static string MacKeyDb
+    {
+        get
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string dir = Environment.GetEnvironmentVariable("AACS_HOME") is { Length: > 0 } aacsHome
+                ? aacsHome : Path.Combine(home, "Library", "Preferences");
+            string path = Path.Combine(dir, "aacs", "KEYDB.cfg");
+            string old = Path.Combine(home, ".config", "aacs", "KEYDB.cfg");
+            try
+            {
+                if (!File.Exists(path) && File.Exists(old))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    File.Copy(old, path);
+                }
+            }
+            catch { }
+            return path;
+        }
+    }
+    /// <summary>Blu-ray con la cartella AACS (protetto), senza aprire i flussi.</summary>
+    public static bool IsProtectedBluray(Source source) =>
+        source.Kind == DiscKind.Bluray && Directory.Exists(Path.Combine(source.Root, "AACS"));
     public static bool HasKeyDb => File.Exists(MacKeyDb) && new FileInfo(MacKeyDb).Length > 0;
     public static bool HasLibAacs => File.Exists("/opt/homebrew/lib/libaacs.dylib") || File.Exists(Path.Combine(AppContext.BaseDirectory, "..", "Frameworks", "libaacs.dylib"));
 
+    // ----- MakeMKV (Provider.MakeMkv di Windows): la sua libmmbd fa da libaacs/libbdplus per libbluray, chiede le chiavi
+    // a MakeMKV (anche BD+). Come su Windows ha la precedenza; se un disco non si apre, si riprova con libaacs + KEYDB.
+    public enum Protection { None, MakeMkv, LibAacs }
+
+    private static readonly string[] MakeMkvApps = { "/Applications/MakeMKV.app",
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Applications", "MakeMKV.app") };
+
+    /// <summary>libmmbd di MakeMKV (universale: libmmbd_new; libmmbd_old e' solo Intel), senza estensione per libbluray.</summary>
+    public static string? MakeMkvLibrary => MakeMkvApps.Select(app => Path.Combine(app, "Contents", "lib", "libmmbd_new"))
+        .FirstOrDefault(lib => File.Exists(lib + ".dylib"));
+
+    public static string? MakeMkvVersion()
+    {
+        try
+        {
+            string? app = MakeMkvApps.FirstOrDefault(Directory.Exists);
+            if (app == null) return null;
+            var m = Regex.Match(File.ReadAllText(Path.Combine(app, "Contents", "Info.plist")),
+                @"<key>CFBundleShortVersionString</key>\s*<string>([^<]+)</string>");
+            return m.Success ? m.Groups[1].Value : null;
+        }
+        catch { return null; }
+    }
+
+    private static string? LibAacsLibrary => new[] { Path.Combine(AppContext.BaseDirectory, "..", "Frameworks"), "/opt/homebrew/lib" }
+        .Select(dir => Path.GetFullPath(Path.Combine(dir, "libaacs"))).FirstOrDefault(lib => File.Exists(lib + ".dylib"));
+
+    // Dischi che MakeMKV non ha aperto in questa sessione: alla riapertura si usa libaacs con il KEYDB.
+    private static readonly HashSet<string> MakeMkvFailed = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, Protection> Used = new(StringComparer.Ordinal);
+
+    public static Protection ProtectionFor(string root) =>
+        MakeMkvLibrary != null && !MakeMkvFailedOn(root) ? Protection.MakeMkv
+        : HasKeyDb && LibAacsLibrary != null ? Protection.LibAacs : Protection.None;
+
+    private static bool MakeMkvFailedOn(string root) { lock (MakeMkvFailed) return MakeMkvFailed.Contains(root); }
+
+    /// <summary>La libreria usata per l'ultima apertura di questo disco (per il messaggio d'errore e il secondo tentativo).</summary>
+    public static Protection UsedFor(string root) { lock (Used) return Used.TryGetValue(root, out var p) ? p : Protection.None; }
+
+    /// <summary>MakeMKV non ha aperto il disco: true se c'e' da riprovare con libaacs e il KEYDB.</summary>
+    public static bool FallBackFromMakeMkv(string root)
+    {
+        if (UsedFor(root) != Protection.MakeMkv || !HasKeyDb || LibAacsLibrary == null) return false;
+        lock (MakeMkvFailed) return MakeMkvFailed.Add(root);
+    }
+
+    /// <summary>Parte Mac del ponte AACS di madVR / MPC-VR: nell'app (Contents/MacOS) o, dal progetto, in dist.</summary>
+    public static string? AacsBridgeLibrary => new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "cinecoreaacs.so"),
+            Path.Combine(VideoHostClient.RepoRoot, "dist", "mac-native", "aacs-bridge", "cinecoreaacs.so"),
+        }.FirstOrDefault(File.Exists);
+
+    /// <summary>Le librerie che il ponte prova in ordine (come MPV): MakeMKV, poi libaacs con il KEYDB.cfg.</summary>
+    public static string BridgeProviders() =>
+        string.Join(":", new[] { MakeMkvLibrary, LibAacsLibrary }.Where(l => l != null).Select(l => l + ".dylib"));
+
+    /// <summary>BD+ attraverso il ponte: solo MakeMKV (libbdplus open source vorrebbe i suoi file di configurazione).</summary>
+    public static string BridgeBdPlusProviders() => MakeMkvLibrary is { } mmbd ? mmbd + ".dylib" : "";
+
+    [System.Runtime.InteropServices.DllImport("libc")] private static extern int setenv(string name, string value, int overwrite);
+    [System.Runtime.InteropServices.DllImport("libc")] private static extern int unsetenv(string name);
+
+    /// <summary>
+    /// Da chiamare prima che libbluray apra il disco (mpv, audio affiancato): libbluray legge LIBAACS_PATH e LIBBDPLUS_PATH
+    /// a ogni apertura; da sola non trova ne' la libaacs di Homebrew ne' MakeMKV (provato).
+    /// </summary>
+    public static void PrepareProtection(string root)
+    {
+        var provider = ProtectionFor(root);
+        lock (Used) Used[root] = provider;
+        if (provider == Protection.MakeMkv)
+        {
+            setenv("LIBAACS_PATH", MakeMkvLibrary!, 1);
+            setenv("LIBBDPLUS_PATH", MakeMkvLibrary!, 1);
+        }
+        else if (LibAacsLibrary is { } aacs)
+        {
+            setenv("LIBAACS_PATH", aacs, 1);
+            unsetenv("LIBBDPLUS_PATH");
+        }
+        Console.Error.WriteLine("[disco] protezione Blu-ray: " + provider);
+    }
+
     public static string ProtectionStatus() =>
-        HasKeyDb && HasLibAacs ? "KEYDB.cfg e libaacs pronti" : HasKeyDb ? "KEYDB.cfg presente; manca libaacs (brew install libaacs)" : "Nessuna chiave: i Blu-ray protetti non si aprono";
+        MakeMkvLibrary != null ? (HasKeyDb && HasLibAacs ? "MakeMKV rilevato; KEYDB.cfg di riserva" : "MakeMKV rilevato")
+        : HasKeyDb && HasLibAacs ? "KEYDB.cfg e libaacs pronti" : HasKeyDb ? "KEYDB.cfg presente; manca libaacs (brew install libaacs)" : "Nessuna chiave: i Blu-ray protetti non si aprono";
 
     /// <summary>Copia il KEYDB.cfg scelto dove lo cercano libaacs del Mac e quella di Wine (cartella dati di Windows).</summary>
     public static bool ImportKeyDb(string source, out string error)

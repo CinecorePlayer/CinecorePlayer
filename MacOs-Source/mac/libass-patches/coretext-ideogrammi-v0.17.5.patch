@@ -1,0 +1,24 @@
+--- a/libass/ass_coretext.c
++++ b/libass/ass_coretext.c
+@@ -281,7 +281,21 @@
+         return NULL;
+ 
+     CFStringRef cffamily = CTFontCopyFamilyName(fb);
++
++    // Cinecore: for ideographs recent macOS versions suggest PingFang, kept in a private
++    // folder and in a format FreeType can't read: subtitles showed empty boxes.
++    // Hiragino Sans GB is a normal system font and covers them.
++    CFURLRef cfurl = CTFontCopyAttribute(fb, kCTFontURLAttribute);
+     CFRelease(fb);
++    if (cfurl) {
++        CFStringRef path = CFURLCopyFileSystemPath(cfurl, kCFURLPOSIXPathStyle);
++        CFRelease(cfurl);
++        if (path && cffamily && CFStringFind(path, CFSTR("/PrivateFrameworks/"), 0).location != kCFNotFound) {
++            CFRelease(cffamily);
++            cffamily = CFRetain(CFSTR("Hiragino Sans GB"));
++        }
++        if (path) CFRelease(path);
++    }
+     if (!cffamily)
+         return NULL;
+ 

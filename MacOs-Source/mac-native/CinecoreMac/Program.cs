@@ -23,6 +23,8 @@ internal static class Program
             VideoHostClient.StopWine();
         });
         StartSessionLog();
+        MacKeyFinder.Install(); // tonalita' con libKeyFinder (Automix, mix manuale)
+        MacVoiceDetector.Install(); // voce nei brani col classificatore di macOS (Automix)
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

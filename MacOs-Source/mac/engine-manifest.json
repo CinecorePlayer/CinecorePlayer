@@ -1,12 +1,11 @@
 {
-  "version": "2026.11.20",
+  "version": "2026.12.28",
   "runtime": {
     "name": "MetalSharp Wine",
     "version": "6.0",
-    "url": "https://github.com/metalsharp/MetalSharp-Wine/releases/download/v6.0/MetalSharp-Wine-6.0-arm64.zip",
-    "sha256": "25f7dff91000c03c835b800980878acb12c1f952a4b7853f77de7f21fb87046f",
-    "size": 1356725682,
-    "app": "MetalSharp-Wine.app"
+    "archive": "wine.tar.xz",
+    "sha256": "779c7cf6eeab82db97476d2ca9c56b638b1888bbf4ee3cec78b0a69fa617893c",
+    "size": 52012224
   },
   "components": [
     {
@@ -294,43 +293,28 @@
   ],
   "overlay": [
     {
-      "path": "MetalSharp-Wine-IOSurface.app/Contents/lib/wine/aarch64-unix/wined3d.so",
-      "sha256": "842c2bfef5cc33b8f26e98e05930e62393d50c5237a99e07fe9e5dd9e7a90110",
-      "size": 79536
-    },
-    {
-      "path": "MetalSharp-Wine-IOSurface.app/Contents/lib/wine/aarch64-unix/winemac.so",
-      "sha256": "6cd7f2834450c363170868e816456bd804bd989aed8b2e594ecaea37c97331f2",
-      "size": 596144
-    },
-    {
-      "path": "MetalSharp-Wine-IOSurface.app/Contents/lib/wine/aarch64-windows/wined3d.dll",
-      "sha256": "86519943626646e2a7fb69d6ddfe9ad00ce35935ac8f2dda3a5231d4552e6a81",
-      "size": 53346304
-    },
-    {
       "path": "prefix/drive_c/windows/system32/quartz.dll",
       "sha256": "4ad92c16d3b0c376593cd5ca2d6bbbe4e91d27b8694d32bdaf58cd37cde1f90e",
       "size": 1966080
     },
     {
       "path": "prefix/drive_c/Cinecore/madVR/settings.bin",
-      "sha256": "150bdc5fc46ac122d448f0d8ff45c029da765a4c4fec0e5a047213ade5d87735",
+      "sha256": "c9b90316da501b8f191e01015157219f00d34dce148a73c206de833236ee9341",
       "size": 241741
     },
     {
       "path": "prefix/drive_c/Cinecore/madVR/settings.bak",
-      "sha256": "a950efb15d46d6b56e22ec239bd1296f7011f45a335f6452fa1942c3ace55cda",
+      "sha256": "dc9ea8b82c2912b51c432465f81bd1500299eea302d2e5ec17b530382e633ab2",
       "size": 84422
     },
     {
       "path": "CinecoreVideoToolbox.dll",
-      "sha256": "908d9f1a8b172dc83fe9c79fcb8b6ddab82b3c0fe0a8bcc77c3b0371e62dadd0",
-      "size": 121680
+      "sha256": "0ec29a8790a373378f9259dab3d9c27a7ba1f0a24396a4aad4b85db65a60ce9a",
+      "size": 121708
     },
     {
       "path": "cinecore-settings.reg",
-      "sha256": "e29b054c2151ae6618501c7173a766c73285f93a4139931fb677104e7de29b47",
+      "sha256": "a289d95b752b36c9512ca226e52c4d52f65f28d7d071ff09e88f6045337cb0a8",
       "size": 777529
     }
   ],
@@ -342,5 +326,5 @@
     "drive_c/Cinecore/MPCVR/MpcVideoRenderer64.ax",
     "drive_c/Cinecore/XySubFilter/XySubFilter.dll"
   ],
-  "installedSize": 1500000000
+  "installedSize": 600000000
 }

@@ -350,6 +350,8 @@ internal sealed class MpvEngine : IDisposable
     private IntPtr _ctx;
     private Thread? _events;
     private volatile bool _stopping;
+    private volatile string? _webRetry; // indirizzo di YouTube da riaprire se il server lo rifiuta all'inizio
+    private int _webRetries;
     private readonly Action<string> _line;
     private readonly Action _exited;
     private Timer? _poll;
@@ -467,7 +469,7 @@ internal sealed class MpvEngine : IDisposable
         // Niente slang (come Windows): con slang=it mpv accendeva i sottotitoli italiani completi a ogni film anche con
         // l'audio italiano. E subs-fallback=no: altrimenti mpv accende comunque la traccia marcata "default" (spesso i
         // sottotitoli completi). All'avvio restano solo i forzati nella lingua dell'audio (subs-fallback-forced).
-        Opt("alang", "it,ita,en,eng");
+        Opt("alang", AudioTrackPreference.MpvAlang());
         Opt("subs-fallback", "no");
         Opt("terminal", "no");
         // Shader della GPU compilati una volta sola (la prima apertura spendeva ~2,5 s a crearli).
@@ -501,6 +503,17 @@ internal sealed class MpvEngine : IDisposable
             Opt("demuxer-lavf-probesize", "65536");
             Opt("network-timeout", "0");
         }
+        // Blu-ray con i menu (MacBlurayNav): la stessa diretta, in MPEG-TS. Il flusso dei pulsanti (IG) e' gia' tolto
+        // dal navigatore, cosi' l'analisi finisce appena ha video e audio.
+        else if (file.Contains("/bdnav/", StringComparison.Ordinal))
+        {
+            Opt("cache", "no");
+            Opt("demuxer-readahead-secs", "1");
+            Opt("demuxer-lavf-format", "mpegts");
+            Opt("demuxer-lavf-probesize", "1000000");
+            Opt("demuxer-lavf-analyzeduration", "1");
+            Opt("network-timeout", "0");
+        }
         int init = mpv_initialize(_ctx);
         MacAppIcon.RestoreSoon(); // libmpv mette la sua icona all'app
         if (init < 0) throw new InvalidOperationException("mpv: " + Marshal.PtrToStringUTF8(mpv_error_string(init)));
@@ -512,14 +525,22 @@ internal sealed class MpvEngine : IDisposable
         });
         _events = new Thread(EventLoop) { IsBackground = true, Name = "mpv events" };
         _events.Start();
-        bool stream = (file.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || file.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) && !file.Contains("/dvdnav/", StringComparison.Ordinal);
+        bool stream = (file.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || file.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) && !file.Contains("/dvdnav/", StringComparison.Ordinal) && !file.Contains("/bdnav/", StringComparison.Ordinal);
         _line("info mpv: apro il file");
         // Blu-ray (MacDisc.MpvUrl): libbluray dal disco o dalla cartella, titolo principale.
         if (file.StartsWith("cinecore-bd:", StringComparison.Ordinal))
         {
             var parts = file["cinecore-bd:".Length..].Split('|', 2);
+            MacDisc.PrepareProtection(parts[0]); // MakeMKV o libaacs (protetti), prima che libbluray apra il disco
             SetProperty("bluray-device", parts[0]);
             file = "bd://" + (parts.Length > 1 ? parts[1] : ""); // bd://mpls/N per un titolo scelto
+        }
+        // YouTube risponde 403 a chi chiede un file grande tutto insieme (soprattutto i 4K): si chiede a pezzi da 10 MB, come yt-dlp.
+        if (file.Contains(".googlevideo.com/", StringComparison.OrdinalIgnoreCase))
+        {
+            SetProperty("curl-max-request-size", "10000000");
+            SetProperty("stream-lavf-o", "request_size=10000000");
+            _webRetry = file; _webRetries = 4;
         }
         Command("loadfile", stream ? CinecorePlayer2025.Utilities.JellyfinClient.PlaybackUrl(file) : file);
         _poll = new Timer(_ => Poll(), null, 250, 250);
@@ -680,11 +701,18 @@ internal sealed class MpvEngine : IDisposable
                     return;
                 case EventFileLoaded:
                     _line("info mpv: file aperto");
+                    _webRetry = null;
                     ApplyDtsPassthrough();
                     // Audio in un flusso a parte (YouTube): come SetExternalAudioUrl di Windows.
                     if (!string.IsNullOrWhiteSpace(ExternalAudio))
                     {
                         int added = CommandResult("audio-add", ExternalAudio!, "select", "Audio esterno");
+                        // YouTube ogni tanto rifiuta (403) un indirizzo appena creato e lo accetta poco dopo: senza riprovare il video restava muto.
+                        for (int again = 0; added < 0 && again < 3 && !_stopping && ExternalAudio!.StartsWith("http", StringComparison.OrdinalIgnoreCase); again++)
+                        {
+                            Thread.Sleep(500);
+                            added = CommandResult("audio-add", ExternalAudio!, "select", "Audio esterno");
+                        }
                         _line($"info mpv: audio separato {(added >= 0 ? "aggiunto" : "non aggiunto: " + Marshal.PtrToStringUTF8(mpv_error_string(added)))}");
                         ReportTracks();
                     }
@@ -693,6 +721,8 @@ internal sealed class MpvEngine : IDisposable
                     if (_holdStart) { _holdStart = false; SetProperty("pause", "no"); }
                     // Nuova qualita' partita: anche risoluzione e tracce nuove (prima restava scritta la qualita' di prima).
                     if (_replacing) { _replacing = false; ReportTracks(); ReportMedia(); _line("replaced"); }
+                    // Nuovo tratto del disco con i menu (menu -> film): le sue tracce, prima restavano quelle del menu.
+                    else if (_navLoaded && _readySent) { _navLoaded = false; ReportTracks(); ReportMedia(); }
                     if (!_readySent)
                     {
                         _readySent = true;
@@ -704,6 +734,13 @@ internal sealed class MpvEngine : IDisposable
                 case EventEndFile:
                     var end = ev.Data != IntPtr.Zero ? Marshal.PtrToStructure<MpvEndFile>(ev.Data) : default;
                     if (end.Reason == 0) _line("ended");                       // EOF
+                    else if (end.Reason == 4 && _webRetry is { } web && _webRetries > 0 && !_stopping)
+                    {
+                        // Lo stesso rifiuto sul video, prima che si sia mai aperto.
+                        _webRetries--;
+                        Thread.Sleep(700);
+                        if (!_stopping) { _line("info mpv: riprovo ad aprire il video"); Command("loadfile", web); }
+                    }
                     else if (end.Reason == 4) _line("error " + (Marshal.PtrToStringUTF8(mpv_error_string(end.Error)) ?? "apertura non riuscita"));
                     break;
             }
@@ -712,6 +749,8 @@ internal sealed class MpvEngine : IDisposable
 
     // Indici come quelli di LAV, unici fra i gruppi: 1xx audio, 2xx sottotitoli (e 299 = "Nessun sottotitolo").
     private const int AudioBase = 100, SubBase = 200, SubOff = 299;
+
+    private volatile bool _navLoaded;
 
     private void ReportTracks()
     {
@@ -796,7 +835,7 @@ internal sealed class MpvEngine : IDisposable
             {
                 case "play": SetProperty("pause", "no"); break;
                 // DVD con i menu (MacDvdNav): nuova generazione del flusso, al posto di quella che c'era.
-                case "load": Command("loadfile", arg, "replace"); break;
+                case "load": _navLoaded = true; Command("loadfile", arg, "replace"); break;
                 case "replace":
                 {
                     // Cambio di qualita' di uno stream: lo stesso player carica l'altro indirizzo dal punto in corso
@@ -897,6 +936,14 @@ internal sealed class MpvEngine : IDisposable
                     SetProperty("video-aspect-override", "-1");
                     double par = Double("video-params/par") is > 0 and var pixel ? pixel : 1;
                     double frame = w * par / h;
+                    if (arg.StartsWith("both", StringComparison.Ordinal))
+                    {
+                        // Tutti e due gli occhi per una TV 3D: il fotogramma intero con le proporzioni di un occhio.
+                        SetProperty("video-crop", "");
+                        double one = arg == "both-sbs" ? (frame >= 2.6 ? frame / 2 : frame) : (frame <= 1.2 ? frame * 2 : frame);
+                        SetProperty("video-aspect-override", one.ToString("0.#####", CultureInfo.InvariantCulture));
+                        break;
+                    }
                     bool sbs = arg == "sbs";
                     int cw = sbs ? (int)(w / 2) & ~1 : (int)w, ch = sbs ? (int)h : (int)(h / 2) & ~1;
                     SetProperty("video-crop", cw + "x" + ch + "+0+0");
@@ -918,6 +965,7 @@ internal sealed class MpvEngine : IDisposable
                     SetProperty("video-crop", cw + "x" + ch + "+" + ((int)((w - cw) / 2) & ~1) + "+" + ((int)((h - ch) / 2) & ~1));
                     break;
                 }
+                case "shot": Command("screenshot-to-file", arg, "window"); break; // solo per le prove
                 case "key":
                     // Le statistiche del renderer (Ctrl+J su madVR): quelle di mpv.
                     if (arg.Equals("ctrl+j", StringComparison.OrdinalIgnoreCase)) Command("script-binding", "stats/display-stats-toggle");

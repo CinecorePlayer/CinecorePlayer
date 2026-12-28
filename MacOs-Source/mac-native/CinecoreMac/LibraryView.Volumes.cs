@@ -28,6 +28,7 @@ internal sealed partial class LibraryView
             if (Marshal.PtrToStringUTF8(path) is { Length: > 0 } volume)
                 Dispatcher.UIThread.Post(() => _ = RefreshVolumeAsync(volume, mounted != 0));
         };
+        RefreshFolderWatchers();
         try { _volumeObserver = CinecoreObserveVolumes(_volumeChanged); }
         catch (DllNotFoundException) { }
         catch (EntryPointNotFoundException) { }
@@ -36,6 +37,7 @@ internal sealed partial class LibraryView
     internal void StopObservingVolumes()
     {
         _volumeLifetime.Cancel();
+        StopFolderWatchers();
         if (_volumeObserver != IntPtr.Zero)
         {
             CinecoreStopObservingVolumes(_volumeObserver);
@@ -52,6 +54,7 @@ internal sealed partial class LibraryView
             .Where(c => LibraryStore.GetRoots(c).Any(root => LibraryStore.OnVolume(root, volume)))
             .OrderByDescending(c => c == _category).ToArray();
         if (categories.Length == 0) return;
+        RefreshFolderWatchers();
         try
         {
             foreach (string category in categories)

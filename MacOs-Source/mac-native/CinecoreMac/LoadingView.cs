@@ -64,6 +64,15 @@ internal sealed class LoadingView : Control
     /// <summary>Immagine arrivata dopo (miniatura di YouTube): entra se la schermata e' ancora quella.</summary>
     public void SetArt(string art) { if (IsVisible) { _art = art; InvalidateVisual(); } }
 
+    /// <summary>Titolo e sfondo trovati su TMDb durante il caricamento (video aperti da fuori): entrano se c'e' ancora la schermata.</summary>
+    public void UpdateArt(string? title, string? art)
+    {
+        if (!IsVisible) return;
+        if (!string.IsNullOrWhiteSpace(title)) _title = title;
+        if (!string.IsNullOrWhiteSpace(art)) _art = art;
+        InvalidateVisual();
+    }
+
     /// <summary>
     /// Prima del film: un indirizzo web da risolvere (YouTube). La schermata c'e' subito; il Show che segue continua da qui.
     /// </summary>
@@ -86,6 +95,9 @@ internal sealed class LoadingView : Control
     }
 
     /// <summary>Il film e' pronto: la barra corre in fondo, poi la schermata sfuma via.</summary>
+    /// <summary>Comincia la dissolvenza sul film.</summary>
+    public event Action? Revealing;
+
     public void Finish() { if (IsVisible) { _finishing = true; _target = 1; _message = _renderer + " pronto"; } }
 
     public void Hide() { IsVisible = false; _frames.Stop(); }
@@ -95,10 +107,10 @@ internal sealed class LoadingView : Control
         double now = _clock.Elapsed.TotalMilliseconds;
         // La barra insegue la fase raggiunta con un passo costante (scorre in modo uniforme); in attesa avanza appena,
         // senza mai superare la fase successiva.
-        double speed = _finishing ? .045 : .012;
+        double speed = _finishing ? .12 : .012;
         if (_shown < _target) _shown = Math.Min(_target, _shown + speed);
         else if (!_finishing && _shown < _target + .06) _shown += .0004;
-        if (_finishing && _shown >= .999 && _fadeStartMs < 0) _fadeStartMs = now;
+        if (_finishing && _shown >= .999 && _fadeStartMs < 0) { _fadeStartMs = now; Revealing?.Invoke(); }
         if (_fadeStartMs >= 0 && now - _fadeStartMs > 220) { Hide(); return; }
         InvalidateVisual();
     }

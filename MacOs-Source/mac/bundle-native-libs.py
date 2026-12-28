@@ -77,7 +77,8 @@ def main():
     queue = [os.path.realpath(mpv), moltenvk]
     # DVD: libdvdread e libdvdcss (protetti, MacDvdRead; libdvdcss la carica libdvdread da sola) e libdvdnav (menu, MacDvdNav).
     # Automix: Rubber Band (tempo dei brani senza cambiare l'intonazione, RubberBandStretcher).
-    for extra in ("libdvdread.8.dylib", "libdvdcss.2.dylib", "libdvdnav.4.dylib", "librubberband.3.dylib"):
+    # Blu-ray protetti: libaacs (libbluray la apre con dlopen, vedi sotto il nome libaacs.dylib).
+    for extra in ("libdvdread.8.dylib", "libdvdcss.2.dylib", "libdvdnav.4.dylib", "librubberband.3.dylib", "libaacs.0.dylib"):
         path = os.path.join(BREW, "lib", extra)
         if os.path.exists(path): queue.append(os.path.realpath(path))
     tools = [os.path.realpath(shutil.which(t, path=os.path.join(BREW, "bin")) or "") for t in ("ffmpeg", "ffprobe")]
@@ -105,10 +106,25 @@ def main():
 
     name_of = {src: name for name, src in libs.items()}
 
+    # Librerie compilate per il macOS di questo Mac: si copiano le stesse versioni compilate per macOS 15.
+    portable_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dist", "mac-native", "brew-macos15")
+    subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fetch-portable-libs.py"),
+                    portable_dir, *libs.values(), *tools], check=True)
+
+    def portable(src):
+        cellar = os.path.join(BREW, "Cellar") + "/"
+        cand = os.path.join(portable_dir, "Cellar", src[len(cellar):]) if src.startswith(cellar) else ""
+        return cand if cand and os.path.isfile(cand) else src
+
     def fix(dst, src, prefix):
         os.chmod(dst, 0o755)
         args = []
-        for ref, target in refs[src]:
+        # I riferimenti si leggono dal file copiato: la variante per macOS 15 puo' scriverli in modo diverso.
+        actual = [(r, os.path.realpath(r)) for r in deps(dst) if r.startswith(BREW)]
+        for _, target in actual:
+            if target not in name_of:
+                raise SystemExit(f"{os.path.basename(dst)}: dipendenza non prevista {target}")
+        for ref, target in dict([*refs[src], *actual]).items():
             args += ["-change", ref, prefix + name_of[target]]
         if args:
             subprocess.run(["install_name_tool", *args, dst], check=True, capture_output=True)
@@ -119,23 +135,36 @@ def main():
     # libavcodec con i canali alti del DTS:X (mac/build-ffmpeg-dtsx.sh): stessa versione e dipendenze di quella di
     # Homebrew, si copia al suo posto (i riferimenti restano quelli dell'originale).
     overrides = {}
-    for path in filter(None, (os.environ.get("CINECORE_AVCODEC_DYLIB"),)):
+    for path in filter(None, (os.environ.get("CINECORE_AVCODEC_DYLIB"), os.environ.get("CINECORE_ASS_DYLIB"))):
         if os.path.isfile(path):
             overrides[".".join(os.path.basename(path).split(".")[:2])] = path  # "libavcodec.63"
     for name, src in libs.items():
         dst = os.path.join(frameworks, name)
         override = overrides.get(".".join(name.split(".")[:2]))
-        shutil.copy2(override or src, dst)
+        shutil.copy2(override or portable(src), dst)
         if override:
-            print(f"{name}: versione con i canali alti del DTS:X")
+            print(f"{name}: versione di Cinecore")
         os.chmod(dst, 0o755)
         subprocess.run(["install_name_tool", "-id", "@rpath/" + name, dst], check=True, capture_output=True)
         fix(dst, src, "@loader_path/")
     for t in tools:
         dst = os.path.join(macos, os.path.basename(t))
         if os.path.realpath(dst) != t:
-            shutil.copy2(t, dst)
+            shutil.copy2(portable(t), dst)
         fix(dst, t, "@executable_path/../Frameworks/")
+
+    # libbluray su macOS cerca "libaacs.dylib" (senza versione) accanto a se' (@loader_path, dl_posix.c).
+    if "libaacs.0.dylib" in libs:
+        link = os.path.join(frameworks, "libaacs.dylib")
+        if os.path.lexists(link):
+            os.remove(link)
+        os.symlink("libaacs.0.dylib", link)
+
+    # Nessun file del pacchetto deve chiedere un macOS piu' nuovo di quello promesso.
+    for path in [os.path.join(frameworks, n) for n in libs] + [os.path.join(macos, os.path.basename(t)) for t in tools]:
+        for line in subprocess.run(["vtool", "-show-build", path], capture_output=True, text=True).stdout.splitlines():
+            if line.strip().startswith("minos") and float(line.split()[1]) > 15:
+                raise SystemExit(f"{os.path.basename(path)} chiede macOS {line.split()[1]}")
 
     # Il caricatore Vulkan legge questo file (VK_DRIVER_FILES, impostato da MpvEngine): percorso relativo al json.
     icd["ICD"]["library_path"] = "./libMoltenVK.dylib"
@@ -146,7 +175,7 @@ def main():
         leftovers += [f"{os.path.basename(f)} -> {d}" for d in deps(f) if d.startswith((BREW, "/usr/local"))]
     if leftovers:
         raise SystemExit("riferimenti a Homebrew rimasti:\n" + "\n".join(leftovers))
-    size = sum(os.path.getsize(os.path.join(frameworks, n)) for n in os.listdir(frameworks))
+    size = sum(os.path.getsize(os.path.join(frameworks, n)) for n in os.listdir(frameworks) if not os.path.islink(os.path.join(frameworks, n)))
     print(f"Componenti nativi: {len(libs)} librerie, ffmpeg + ffprobe, {size / 1e6:.0f} MB")
 
 

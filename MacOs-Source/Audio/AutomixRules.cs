@@ -80,7 +80,7 @@ internal enum CuePlacement { Start, Middle, End }
 /// <summary>
 /// Le regole numeriche verificate nel laboratorio Soloist (emulazione del codice originale su metadati sintetici),
 /// riscritte in modo indipendente. Le formule sono documentate in
-/// artifacts/spotify-soloist-lab/consegna-claude/DOSSIER-PER-CLAUDE.md; dove scegliamo diversamente lo diciamo.
+/// appunti di analisi; dove scegliamo diversamente lo diciamo.
 /// </summary>
 internal static class AutomixRules
 {

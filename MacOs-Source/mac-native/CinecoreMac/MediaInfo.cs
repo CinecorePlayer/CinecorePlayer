@@ -24,6 +24,8 @@ public sealed class ProbeData
     public List<(double Start, string Title)> Chapters = new();
     public int Width, Height, VideoBits, DolbyVisionProfile, VideoKbps;
     public double Fps;
+    /// <summary>Proporzioni a schermo: pixel non quadrati (DVD, anamorfici) e video girati di 90 gradi compresi. 0 = ignote.</summary>
+    public double DisplayAspect;
     public string AudioCodec = "", AudioProfile = "", AudioLayout = "";
     public int AudioChannels, AudioRate, AudioKbps;
 }
@@ -72,15 +74,13 @@ public static class MediaProbe
         try
         {
             if (MacTools.Ffprobe is not { } exe) return null;
-            var psi = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true };
             string output = Path.Combine(Path.GetTempPath(), $"cinecore-probe-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
-            foreach (var a in new[] { "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", "-o", output, file }) psi.ArgumentList.Add(a);
-            using var proc = Process.Start(psi);
-            if (proc == null) return null;
-            using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30));
-            try { await proc.WaitForExitAsync(timeout.Token); }
-            catch (OperationCanceledException) { try { proc.Kill(); } catch { } Console.Error.WriteLine("ffprobe: tempo scaduto"); return null; }
-            if (!File.Exists(output)) { Console.Error.WriteLine($"ffprobe: nessun risultato (uscita {proc.ExitCode})"); return null; }
+            // ProcessLauncher, non Process.Start: il fork dell'app (con mpv e il motore audio dentro) fermava per un attimo
+            // la riproduzione e i grafici della musica, che chiedono le informazioni del brano all'apertura.
+            var args = new[] { "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", "-o", output, file };
+            var (exit, _, _) = await Task.Run(() => CinecoreMac.ProcessLauncher.Run(exe, args, false, 30000, System.Threading.CancellationToken.None));
+            if (exit == -1 && !File.Exists(output)) { Console.Error.WriteLine("ffprobe: tempo scaduto o non avviato"); return null; }
+            if (!File.Exists(output)) { Console.Error.WriteLine($"ffprobe: nessun risultato (uscita {exit})"); return null; }
             string json = await File.ReadAllTextAsync(output);
             try { File.Delete(output); } catch { }
             return Parse(json);
@@ -148,6 +148,17 @@ public static class MediaProbe
             r.HasVideo = true;
             r.VideoCodec = Str(v, "codec_name"); r.VideoProfile = Str(v, "profile");
             r.Width = Int(v, "width"); r.Height = Int(v, "height");
+            if (r.Width > 0 && r.Height > 0)
+            {
+                var sar = Str(v, "sample_aspect_ratio").Split(':');
+                double pixel = sar.Length == 2 && double.TryParse(sar[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double sn)
+                    && double.TryParse(sar[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double sd) && sn > 0 && sd > 0 ? sn / sd : 1;
+                r.DisplayAspect = r.Width * pixel / r.Height;
+                if (v.TryGetProperty("side_data_list", out var sides) && sides.ValueKind == JsonValueKind.Array)
+                    foreach (var data in sides.EnumerateArray())
+                        if (data.TryGetProperty("rotation", out var turn) && turn.TryGetDouble(out double degrees) && Math.Abs(Math.Round(degrees / 90)) % 2 == 1)
+                        { r.DisplayAspect = 1 / r.DisplayAspect; break; }
+            }
             r.PixFmt = Str(v, "pix_fmt");
             r.Primaries = Str(v, "color_primaries"); r.Transfer = Str(v, "color_transfer");
             r.ColorSpace = Str(v, "color_space"); r.ColorRange = Str(v, "color_range");

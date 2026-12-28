@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using CinecorePlayer2025.Utilities;
 
 namespace CinecoreMac;
 
@@ -85,6 +86,9 @@ public sealed partial class MainWindow
     {
         if (_video.DvdNav is not { } nav) return null;
         MenuEntry Item(string text, int menu) => new(text, null, () => ShowDvdMenu(nav, menu));
+        // Blu-ray: menu principale e menu pop-up del disco (gli altri menu sono solo dei DVD).
+        if (nav.IsBluray)
+            return new MenuEntry("Menu del Blu-ray", "disc").With(Item("Menu principale", MacDvdNav.MenuRoot), Item("Menu pop-up", MacDvdNav.MenuTitle));
         return new MenuEntry("Menu del DVD", "disc").With(
             Item("Menu principale", MacDvdNav.MenuRoot),
             Item("Menu dei titoli", MacDvdNav.MenuTitle),
@@ -97,7 +101,7 @@ public sealed partial class MainWindow
 
     /// <summary>Un menu del disco. Se il film sta su madVR / MPC-VR, il navigatore si porta prima al punto del film
     /// (cosi' "Riprendi" del disco torna li') e i menu ripartono con MPV.</summary>
-    private void ShowDvdMenu(MacDvdNav nav, int menu)
+    private void ShowDvdMenu(IDiscNav nav, int menu)
     {
         if (_video.DvdFeatureOn != null && _file is { } file)
         {
@@ -107,6 +111,148 @@ public sealed partial class MainWindow
             return;
         }
         if (!nav.Menu(menu)) _osd.Show("Il disco non ha questo menu", 2000);
+    }
+
+    // Metadati del disco: chiave = etichetta come titolo ("The Lego Movie 2"), come PlaybackTitleHints del player Windows.
+    private string? _discMetaFor;
+    private string? _discMetaTitle, _discMetaBackdrop;
+
+    /// <summary>La chiave TMDb di un file: per i dischi l'etichetta (la radice "E:\" non dice niente), altrimenti il percorso.</summary>
+    private static string MetadataKey(string file) =>
+        MacDisc.TryResolve(file, out var disc) && disc.Label.Length > 0 ? disc.Label : file;
+
+    /// <summary>DVD e Blu-ray non stanno in libreria: titolo, sfondo e cast si cercano su TMDb durante il caricamento
+    /// (prima la schermata restava nera col nome del volume e Info/Cast vuoti).</summary>
+    private void LookupDiscMetadata(string file)
+    {
+        if (_library.ItemFor(file) != null) return;
+        // [NOI, 2026-11-24] Anche i video aperti da fuori (Esplora file, Apri con): titolo e sfondo da TMDb come in
+        // libreria, con la rete di sicurezza dei nomi; prima restava il nome pulito del file, anche quando era sbagliato.
+        bool loose = !IsStream(file) && LibraryStore.IsVideoPath(file) && File.Exists(file) && !MacDisc.TryResolve(file, out _);
+        if (loose) { LookupFileMetadata(file); return; }
+        if (!MacDisc.TryResolve(file, out var disc)) return;
+        if (_discMetaFor == file)
+        {
+            if (_discMetaTitle != null) _hud.Title = _discMetaTitle;
+            _loading.UpdateArt(_discMetaTitle, _discMetaBackdrop);
+            return;
+        }
+        _discMetaFor = file; _discMetaTitle = null; _discMetaBackdrop = null;
+        string key = disc.Label;
+        if (key.Length == 0 || !MovieMetadataService.HasCustomTmdbApiKey) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(25));
+                var r = MovieMetadataService.ResolveTitleAndBackdrop(key, null, cts.Token);
+                string? backdrop = !string.IsNullOrWhiteSpace(r.localBackdropPath) && File.Exists(r.localBackdropPath) ? r.localBackdropPath : null;
+                string? title = string.IsNullOrWhiteSpace(r.normalizedTitle) ? null : r.normalizedTitle;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_discMetaFor != file) return;
+                    _discMetaTitle = title; _discMetaBackdrop = backdrop;
+                    if (_file == file)
+                    {
+                        if (title != null && _titleOverride == null) _hud.Title = title;
+                        _loading.UpdateArt(_titleOverride == null ? title : null, backdrop);
+                    }
+                });
+                var rich = MovieMetadataService.ResolveRichMetadata(key, null, AppLanguage.TmdbLocale(L10n.Language), cts.Token, includeReviews: false);
+                var cast = rich.CastMembers.Select(c => (c.Name, c.Character, c.ProfilePath)).ToList();
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_castFor != file || cast.Count == 0) return;
+                    _castList = cast;
+                    _hud.CastAvailable = true;
+                    _hud.InvalidateVisual();
+                });
+            }
+            catch (Exception ex) { Console.Error.WriteLine("[disco] metadati TMDb non trovati: " + ex.Message); }
+        });
+    }
+
+    private void LookupFileMetadata(string file)
+    {
+        if (_discMetaFor == file)
+        {
+            if (_discMetaTitle != null && _titleOverride == null) _hud.Title = _discMetaTitle;
+            _loading.UpdateArt(_titleOverride == null ? _discMetaTitle : null, _discMetaBackdrop);
+            return;
+        }
+        _discMetaFor = file; _discMetaTitle = null; _discMetaBackdrop = null;
+        // [NOI, 2026-11-26] File gia' aperto un'altra volta: titolo e sfondo salvati subito, senza rete (prima si
+        // aspettava sempre TMDb e lo sfondo arrivava a film gia' partito).
+        try
+        {
+            string? cachedBackdrop = MovieMetadataService.GetCachedBackdropPath(file);
+            string? cachedTitle = MovieMetadataService.IsCachedTitleResolved(file) ? MovieMetadataService.GetBestKnownDisplayTitle(file) : null;
+            if (string.IsNullOrWhiteSpace(cachedTitle)) cachedTitle = null;
+            if (cachedBackdrop != null || cachedTitle != null) ApplyFileMetadata(file, cachedTitle, cachedBackdrop);
+        }
+        catch { }
+        if (!MovieMetadataService.HasCustomTmdbApiKey) return;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // Come PlayerForm.LoadingArt di Windows: lo sfondo per la schermata di caricamento parte subito, in parallelo a
+        // titolo (copertina con la rete di sicurezza dei nomi) e cast; prima era tutto in fila e arrivava dopo 10-12 s.
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(25));
+                var r = MovieMetadataService.ResolveTitleAndBackdrop(file, null, cts.Token);
+                string? backdrop = !string.IsNullOrWhiteSpace(r.localBackdropPath) && File.Exists(r.localBackdropPath) ? r.localBackdropPath : null;
+                Console.Error.WriteLine($"[file] sfondo di \"{Path.GetFileName(file)}\": {(backdrop != null ? "ok" : "-")} in {clock.ElapsedMilliseconds} ms");
+                if (backdrop != null) Dispatcher.UIThread.Post(() => ApplyFileMetadata(file, null, backdrop));
+            }
+            catch (Exception ex) { Console.Error.WriteLine("[file] sfondo TMDb non trovato: " + ex.Message); }
+        });
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var poster = MovieMetadataService.ResolveTitleAndPoster(file, null, cts.Token);
+                string? title = MovieMetadataService.IsCachedTitleResolved(file) ? MovieMetadataService.GetBestKnownDisplayTitle(file) : null;
+                if (string.IsNullOrWhiteSpace(title)) title = null;
+                Console.Error.WriteLine($"[file] metadati di \"{Path.GetFileName(file)}\": {title ?? "-"} ({poster.year}) in {clock.ElapsedMilliseconds} ms");
+                if (title != null) Dispatcher.UIThread.Post(() => ApplyFileMetadata(file, title, null));
+                // Sfondo non trovato col nome del file: si riprova col titolo appena confermato.
+                if (_discMetaBackdrop == null && title != null)
+                {
+                    var r = MovieMetadataService.ResolveTitleAndBackdrop(file, null, cts.Token);
+                    if (!string.IsNullOrWhiteSpace(r.localBackdropPath) && File.Exists(r.localBackdropPath))
+                    {
+                        string backdrop = r.localBackdropPath;
+                        Dispatcher.UIThread.Post(() => ApplyFileMetadata(file, null, backdrop));
+                    }
+                }
+                // Cast (e trama, generi) per i tasti Cast e Info, come i film della libreria.
+                var rich = MovieMetadataService.ResolveRichMetadata(file, null, AppLanguage.TmdbLocale(L10n.Language), cts.Token, includeReviews: false);
+                var cast = rich.CastMembers.Select(c => (c.Name, c.Character, c.ProfilePath)).ToList();
+                Console.Error.WriteLine($"[file] cast di \"{Path.GetFileName(file)}\": {cast.Count} interpreti in {clock.ElapsedMilliseconds} ms");
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_castFor != file || cast.Count == 0) return;
+                    _castList = cast;
+                    _hud.CastAvailable = true;
+                    _hud.InvalidateVisual();
+                });
+            }
+            catch (Exception ex) { Console.Error.WriteLine("[file] metadati TMDb non trovati: " + ex.Message); }
+        });
+    }
+
+    /// <summary>Titolo e/o sfondo arrivati per un file aperto da fuori: HUD e schermata di caricamento.</summary>
+    private void ApplyFileMetadata(string file, string? title, string? backdrop)
+    {
+        if (_discMetaFor != file) return;
+        if (title != null) _discMetaTitle = title;
+        if (backdrop != null) _discMetaBackdrop = backdrop;
+        if (_file != file) return;
+        if (_discMetaTitle != null && _titleOverride == null) _hud.Title = _discMetaTitle;
+        _loading.UpdateArt(_titleOverride == null ? _discMetaTitle : null, _discMetaBackdrop);
+        _hud.InvalidateVisual();
     }
 
     private void WireDvdHandOff()
@@ -145,6 +291,8 @@ public sealed partial class MainWindow
     private void EjectDisc(string root)
     {
         if (_file is { } file && MacDisc.TryResolve(file, out var playing) && playing.Root == root) CloseFile();
+        // Il navigatore dei menu Blu-ray tiene aperti i file del disco: si chiude prima di espellere.
+        MacBlurayNav.CloseAll(root);
         _ = Task.Run(() => MacDisc.Eject(root));
         _osd.Show("Espello il disco…", 2000);
     }

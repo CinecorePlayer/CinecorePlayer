@@ -25,13 +25,25 @@ public sealed partial class MainWindow
     [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")]
     private static extern int CGDisplayIsBuiltin(uint display);
 
+    /// <summary>
+    /// Preset scelto a mano: cambiando motore vale lo stesso livello dell'altro motore (madvr-ultra -> mpcvr-ultra).
+    /// Un preset dell'utente esiste solo per il suo motore: sugli altri valgono le Impostazioni.
+    /// </summary>
+    private RenderPresets.Preset? ManualPreset(string renderer)
+    {
+        if (RenderPresets.Find(_presetMode) is not { } manual) return null;
+        if (manual.Renderer == renderer) return manual;
+        return manual.Id.StartsWith(manual.Renderer + "-", StringComparison.Ordinal)
+            ? RenderPresets.Find(renderer + manual.Id[manual.Renderer.Length..]) : null;
+    }
+
     /// <summary>Preset per il film che sta per partire con questo motore (null = Impostazioni normali).</summary>
     private async Task<RenderPresets.Preset?> ChoosePresetAsync(string file, string renderer)
     {
         _autoPresetName = null;
         if (_presetMode == "") return null;
         if (_presetMode != "auto" && _presetMode != "custom")
-            return RenderPresets.Find(_presetMode) is { } manual && manual.Renderer == renderer ? manual : null;
+            return ManualPreset(renderer);
         if (_presetMode == "custom" && !RenderPresets.HasRules(renderer)) return null;
         ProbeData? probe = _probedFile == file ? _probe : null;
         // Le condizioni sul film (risoluzione, HDR, fotogrammi) aspettano la lettura del file, al massimo 2 secondi.
@@ -84,10 +96,11 @@ public sealed partial class MainWindow
             { Checked = _presetMode == "custom", Value = _presetMode == "custom" && hasEngine ? ComponentSettings.ActivePreset?.Name ?? "Impostazioni" : null });
         root.Children.Add(new MenuEntry("Disattiva preset", "power", () => ChoosePreset("")) { Checked = _presetMode == "" });
         if (presets.Count > 0) root.Children.Add(MenuEntry.Sep());
+        string? manualId = _presetMode is "auto" or "custom" or "" ? null : ManualPreset(engine)?.Id;
         foreach (var preset in presets)
         {
             string id = preset.Id;
-            root.Children.Add(new MenuEntry(preset.Name, PresetIcon(preset), () => ChoosePreset(id)) { Checked = _presetMode == id });
+            root.Children.Add(new MenuEntry(preset.Name, PresetIcon(preset), () => ChoosePreset(id)) { Checked = manualId == id });
         }
         root.Children.Add(MenuEntry.Sep());
         root.Children.Add(new MenuEntry("Gestisci preset…", "settings", () => OpenSettings("Preset")));

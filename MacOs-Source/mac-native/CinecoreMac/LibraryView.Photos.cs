@@ -16,14 +16,17 @@ internal sealed partial class LibraryView
     private static readonly string[] MonthNames = { "Gennaio", "Febbraio", "Marzo", "Aprile", "Maggio", "Giugno", "Luglio", "Agosto", "Settembre", "Ottobre", "Novembre", "Dicembre" };
 
     private static bool UsesTemporalSections(string category) => category is "Photos" or "Videos";
+    /// <summary>Foto o Video per le sezioni per mese (nei Preferiti dipende dalla vista scelta).</summary>
+    private string TemporalCategory => _category == "Favourites" ? (_favTab == FavPhotos ? "Photos" : "Videos") : _category;
 
     /// <summary>BuildTemporalSections: per mese, dal piu' recente; "Senza data" in fondo.</summary>
     private List<(string Title, List<LibraryItem> Items)> TemporalSections(IReadOnlyList<LibraryItem> items)
     {
         // Come Windows: per nome o dimensione una sola sezione; "Meno recenti" tiene i mesi, dal piu' vecchio.
-        if ((_category == "Photos" && _sortMode is 1 or 3) || (_category == "Videos" && _sortMode != 0))
-            return new() { (_category == "Photos" ? "Tutte le foto" : "Tutti i video", items.ToList()) };
-        bool oldest = _category == "Photos" && _sortMode == 2;
+        string category = TemporalCategory;
+        if ((category == "Photos" && _sortMode is 1 or 3) || (category == "Videos" && _sortMode != 0))
+            return new() { (category == "Photos" ? "Tutte le foto" : "Tutti i video", items.ToList()) };
+        bool oldest = category == "Photos" && _sortMode == 2;
         var sections = items
             .GroupBy(i => i.SortDateUtc <= DateTime.MinValue.AddDays(1) ? DateTime.MinValue : new DateTime(i.SortDateUtc.ToLocalTime().Year, i.SortDateUtc.ToLocalTime().Month, 1))
             .OrderByDescending(g => g.Key)
@@ -41,7 +44,7 @@ internal sealed partial class LibraryView
     private void DrawTemporalGrid(DrawingContext ctx, Rect viewport, IReadOnlyList<LibraryItem> visible)
     {
         var sections = TemporalSections(visible);
-        bool photos = _category == "Photos";
+        bool photos = TemporalCategory == "Photos";
         double gap = Math.Max(S(20), Math.Round(viewport.Width * 0.010));
         double rowGap = S(20), sectionGap = S(30), headerH = S(32);
         double targetCardW = S(248);

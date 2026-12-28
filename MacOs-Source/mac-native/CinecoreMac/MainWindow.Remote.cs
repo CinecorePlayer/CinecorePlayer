@@ -147,7 +147,7 @@ public sealed partial class MainWindow
             MpcvrNvidiaUpscalingAvailable = RtxAvailable,
             OutputHdr = IsHdrProbe(_probe) && MacSettings.Get("hdrUiProfile", "auto") is not ("tonemap" or "lut"),
             Is3D = _stereo != StereoMode.None,
-            StereoMode = StereoAuto ? "auto" : _stereo == StereoMode.Sbs ? "sbs" : _stereo == StereoMode.Tab ? "tab" : "off",
+            StereoMode = StereoAuto && !_stereoManual ? "auto" : _stereo == StereoMode.Sbs ? "sbs" : _stereo == StereoMode.Tab ? "tab" : "off",
             StereoAvailable = true,
             ExtendedFullscreenAvailable = CanExtendFullscreen || _extendedFs,
             Fullscreen = MacWindowChrome.IsNativeFullscreen(this) || _extendedFs,
@@ -422,7 +422,7 @@ public sealed partial class MainWindow
             case "stereo":
                 switch (Value("mode"))
                 {
-                    case "auto": StereoAuto = true; DetectStereo(announce: true); break;
+                    case "auto": StereoAuto = true; _stereoManual = false; DetectStereo(announce: true); break;
                     case "off": SetStereo(StereoMode.None, manual: true, "3D: nativo"); break;
                     case "sbs": SetStereo(StereoMode.Sbs, manual: true, "3D: Side-by-side → 2D"); break;
                     case "tab": SetStereo(StereoMode.Tab, manual: true, "3D: Top/Bottom → 2D"); break;
@@ -456,8 +456,9 @@ public sealed partial class MainWindow
                     else
                     {
                         _spotlight.Close(); _videoQueue.Clear(); _library.PauseMusic(); ShowLibrary(false);
-                        StartVideo(url, item?.Title ?? title);
                         double? resume = item != null ? _library.ResumeFor(item)?.Position : null;
+                        _startResumes = resume > 1;
+                        try { StartVideo(url, item?.Title ?? title); } finally { _startResumes = false; }
                         _resumeOnReady = resume > 1 ? resume : null;
                     }
                 }
@@ -797,7 +798,7 @@ public sealed partial class MainWindow
     /// (senza niente in corso parte il primo).</summary>
     private void RemoteQueueAdd(List<string> paths)
     {
-        var items = paths.Select(p => _library.ItemFor(p) ?? new LibraryItem { Path = p, Title = Path.GetFileNameWithoutExtension(p) }).ToList();
+        var items = paths.Select(p => _library.ItemFor(p) ?? new LibraryItem { Path = p, Title = FileDisplayTitle(p) }).ToList();
         if (items.Count == 0) return;
         var music = items.Where(i => i.Category == "Music" || (!LibraryStore.IsVideoPath(i.Path) && !i.Path.Contains("://", StringComparison.Ordinal))).ToList();
         if (music.Count > 0) _library.RemoteAddMusicToQueue(music);

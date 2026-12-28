@@ -1,6 +1,6 @@
 # Cinecore Player: All Features
 
-Reference versions: **Windows Beta 4.1 (0.4.1)** and **macOS Beta 1.1 (0.1.1)** (Apple Silicon Mac, macOS 13 or later), November 2026.
+Reference versions: **Windows Beta 4.1 (0.4.1)** and **macOS Beta 1.3 (0.1.3)** (Apple Silicon Mac, macOS 15 or later), December 2026.
 
 Unless a line says otherwise, a feature is on both platforms. **Windows:** and **macOS:** mark what exists on one only or works differently. Features added in Windows Beta 4.1 are marked **(4.1)**.
 
@@ -10,9 +10,10 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Local music**: MP3, FLAC, WAV, OGG, Opus, M4A, AAC, WMA and others (also DSF and APE on Windows, AIFF on macOS).
 - **Photos**: full-window viewer with filmstrip or slideshow (section 11).
 - **Playlists**: `.wpl` files open from Open › Open playlist (on macOS also from the Finder).
-- **Discs**: Blu-ray and DVD from an optical drive, from a folder (`BDMV` or `VIDEO_TS`) and from an ISO image (mounted automatically on macOS). Protected Blu-rays open only if the user supplies the keys: **Windows:** with MakeMKV installed or an imported key file; **macOS:** with libaacs and the user's own `KEYDB.cfg`, importable from Settings › Playback › Protected Blu-rays. The player includes no keys.
+- **Discs**: Blu-ray and DVD from an optical drive, from a folder (`BDMV` or `VIDEO_TS`) and from an ISO image (mounted automatically on macOS). Protected Blu-rays open only if the user supplies the keys: **Windows:** with MakeMKV installed or an imported key file; **macOS:** with MakeMKV installed, or with libaacs and the user's own `KEYDB.cfg`, importable from Settings › Playback › Protected Blu-rays. The player includes no keys.
 - **DVDs like on a standalone player**: disc menus and special features with every engine, in the correct format (16:9 or 4:3 anamorphic). Navigate with the arrows, Enter and Back, the mouse or the phone remote; `M` returns to the disc menu. **macOS:** menus use libdvdnav, with menus, warnings and short titles played by mpv and the film by the chosen engine; CSS-protected DVDs (libdvdcss) are supported.
 - **Direct DVD reading (macOS)**: as an alternative to menus, go straight to the main title and pick chapters, audio and subtitles from the player menu (Settings › Playback › DVD reading).
+- **Blu-ray menus (macOS)**: HDMV menus like on a disc player, with buttons from keyboard, mouse and remote, main and pop-up menu, chapters and return to the menu at the end of the film. With madVR and MPC-VR the menu stays on mpv and the film goes to the chosen engine. BD-J (Java) menus are not supported: those discs start on the film.
 - **Disc resume**: reopening a partly watched disc offers *Resume* / *Start over* (on Windows as a full-screen page with the film's artwork, on macOS as *Resume the film* / *From the menu*).
 - **Discs in the library**: the inserted disc appears among the movies or albums and under Devices while it stays in the drive.
 - **Audio CDs**: open like an album, identified through MusicBrainz (titles, artist, year, cover; saved for next time), read losslessly and played by the Cinecore Audio Engine (gapless, lyrics, scrobbling; on Windows also exclusive/bit-perfect and EQ).
@@ -25,7 +26,7 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Engines**: **madVR**, **MPC Video Renderer** (with LAV Filters and XySubFilter) and **mpv**, one default plus a per-session choice.
   - **Windows:** madVR and MPC-VR run on DirectShow; mpv can decode on NVIDIA graphics cards (NVDEC) **(4.1)**.
   - **macOS:** mpv is native (Vulkan on MoltenVK, VideoToolbox decoding, HDR on the Mac screen in EDR); madVR and MPC-VR run under Wine for ARM64. An **Auto** choice is also available.
-- **macOS: downloadable madVR/MPC-VR engine.** On first launch the app downloads MetalSharp Wine, madVR, MPC Video Renderer, LAV Filters and XySubFilter from their official sites, checks the SHA-256 of every archive and registers the filters. Progress and *Cancel* in Settings › Updates. Without the engine everything plays with mpv.
+- **macOS: madVR/MPC-VR engine.** **[CineMT](https://github.com/CinecorePlayer/CineMT)** (Direct3D on Metal, by Cinecore) and a reduced Wine for ARM64 are inside the app. On first launch the app downloads madVR, MPC Video Renderer, LAV Filters and XySubFilter from their official sites (about 55 MB), checks the SHA-256 of every archive and registers the filters. Progress and *Cancel* in Settings › Updates. Without the engine everything plays with mpv. Needs macOS 15.
 - **Exact presentation (macOS)** with madVR and MPC-VR: every frame leaves at the right vertical sync, on the screen where the film is, also on external screens and 23.976 / 24 Hz projectors.
 - **The engine never changes on its own.** On battery saver, or if madVR keeps dropping frames, the player warns and offers a lighter engine, resuming from the same point. The warning has *Don't show again* and does not appear when a preset is active. **(4.1)**
 - **0 dropped frames at startup and after seeking** with all engines; madVR starts with its render queue full **(4.1)** (macOS: Components › madVR › Performance).
@@ -122,14 +123,14 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
   - 10- or 31-band graphic EQ or parametric EQ (frequency, gain, Q; graph editor on Windows), presets, preamp.
   - ReplayGain per track or album, crossfeed, stereo width, balance, mono, loudness compensation / dynamic AutoEQ, true-peak limiter.
 - **Gapless** (also exclusive/bit-perfect), **crossfade** (Windows: 3, 6 or 10 s, skipped between tracks of the same album) and silence skipping (macOS).
-- **Automix**: beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch; on macOS also inside albums, with style and intensity (three-band EQ, filters, echo, brake, loop). **Crossfade only** style, and no club effects on soundtracks, piano and non-dance music. *Sort queue for mix* by tempo, key and energy.
+- **Automix**: beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch; on macOS also inside albums, with style and intensity (three-band EQ, filters, echo, brake, loop). **Crossfade only** style, and no club effects on soundtracks, piano and non-dance music. *Sort queue for mix* by tempo, key and energy. **macOS (0.1.3):** half and double tempo mixed in time; when a tempo mix is not safe it loops, overlaps softly or crossfades instead of cutting.
 - **Manual mix editor**: both waveforms with beat markers, cue points, tempo and effects; **draw volume, filter and effect curves by hand** and the incoming track follows the outgoing tempo **(4.1)**. A saved transition is reused every time those two tracks play in that order (Windows).
 - **Radio**: when the queue ends, similar tracks from your own library, offline.
 - **Lyrics**: LRCLIB, Genius, lyrics.ovh, synced when available; unsynced lyrics aligned to the vocals (Windows: with faster-whisper, optional, with repeated choruses; macOS: *Sync the lyrics* in the ••• menu of the bar). **(4.1, Windows)** *Tools › Genius: verify connection…* when the site asks for a check.
 - **Artist photos and covers**: from the files, then Spotify, TIDAL (and Deezer on Windows), with your own keys (images and metadata only, no streaming).
 - **Music home**: rotating artist banner, *Continue listening* with album progress, favourites, `.wpl` playlists (cover from the first four albums on macOS).
 - **Meters**: spectrum, spectrogram, waveform, LUFS, stereo, levels and VU with PEAK/CLIP; **macOS** also dynamics, goniometer, phase correlation, live integrated LUFS, true peak, crest and PLR; true peak over the whole track and steadier readouts **(4.1, Windows)**.
-- Full-screen track view, **mini player** (always on top on Windows), glass bar and queue (history, now playing, up next, drag to reorder), repeat, shuffle.
+- Full-screen track view, **mini player** (always on top on Windows; on macOS on real glass, resizable, remembers size and position, with the queue), glass bar and queue (history, now playing, up next, drag to reorder), repeat, shuffle.
 - **Scrobbling** to Last.fm and ListenBrainz, queued while offline.
 
 ## 11. Photos

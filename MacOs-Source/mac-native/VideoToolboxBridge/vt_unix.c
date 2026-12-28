@@ -171,6 +171,15 @@ static NTSTATUS vt_receive(void *args)
         f->mastering.has_luminance = m->has_luminance;
         f->has_mastering = 1;
     }
+    // AVDOVIMetadata e AVDynamicHDRPlus: strutture piatte, uguali nell'FFmpeg di LAV e nel nostro (confrontate il 24/12/2026).
+    static const enum AVFrameSideDataType dynamic[VT_UNIX_SIDES] = {
+        AV_FRAME_DATA_DOVI_METADATA, AV_FRAME_DATA_DOVI_RPU_BUFFER, AV_FRAME_DATA_DYNAMIC_HDR_PLUS};
+    for (int i = 0; p->extended == 1 && i < VT_UNIX_SIDES; i++) {
+        const AVFrameSideData *extra = av_frame_get_side_data(frame, dynamic[i]);
+        if (!extra || !extra->size || extra->size > VT_UNIX_EXTRA_LIMIT) continue;
+        p->side[i] = (uint64_t)(uintptr_t)extra->data;
+        p->side_size[i] = (uint32_t)extra->size;
+    }
     f->light_size = copy_side(frame, AV_FRAME_DATA_CONTENT_LIGHT_LEVEL, f->light, sizeof(f->light));
     p->status = 0;
     return 0;

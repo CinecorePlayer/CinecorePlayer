@@ -32,6 +32,14 @@ internal static class WizardSheet
         return new Rect(size.Width - 64 * u - 120 * u, 34 * u + 18, 120 * u, 36 * u);
     }
 
+    /// <summary>La X in alto a destra (come Impostazioni): quadrato allineato a destra e al centro della riga di Annulla.</summary>
+    public static Rect CloseX(Size size)
+    {
+        var c = Cancel(size);
+        double u = Scale(size), box = Math.Round(40 * u);
+        return new Rect(Math.Round(c.Right - box + 8 * u), Math.Round(c.Center.Y - box / 2), box, box);
+    }
+
     public static Color Back => UiTheme.Panel;
 
     /// <summary>
@@ -159,6 +167,15 @@ internal static class WizardSheet
     {
         var ft = Text(label, 17 * u, Regular, hover ? UiTheme.Text : Soft(255), r.Width, 1, TextAlignment.Right);
         ctx.DrawText(ft, new Point(r.X, r.Y + (r.Height - ft.Height) / 2));
+    }
+
+    /// <summary>La solita X: due bracci, piu' luminosi sotto il puntatore.</summary>
+    public static void DrawCloseX(DrawingContext ctx, Rect r, bool hover, double u)
+    {
+        double c = r.Center.X, m = r.Center.Y, d = Math.Max(5, Math.Floor(r.Width * 21 / 100));
+        var pen = new Pen(new SolidColorBrush(hover ? UiTheme.Text : UiTheme.WithAlpha(UiTheme.Text, 170)), Math.Max(1.6, 2.2 * u), lineCap: PenLineCap.Round);
+        ctx.DrawLine(pen, new Point(c - d, m - d), new Point(c + d, m + d));
+        ctx.DrawLine(pen, new Point(c + d, m - d), new Point(c - d, m + d));
     }
 
     /// <summary>Casella di testo senza fondo ne' bordi (la riga la disegna la scheda).</summary>

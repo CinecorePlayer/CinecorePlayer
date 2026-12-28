@@ -4,7 +4,7 @@ using System;
 namespace CinecoreMac;
 
 /// <summary>
-/// Pezzi che il codice condiviso con la versione Windows (registro PER-MAC del 23/11/2026) usa anche fuori dai blocchi
+/// Pezzi che il codice condiviso con la versione Windows usa anche fuori dai blocchi
 /// solo-Windows. Sul Mac il vetro e' quello nativo di macOS: la cache del vetro di Windows qui non fa nulla.
 /// </summary>
 internal sealed class GlassCache : IDisposable

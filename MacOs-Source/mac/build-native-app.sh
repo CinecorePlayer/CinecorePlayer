@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Crea dist/CinecorePlayer2026.app (nome dell'utente; il 20/11 corretto da "CinecorePlayere2026", eseguibile CinecorePlayer2026): interfaccia nativa (Avalonia, Apple Silicon), video con libmpv nel pacchetto
-# (Contents/Frameworks) e, per madVR/MPC-VR, il VideoHost sotto Wine (dist/mac/runtime-wine11, dist/mac-native/videohost-current). Uso: bash mac/build-native-app.sh
+# (Contents/Frameworks) e, per madVR/MPC-VR, il VideoHost con CineMT e Wine alleggerito. Uso: bash mac/build-native-app.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$ROOT/dist/CinecorePlayer2026.app"
@@ -9,25 +9,35 @@ OLD_APP="$ROOT/dist/CinecorePlayere2026.app"
 PUB="$ROOT/dist/mac-native/cinecore-mac-publish"
 HOST_PUB="$ROOT/dist/mac-native/cinecore-videohost-publish"
 DOTNET="${DOTNET:-$HOME/.dotnet/dotnet}"
-"$DOTNET" publish "$ROOT/mac-native/CinecoreMac/CinecoreMac.csproj" -c Release -r osx-arm64 --self-contained -o "$PUB" >/dev/null
-"$DOTNET" publish "$ROOT/mac-native/VideoHost/VideoHost.csproj" -c Release -r win-x64 --self-contained -o "$HOST_PUB" >/dev/null
+"$DOTNET" publish "-p:PathMap=$ROOT=/cinecore" "$ROOT/mac-native/CinecoreMac/CinecoreMac.csproj" -c Release -r osx-arm64 --self-contained -o "$PUB" >/dev/null
+"$DOTNET" publish "-p:PathMap=$ROOT=/cinecore" "$ROOT/mac-native/VideoHost/VideoHost.csproj" -c Release -r win-x64 --self-contained -o "$HOST_PUB" >/dev/null
 [[ ! -e "$STAGE" ]] || { echo "Esiste già un pacchetto di build: $STAGE" >&2; exit 1; }
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 trap 'rm -rf -- "$STAGE"' EXIT
 ditto "$PUB" "$STAGE/Contents/MacOS"
 # L'eseguibile porta il nome dell'app (l'apphost di .NET trova CinecoreMac.dll anche rinominato).
 mv "$STAGE/Contents/MacOS/CinecoreMac" "$STAGE/Contents/MacOS/CinecorePlayer2026"
-# Motore madVR/MPC-VR: i pezzi nostri (mac/build-engine-overlay.sh) e il manifesto con gli indirizzi ufficiali e le
-# impronte di Wine e dei filtri, che l'app scarica dai siti degli autori al primo avvio.
-[[ -f "$ROOT/dist/engine-pack/overlay/cinecore-settings.reg" ]] || bash "$ROOT/mac/build-engine-overlay.sh"
+# Motore madVR/MPC-VR (mac/build-engine-overlay.sh): Wine alleggerito, i pezzi nostri e il manifesto con gli indirizzi
+# ufficiali e le impronte dei filtri, che l'app scarica dai siti degli autori al primo avvio.
+[[ -f "$ROOT/dist/engine-pack/overlay/wine.tar.xz" ]] || bash "$ROOT/mac/build-engine-overlay.sh"
 ditto "$ROOT/dist/engine-pack/overlay" "$STAGE/Contents/Resources/Engine"
-# Una cartella che finisce in .app dentro il pacchetto sembrerebbe un'app annidata: nell'app si chiama wine-overlay.
-mv "$STAGE/Contents/Resources/Engine/MetalSharp-Wine-IOSurface.app" "$STAGE/Contents/Resources/Engine/wine-overlay"
 cp "$ROOT/mac/engine-manifest.json" "$STAGE/Contents/Resources/Engine/engine-manifest.json"
-# Il VideoHost va aggiornato insieme al player. Wine e i filtri restano nel motore scaricabile.
+# Il VideoHost va aggiornato insieme al player.
 ditto "$HOST_PUB" "$STAGE/Contents/Resources/VideoHost"
+# CineMT, il motore Direct3D: accanto a VideoHost.exe (mac/build-cinemt.sh lo compila dai sorgenti di Cinecore Games).
+CINEMT="$ROOT/dist/mac-native/cinemt"
+cp "$CINEMT"/{d3d9,d3d11,dxgi,d3d10core}.dll "$CINEMT/cinemt-native.so" "$STAGE/Contents/Resources/VideoHost/"
+mkdir -p "$STAGE/Contents/Resources/Licenses"
+ditto "$CINEMT/licenze" "$STAGE/Contents/Resources/Licenses/CineMT"
+ditto "$ROOT/mac/licenze-wine" "$STAGE/Contents/Resources/Licenses/Wine"
+# Blu-ray protetti con madVR / MPC-VR: la libbluray di LAV carica libaacs.dll e libbdplus.dll solo dalla cartella
+# dell'eseguibile o da system32 (LoadLibraryExW con LOAD_LIBRARY_SEARCH_APPLICATION_DIR), quindi vanno accanto a
+# VideoHost.exe. Sono i ponti di mac-native/AacsBridge: AACS e BD+ li fa il Mac con MakeMKV o libaacs, come MPV.
+bash "$ROOT/mac/build-aacs-bridge.sh" "$ROOT/dist/mac-native/aacs-bridge" >/dev/null
+cp "$ROOT"/dist/mac-native/aacs-bridge/{libaacs,libbdplus}.dll "$STAGE/Contents/Resources/VideoHost/"
+cp "$ROOT/dist/mac-native/aacs-bridge/cinecoreaacs.so" "$STAGE/Contents/MacOS/"
 # Il rilevatore gira in un processo separato con FFmpeg e ffprobe già inclusi nell'app.
-"$DOTNET" publish "$ROOT/IntroOutroDetector/IntroOutroDetector.csproj" -c Release -r osx-arm64 \
+"$DOTNET" publish "-p:PathMap=$ROOT=/cinecore" "$ROOT/IntroOutroDetector/IntroOutroDetector.csproj" -c Release -r osx-arm64 \
     -p:CinecoreMacBundle=true --self-contained -o "$STAGE/Contents/MacOS/IntroOutroDetector" >/dev/null
 xcrun clang -arch arm64 -mmacosx-version-min=13.0 -fobjc-arc -dynamiclib -framework AppKit -framework QuartzCore -framework WebKit -framework MediaPlayer \
     -Wl,-install_name,@rpath/libCinecoreGlass.dylib "$ROOT/mac/MacLiquidGlass.m" "$ROOT/mac/MacWebSession.m" "$ROOT/mac/MacNowPlaying.m" -o "$STAGE/Contents/MacOS/libCinecoreGlass.dylib"
@@ -52,9 +62,28 @@ xcrun clang -arch arm64 -mmacosx-version-min=15.0 -std=c11 -O2 -Wall -Wextra -We
     -I"$BREW/opt/ffmpeg/include" -L"$BREW/opt/ffmpeg/lib" -framework CoreVideo \
     "$ROOT/mac-native/VideoToolboxBridge/vt_unix.c" -lavcodec -lavutil \
     -o "$STAGE/Contents/MacOS/cinecorevt.so"
+# Tonalita' dei brani (Automix, mix manuale) con libKeyFinder di Mixxx (GPL-3.0-or-later, brew install libkeyfinder):
+# programma a parte, l'app lo chiama con ProcessLauncher (KeyDetector.External). Senza, resta il rilevatore interno.
+if [[ -f "$BREW/opt/libkeyfinder/include/keyfinder/keyfinder.h" ]]; then
+    xcrun clang++ -arch arm64 -mmacosx-version-min=15.0 -std=c++17 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
+        -I"$BREW/opt/libkeyfinder/include" -L"$BREW/opt/libkeyfinder/lib" \
+        "$ROOT/mac-native/KeyFinder/cinecore_keyfinder.cpp" -lkeyfinder \
+        -o "$STAGE/Contents/MacOS/cinecore-keyfinder" 2> >(grep -v "built for newer version" >&2)
+    KEYFINDER="$STAGE/Contents/MacOS/cinecore-keyfinder"
+else
+    echo "libkeyfinder mancante (brew install libkeyfinder): tonalita' col rilevatore interno" >&2
+    KEYFINDER=""
+fi
+# Voce nei brani (Automix) col classificatore di suoni di macOS (SoundAnalysis): programma a parte chiamato con
+# ProcessLauncher (AutomixAnalyzer.ExternalVoice). Solo framework di sistema, niente librerie da copiare.
+xcrun swiftc -O -target arm64-apple-macos15.0 "$ROOT/mac-native/VoiceDetect/cinecore_voice.swift" \
+    -o "$STAGE/Contents/MacOS/cinecore-voice"
 # libavcodec con i canali alti del DTS:X, se e' stata compilata (bash mac/build-ffmpeg-dtsx.sh).
 AVCODEC_DTSX="$(ls "$ROOT"/dist/mac-native/ffmpeg-dtsx/libavcodec.*.dylib 2>/dev/null | head -1 || true)"
-CINECORE_AVCODEC_DYLIB="$AVCODEC_DTSX" CINECORE_MPV_DYLIB="$MPV_LIB" python3 "$ROOT/mac/bundle-native-libs.py" "$STAGE" "$STAGE/Contents/MacOS/cinecore-vt-decode" "$STAGE/Contents/MacOS/cinecorevt.so"
+# libass con gli ideogrammi leggibili (bash mac/build-libass.sh).
+ASS_LIB="$ROOT/dist/mac-native/libass/libass.9.dylib"
+[[ -f "$ASS_LIB" ]] || bash "$ROOT/mac/build-libass.sh" "$ASS_LIB"
+CINECORE_ASS_DYLIB="$ASS_LIB" CINECORE_AVCODEC_DYLIB="$AVCODEC_DTSX" CINECORE_MPV_DYLIB="$MPV_LIB" python3 "$ROOT/mac/bundle-native-libs.py" "$STAGE" "$STAGE/Contents/MacOS/cinecore-vt-decode" "$STAGE/Contents/MacOS/cinecorevt.so" ${KEYFINDER:+"$KEYFINDER"}
 # La libreria vive nel processo di Wine (@executable_path = wine): i riferimenti a FFmpeg partono dalla sua cartella.
 for ref in $(otool -L "$STAGE/Contents/MacOS/cinecorevt.so" | awk '/@executable_path\/..\/Frameworks\//{print $1}'); do
     install_name_tool -change "$ref" "${ref/@executable_path/@loader_path}" "$STAGE/Contents/MacOS/cinecorevt.so"
@@ -110,6 +139,22 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
   </dict></array>
 </dict></plist>
 PLIST
+# Niente percorsi della cartella utente di chi compila dentro i file nativi (nomi di libreria, configurazione di mpv):
+# stessa lunghezza, prima della firma. I moduli .NET li pulisce PathMap.
+python3 -I - "$STAGE" "$HOME" <<'PY'
+import os, subprocess, sys
+stage, home = sys.argv[1], sys.argv[2].encode()
+clean = b"/Users/" + b"x" * (len(home) - 7) if home.startswith(b"/Users/") else home
+for d, _, files in os.walk(stage):
+    for n in files:
+        p = os.path.join(d, n)
+        if os.path.islink(p): continue
+        data = open(p, "rb").read()
+        if home not in data: continue
+        open(p, "wb").write(data.replace(home, clean))
+        if data[:4] == b"\xcf\xfa\xed\xfe": subprocess.run(["codesign", "--force", "--sign", "-", p], check=True, capture_output=True)
+        print("percorso tolto da", os.path.relpath(p, stage))
+PY
 # Firma ad hoc (o CINECORE_CODESIGN_IDENTITY). Le credenziali non dipendono dalla firma: stanno nell'archivio
 # dell'app (SecretVault, vault.json), non nel Portachiavi, quindi nessuna richiesta dopo un aggiornamento.
 # Con un'identita' stabile ("Cinecore Local Signing" nel Portachiavi) macOS ricorda i permessi (es. Volumi rimovibili)

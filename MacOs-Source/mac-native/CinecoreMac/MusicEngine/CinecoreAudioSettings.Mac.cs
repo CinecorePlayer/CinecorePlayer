@@ -48,9 +48,13 @@ namespace CinecorePlayer2025.Audio
         {
             if (seconds < 0 && CrossfadeSeconds >= 0) CrossfadeBeforeAutomix = CrossfadeSeconds;
             CrossfadeSeconds = seconds;
+            // [NOI, 2026-11-26 sera] Automix e mix manuale si escludono (richiesta dell'utente): l'Automix spegne il mix manuale.
+            if (seconds < 0) ManualMixEnabled = false;
         }
         // Brani di seguito senza pausa (stessa uscita), quando la dissolvenza non interviene.
         public bool Gapless { get; set; } = true;
+        // [NOI, 2026-11-26] Mix manuali salvati (Editor transizione): spento, i passaggi seguono Automix o dissolvenza.
+        public bool ManualMixEnabled { get; set; } = true;
         // Automix: il brano successivo parte dal primo suono e quello che finisce non aspetta la sua coda muta.
         public bool AutomixTrimSilence { get; set; } = true;
         // Automix anche fra brani consecutivi di un album, se il brano sfuma o finisce in silenzio.

@@ -165,7 +165,11 @@ internal sealed partial class LibraryView
         foreach (string key in MusicActionKeys) _barTargets[key] = R(actionsX + i++ * gapA, actionsY, 26, 28);
         _volumeCollapsed = VolumeCollapsed(w);
         double muteX = actionsX + (MusicActionKeys.Length - 1) * gapA;
-        _barTargets["volume"] = _volumeCollapsed ? R(muteX - 12 - Math.Max(110, volumeW), actionsY + 2, Math.Max(110, volumeW), 24) : R(muteX + 26 + 14, actionsY + 2, volumeW, 24);
+        // [NOI, 2026-11-24] Volume a scomparsa: copre esattamente le quattro icone che nasconde (testo a schermo
+        // intero, libreria, mini player, stop), con aria verso il testo e il muto. Prima era largo 110-120 da 12 punti
+        // prima del muto: con le icone strette arrivava a toccare l'icona del testo e il muto.
+        double volLeft = actionsX + 3 * gapA + 10, volRight = actionsX + 6 * gapA + 26 - 6;
+        _barTargets["volume"] = _volumeCollapsed ? R(volLeft, actionsY + 2, Math.Max(60, volRight - volLeft), 24) : R(muteX + 26 + 14, actionsY + 2, volumeW, 24);
         double seekY = narrow ? h - 17 : h - 15;
         _barTargets["seek"] = R(seekLeft, seekY - 10, Math.Max(20, seekRight - seekLeft), 20);
         // Tempi alla stessa distanza dai due capi della timeline e sullo stesso centro verticale.
@@ -175,6 +179,11 @@ internal sealed partial class LibraryView
         _barEnd = new Rect(seek.Right + timeGap, center - timeH / 2, timeW, timeH);
     }
 
+    private Rect _miniRowBox;
+
+    /// <summary>C'e' un brano nella barra della musica (se no il mini player non ha niente da mostrare).</summary>
+    public bool HasMusicBar => MusicBarVisible;
+
     /// <summary>
     /// Mini player compatto: copertina grande in alto, sotto titolo e artista (stella e "..." a destra), timeline con i
     /// tempi sotto, i cinque comandi e la fila di icone. Niente fasce vuote, niente titolo ripetuto.
@@ -182,6 +191,9 @@ internal sealed partial class LibraryView
     private void LayoutMiniPlayer(Rect page)
     {
         _barCard = page;
+#if CINECORE_WINDOWS
+        if (MiniChromeless) { LayoutMiniOnArt(page); return; }
+#endif
         double pad = 16, w = page.Width, h = page.Height;
         // Copertina centrata, non a tutta larghezza (scelta dell'utente: "e' piu' figa"), con aria sopra e ai lati.
         double top = 30, below = 18 + 46 + 10 + 20 + 18 + 44 + 8 + 30 + pad;
@@ -206,9 +218,18 @@ internal sealed partial class LibraryView
         double gap = (w - pad * 2) / keys.Length;
         i = 0;
         foreach (string key in keys) _barTargets[key] = new Rect(pad + i++ * gap + (gap - 26) / 2, y, 26, 28);
+        _miniRowBox = new Rect(pad - 6, y - 6, w - pad * 2 + 12, 40);
         _volumeCollapsed = true;
         var mute = _barTargets["mute"];
         _barTargets["volume"] = new Rect(Math.Max(pad, mute.X - 12 - 130), y + 2, 130, 24);
+    }
+
+    /// <summary>Prove: porta il puntatore su un comando della barra (es. "mute" apre il volume) e descrive le zone.</summary>
+    internal string QaHoverBar(string key)
+    {
+        if (_barTargets.TryGetValue(key, out var r)) PointerMovedTo(r.Center, false);
+        return string.Join(" ", _barTargets.Select(t => FormattableString.Invariant($"{t.Key}={t.Value.X:0}..{t.Value.Right:0}")))
+            + FormattableString.Invariant($" isola={_barCard.X:0}..{_barCard.Right:0} righe={BarRows(_barCard.Width / BarScale)}");
     }
 
     private bool _volumeCollapsed, _volumeOpen;
@@ -379,19 +400,37 @@ internal sealed partial class LibraryView
         if (_barGlass == null || NowMs - _barGlassAt > 1500) ScheduleBarGlass();
     }
 
-    private Color BarInk => UiTheme.IsLight ? Color.FromRgb(16, 20, 26) : Colors.White;
+    private Color BarInk => UiTheme.IsLight && !MiniOnArt ? Color.FromRgb(16, 20, 26) : Colors.White;
+    /// <summary>Mini player di Windows: tutto sopra la copertina sfocata e scurita, quindi testo chiaro anche nel tema chiaro.</summary>
+#if CINECORE_WINDOWS
+    private bool MiniOnArt => _miniPlayer && MiniChromeless;
+#else
+    private static bool MiniOnArt => false; // il mini player del Mac ha la sua finestra di vetro
+#endif
+    private Color BarAccent => MiniOnArt ? Colors.White : UiTheme.Accent;
+    private Color BarTitleInk => MiniOnArt ? Colors.White : UiTheme.Text;
+    private Color BarMuted => MiniOnArt ? Color.FromArgb(190, 255, 255, 255) : UiTheme.Muted;
 
     private void DrawBarContent(DrawingContext ctx, LibraryItem track)
     {
+        // Mini player: riquadro con gli angoli tondi attorno all'ultima fila di icone, come su Windows.
+        if (_miniPlayer && !MiniOnArt && _miniRowBox.Width > 0)
+        {
+            bool light = UiTheme.IsLight;
+            ctx.DrawRectangle(B(light ? Color.FromArgb(16, 0, 0, 0) : Color.FromArgb(20, 255, 255, 255)),
+                new Pen(B(light ? Color.FromArgb(24, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255)), 1), _miniRowBox.Deflate(.5), 12, 12);
+        }
         // Copertina con angoli appena arrotondati, come nella coda.
+        // Mini player di Windows: la copertina e' lo sfondo, la disegna la superficie.
+        if (!MiniOnArt)
         using (ctx.PushGeometryClip(new RectangleGeometry(_barArt, _miniPlayer ? 10 : U(2), _miniPlayer ? 10 : U(2))))
         {
             if (Image(track.ArtPath, _barArt.Width) is { } bmp) DrawCover(ctx, bmp, _barArt);
             else DrawMusicPlaceholder(ctx, _barArt);
         }
         string artist = UnknownTag(track.ArtistName) ? (UnknownTag(track.AlbumTitle) ? "" : track.AlbumTitle!) : track.ArtistName!;
-        TextAt(ctx, TrackTitle(track), _miniPlayer ? 14.5 : 10 * BarScale, DisplaySemibold, UiTheme.Text, _barTitle);
-        TextAt(ctx, artist, _miniPlayer ? 12.5 : 9 * BarScale, DisplayRegular, UiTheme.Muted, _barArtist);
+        TextAt(ctx, TrackTitle(track), _miniPlayer ? 14.5 : 10 * BarScale, DisplaySemibold, BarTitleInk, _barTitle);
+        TextAt(ctx, artist, _miniPlayer ? 12.5 : 9 * BarScale, DisplayRegular, BarMuted, _barArtist);
 
         double position = _audio.Position, duration = _audio.Duration;
         // Dopo un clic sulla timeline AVPlayer riporta ancora per un attimo la posizione vecchia.
@@ -405,9 +444,9 @@ internal sealed partial class LibraryView
         double previewValue = _barDrag == "seek" ? _barDragValue : _barHoverSeek;
         if (seekReveal > 0)
         {
-            Color time = A(UiTheme.Muted, 255 * seekReveal);
+            Color time = A(BarMuted, 255 * seekReveal);
             // Mini player: tempi sotto i due capi della timeline (a sinistra e a destra), non ai lati.
-            TextAt(ctx, Clock(preview ? previewValue * duration : position), 9 * BarScale, DisplayRegular, preview ? A(UiTheme.Accent, 255 * seekReveal) : time, _barElapsed, _miniPlayer ? TextAlignment.Left : TextAlignment.Right);
+            TextAt(ctx, Clock(preview ? previewValue * duration : position), 9 * BarScale, DisplayRegular, preview ? A(BarAccent, 255 * seekReveal) : time, _barElapsed, _miniPlayer ? TextAlignment.Left : TextAlignment.Right);
             TextAt(ctx, Clock(duration), 9 * BarScale, DisplayRegular, time, _barEnd, _miniPlayer ? TextAlignment.Right : TextAlignment.Left);
         }
 
@@ -431,7 +470,7 @@ internal sealed partial class LibraryView
                     ctx.DrawLine(railPen, new Point(bounds.X, y), new Point(bounds.Right, y));
                     if (seekReveal <= 0) continue;
                     double target = duration > 0 ? Math.Clamp(position / duration, 0, 1) : 0;
-                    ctx.DrawLine(new Pen(B(A(UiTheme.Accent, 235 * seekReveal)), U(2)), new Point(bounds.X, y), new Point(bounds.X + bounds.Width * target * seekReveal, y));
+                    ctx.DrawLine(new Pen(B(A(BarAccent, 235 * seekReveal)), U(2)), new Point(bounds.X, y), new Point(bounds.X + bounds.Width * target * seekReveal, y));
                     continue;
                 }
                 double value = _barDrag == key ? _barDragValue : key == "seek" ? (duration > 0 ? position / duration : 0) : _audio.Muted ? 0 : _audio.Volume;
@@ -447,7 +486,7 @@ internal sealed partial class LibraryView
                         ctx.DrawLine(new Pen(B(A(ink, UiTheme.IsLight ? 70 : 90)), thick, lineCap: PenLineCap.Round), new Point(Math.Min(x, hx), y), new Point(Math.Max(x, hx), y));
                 }
                 if (x > bounds.X)
-                    ctx.DrawLine(new Pen(B(active ? UiTheme.Accent : A(ink, UiTheme.IsLight ? 235 : 245)), thick, lineCap: PenLineCap.Round), new Point(bounds.X, y), new Point(x, y));
+                    ctx.DrawLine(new Pen(B(active ? BarAccent : A(ink, UiTheme.IsLight ? 235 : 245)), thick, lineCap: PenLineCap.Round), new Point(bounds.X, y), new Point(x, y));
                 if (active)
                 {
                     double r = U(_barDrag == key ? 7.5 : 6.5);
@@ -469,12 +508,16 @@ internal sealed partial class LibraryView
                 "analysis" => _musicView == 5, "lyrics" => _musicView == 4, "nowplaying" => _musicView == 3, "pip" => _miniPlayer, _ => false,
             };
             bool hot = _barHover == key;
-            Color color = selected ? UiTheme.Accent : A(ink, hot ? 255 : 215);
+            Color color = selected ? BarAccent : A(ink, hot ? 255 : 215);
             double glyph = U(20);
             // Pulsante principale: solo il simbolo, piu' grande, senza cerchio attorno.
             if (key == "play") { color = A(ink, hot ? 255 : 235); glyph = U(26); }
-            else if (hot && !selected) color = UiTheme.Accent;
+            else if (hot && !selected) color = MiniOnArt ? Colors.White : BarAccent;
+            if (MiniOnArt && !selected && !hot && key != "play") color = Color.FromArgb(200, 255, 255, 255);
             WinSymbol.Draw(ctx, new Rect(bounds.X + (bounds.Width - glyph) / 2, bounds.Y + (bounds.Height - glyph) / 2, glyph, glyph), icon, color);
+            // Mini player: niente blu, gli attivi in bianco pieno con un puntino sotto (casuale, ripeti, preferito).
+            if (MiniOnArt && selected && key is "shuffle" or "repeat")
+                ctx.DrawEllipse(Brushes.White, null, new Point(bounds.Center.X, bounds.Bottom - 2), 2, 2);
         }
     }
 
@@ -637,10 +680,10 @@ internal sealed partial class LibraryView
     internal void TestManualMix() { if (MusicBarVisible && UpcomingLocalTrack() is { } next) ManualMixRequested?.Invoke(_queue[_queueIndex], next); else Console.Error.WriteLine("[qa] mix: niente brano successivo"); }
     internal (string? From, string? To) TestMusicPaths => MusicBarVisible ? (_queue[_queueIndex].Path, UpcomingLocalTrack()?.Path) : (null, null);
     /// <summary>Prova: il brano salta 6 s prima del punto d'uscita salvato.</summary>
-    internal void TestMusicSeekBeforeMix()
+    internal void TestMusicSeekBeforeMix(double before = 6)
     {
         var (from, to) = TestMusicPaths;
-        if (CinecorePlayer2025.Audio.ManualMixStore.Get(from, to) is { } mix) { _audio.Seek(Math.Max(0, mix.OutAt - 6)); _audio.Play(); }
+        if (CinecorePlayer2025.Audio.ManualMixStore.Get(from, to) is { } mix) { _audio.Seek(Math.Max(0, mix.OutAt - before)); _audio.Play(); }
     }
 
     /// <summary>Il brano dopo quello in corso nella coda, se e' un file audio sul Mac.</summary>
@@ -651,36 +694,47 @@ internal sealed partial class LibraryView
         return !next.IsNetwork && File.Exists(next.Path) ? next : null;
     }
 
-    /// <summary>Lista di testo sopra la barra della musica.</summary>
+    /// <summary>
+    /// Lista di testo sopra la barra della musica. [NOI, 2026-11-25] Solo quello che la barra non ha gia' (coda, testo,
+    /// schermo intero, mini player e stop sono tasti): in cima i passaggi fra i brani (Automix, dissolvenza, gapless e il
+    /// mix manuale del prossimo passaggio), sotto playlist, brani simili e sincronizzazione del testo.
+    /// </summary>
     private void ShowMusicMoreMenu()
     {
         if (!MusicBarVisible) return;
         var track = _queue[_queueIndex];
         var settings = CinecorePlayer2025.Audio.CinecoreAudioSettings.Current;
-        bool automix = settings.CrossfadeSeconds < 0;
+        bool engineFree = settings.Enabled && !settings.BitPerfect;
+        var upcoming = !track.IsNetwork && File.Exists(track.Path) ? UpcomingLocalTrack() : null;
+        bool automix = settings.CrossfadeSeconds < 0, crossfade = settings.CrossfadeSeconds > 0, manual = settings.ManualMixEnabled;
+        void Save() => CinecorePlayer2025.Audio.CinecoreAudioSettings.Save();
+        void ManualChanged() { if (upcoming != null) ManualMixChanged(track.Path, upcoming.Path); }
+        // [NOI, 2026-11-26] Ogni voce e' un interruttore col suo stato (Automix e dissolvenza si escludono: sono due modi
+        // dello stesso passaggio). Ordina la coda subito sotto l'Automix, che la usa; l'editor in fondo al gruppo.
         var entries = new List<MenuEntry>
         {
-            new(automix ? "Disattiva Automix" : "Attiva Automix", null, () =>
+            // [NOI, 2026-11-26 sera] Automix e mix manuale si escludono anche nel menu: accenderne uno spegne l'altro.
+            new(automix ? "Disattiva Automix" : "Attiva Automix", null, () => { settings.SetCrossfade(automix ? 0 : -1); Save(); ManualChanged(); }) { Enabled = engineFree },
+            new("Ordina la coda per il mix", null, OrderQueueForMixing) { Enabled = !_mixOrderRunning && _queueIndex + 2 < _queue.Count },
+            new(crossfade ? "Disattiva dissolvenza" : "Attiva dissolvenza", null, () =>
             {
-                settings.SetCrossfade(automix ? Math.Max(0, settings.CrossfadeBeforeAutomix) : -1);
-                CinecorePlayer2025.Audio.CinecoreAudioSettings.Save();
-            }) { Checked = automix, Enabled = settings.Enabled && !settings.BitPerfect },
-            UpcomingLocalTrack() is { } upcoming && !track.IsNetwork && File.Exists(track.Path)
-                ? new("Mix manuale…", null, () => ManualMixRequested?.Invoke(track, upcoming))
-                : new("Mix manuale…") { Enabled = false },
-            new("Ordina la coda per il mix", "queue", OrderQueueForMixing) { Enabled = !_mixOrderRunning && _queueIndex + 2 < _queue.Count },
+                settings.SetCrossfade(crossfade ? 0 : settings.CrossfadeBeforeAutomix > 0 ? settings.CrossfadeBeforeAutomix : 6);
+                Save(); ManualChanged();
+            }) { Enabled = engineFree, Value = crossfade ? settings.CrossfadeSeconds + " s" : null },
+            new(settings.Gapless ? "Disattiva gapless" : "Attiva gapless", null, () => { settings.Gapless = !settings.Gapless; Save(); }) { Enabled = settings.Enabled },
+            new(manual ? "Disattiva mix manuale" : "Attiva mix manuale", null, () =>
+            {
+                settings.ManualMixEnabled = !manual;
+                if (!manual && settings.CrossfadeSeconds < 0) settings.SetCrossfade(0);
+                Save(); ManualChanged();
+            }) { Enabled = engineFree },
+            upcoming != null ? new("Editor transizione…", null, () => ManualMixRequested?.Invoke(track, upcoming)) { Enabled = engineFree } : new("Editor transizione…") { Enabled = false },
+            MenuEntry.Sep(),
             AddToPlaylistMenu(new[] { track }),
-            new("Gestisci coda", "queue", () => { _queueOpen = true; InvalidateVisual(); }),
             new("Continua con brani simili", "spectrum", () => MusicRadio = !MusicRadio) { Checked = MusicRadio },
-            MenuEntry.Sep(),
-            new("Schermo intero del brano", "maximize", () => ShowMusicFullscreen(3)),
-            new("Testo a schermo intero", "lyrics", () => ShowMusicFullscreen(4)),
             LyricSyncMenuEntry(),
-            new("Mini player", "pip", () => MiniPlayerRequested?.Invoke()),
-            new(IsWindowFullscreen ? "Esci da schermo intero" : "Finestra a schermo intero", "maximize", () => FullscreenToggleRequested?.Invoke()),
-            MenuEntry.Sep(),
-            new("Interrompi riproduzione", "stop", StopMusicAnimated),
         };
+        entries.RemoveAll(e => e == null);
         var more = _barTargets.TryGetValue("more", out var r) ? r : _barCard;
         ShowTextMenu(entries, new Point(more.Right, _barCard.Top - U(8)), above: true, showDisabled: true);
     }
@@ -849,6 +903,8 @@ internal sealed partial class LibraryView
     private bool SyncNativeGlass(LibraryItem track, double reveal, Rect page)
     {
         if (!MacSurfaceGlass.Supported || TopLevel.GetTopLevel(this) is not { } top) return _nativeGlassOn = false;
+        // Libreria nascosta: un disegno arrivato dopo (animazione, timer) rimetteva la barra sopra al film.
+        if (!IsVisible) { HideNativeGlass(); return false; }
         var origin = this.TranslatePoint(default, top) ?? default;
         double shift = Math.Round((1 - reveal) * U(12));
         var card = new Rect(_barCard.X + origin.X, _barCard.Y + origin.Y + shift, _barCard.Width, _barCard.Height);

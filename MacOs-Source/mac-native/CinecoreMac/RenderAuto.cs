@@ -111,6 +111,10 @@ internal static class RenderAuto
             string[] ids = { "madvr-low", "madvr-medium", "madvr-high", "madvr-ultra" };
             double pixels = 0.6 * (srcMp / 8.29) + 0.4 * (outMp / 4.08);
             double capacity = budget / 500.0;
+            // I livelli sono misurati con Mullion. Con CineMT il 4K HDR a 60 (2940x1844) regge anche Ultra senza perdere
+            // fotogrammi, dove Mullion ne perde ~26 al secondo gia' con Basso (24/12/2026). Resta un margine per il caldo;
+            // in risparmio energetico non e' misurato, quindi non cambia.
+            if (VideoHostClient.CineMT && !c.LowPower) capacity *= 1.7;
             int pick = 0;
             for (int i = levelCost.Length - 1; i >= 0; i--) if (levelCost[i] * pixels * fps <= capacity) { pick = i; break; }
             var level = RenderPresets.BuiltIn().First(p => p.Id == ids[pick]);

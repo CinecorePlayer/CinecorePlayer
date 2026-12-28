@@ -7,6 +7,8 @@ using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
+using CinecorePlayer2025.Utilities;
+using SkiaSharp;
 
 namespace CinecoreMac;
 
@@ -29,6 +31,12 @@ internal sealed class TimelinePreview
     /// di 10 s, trascinando piano, usciva un fotogramma al secondo; dal decoder sempre aperto uno costa ~100 ms.
     /// </summary>
     private bool _fastSingle;
+    /// <summary>
+    /// Riquadro unico (rete): quanto puo' distare dal puntatore un fotogramma buono lo stesso, circa 4 punti di barra. In un film
+    /// di tre ore un punto vale 8 s: ogni piccolo movimento annullava la richiesta (2,5-5 s) e l'immagine non arrivava mai.
+    /// </summary>
+    private double Near => Single ? Math.Max(10, _duration / 240) : 0;
+    private double _grabbing = -1;
     private const int CacheCapacity = 240;
     private readonly Action<Bitmap?[]?, double> _show;
     private readonly Dictionary<long, Bitmap> _cache = new();
@@ -47,15 +55,82 @@ internal sealed class TimelinePreview
 
     public TimelinePreview(Action<Bitmap?[]?, double> show) { _show = show; }
 
-    public void SetSource(string? file, ProbeData? probe, double duration)
+    // Film di un server Jellyfin con le miniature gia' pronte: un foglio JPEG da poche centinaia di kB al posto di un pezzo
+    // di film 4K (2,5-5 s, banda tolta al film). Cinque riquadri come per i file locali, a passi dell'intervallo del server.
+    private Task<JellyfinClient.Trickplay?>? _thumbsTask;
+    private JellyfinClient.Trickplay? _thumbs;
+    private readonly Dictionary<int, Task<SKBitmap?>> _sheets = new();
+    private readonly LinkedList<int> _sheetOrder = new();
+
+    private static async Task<JellyfinClient.Trickplay?> FindThumbs(string url, int width)
+    {
+        try { using var limit = new CancellationTokenSource(4000); return await JellyfinClient.GetTrickplayAsync(url, width, limit.Token).ConfigureAwait(false); }
+        catch { return null; }
+    }
+
+    private static async Task<SKBitmap?> LoadSheet(JellyfinClient.Trickplay t, int sheet)
+    {
+        try
+        {
+            using var limit = new CancellationTokenSource(8000);
+            byte[]? jpeg = await JellyfinClient.GetTrickplaySheetAsync(t, sheet, limit.Token).ConfigureAwait(false);
+            return jpeg == null ? null : SKBitmap.Decode(jpeg, new SKImageInfo(t.Width * t.Columns, t.Height * t.Rows, SKColorType.Bgra8888, SKAlphaType.Opaque)) ?? SKBitmap.Decode(jpeg);
+        }
+        catch { return null; }
+    }
+
+    private Task<SKBitmap?> Sheet(JellyfinClient.Trickplay t, int sheet)
+    {
+        if (_sheets.TryGetValue(sheet, out var task)) { _sheetOrder.Remove(sheet); _sheetOrder.AddFirst(sheet); return task; }
+        // Al massimo tre fogli in memoria (~20 MB l'uno); quelli tolti li libera il garbage collector: possono essere in uso.
+        while (_sheetOrder.Count >= 3) { _sheets.Remove(_sheetOrder.Last!.Value); _sheetOrder.RemoveLast(); }
+        _sheetOrder.AddFirst(sheet);
+        return _sheets[sheet] = Task.Run(() => LoadSheet(t, sheet));
+    }
+
+    private static MenuAmbient.Frame? Cut(SKBitmap sheet, JellyfinClient.Trickplay t, int cell)
+    {
+        int x = cell % t.Columns * t.Width, y = cell / t.Columns * t.Height;
+        if (sheet.ColorType != SKColorType.Bgra8888 || x + t.Width > sheet.Width || y + t.Height > sheet.Height) return null;
+        var px = new byte[t.Width * t.Height * 4];
+        for (int row = 0; row < t.Height; row++)
+            System.Runtime.InteropServices.Marshal.Copy(sheet.GetPixels() + (y + row) * sheet.RowBytes + x * 4, px, row * t.Width * 4, t.Width * 4);
+        return new MenuAmbient.Frame(px, t.Width, t.Height);
+    }
+
+    /// <summary>Riempie i cinque punti dalle miniature del server; false se una manca e serve il fotogramma dal film.</summary>
+    private async Task<bool> FillFromThumbs(JellyfinClient.Trickplay t, double slot)
+    {
+        foreach (int i in new[] { 2, 1, 3, 0, 4 })
+        {
+            double time = SlotTime(slot, i);
+            if (_cache.ContainsKey(Key(time))) continue;
+            int index = (int)Math.Clamp(Key(time), 0, t.Count - 1), per = t.Columns * t.Rows;
+            var sheet = await Sheet(t, index / per);
+            if (_thumbs != t) return true; // film cambiato nel frattempo
+            if (sheet == null || Cut(sheet, t, index % per) is not { } frame) return false;
+            Put(time, frame);
+        }
+        return true;
+    }
+
+    private void DropThumbs()
+    {
+        _thumbs = null; _sheets.Clear(); _sheetOrder.Clear();
+    }
+
+    public void SetSource(string? file, ProbeData? probe, double duration, string? stream = null)
     {
         if (!string.Equals(file, _file, StringComparison.Ordinal))
         {
             Dismiss();
+            DropThumbs();
+            _thumbsTask = stream != null ? Task.Run(() => FindThumbs(stream, FrameWidth)) : null;
             foreach (var b in _cache.Values) b.Dispose();
             _cache.Clear(); _lru.Clear(); _failed.Clear(); _shown.Clear();
         }
         _file = file; _probe = probe; _duration = duration;
+        if (_thumbs != null) return;
         Single = MacStorage.IsSlowMount(file);
         Quantum = Single ? 10.0 : 2.0;
     }
@@ -63,7 +138,7 @@ internal sealed class TimelinePreview
     private double SlotTime(double center, int index)
     {
         double end = Math.Max(0, _duration - .05);
-        double s = Math.Max(0, center + (index - 2) * 10.0);
+        double s = Math.Max(0, center + (index - 2) * Math.Max(10.0, Quantum));
         return end > 0 ? Math.Min(s, end) : s;
     }
 
@@ -78,7 +153,7 @@ internal sealed class TimelinePreview
         if (Math.Abs(slot - _slot) < .001) return;
         _slot = slot;
         _serial++;
-        _cts?.Cancel();
+        if (!(Single && _grabbing >= 0 && Math.Abs(slot - _grabbing) <= Near)) _cts?.Cancel();
         _show(Tiles(slot), slot);
         if (!_running) _ = RunAsync();
     }
@@ -106,7 +181,7 @@ internal sealed class TimelinePreview
                 // Mentre arriva il fotogramma del punto nuovo resta il piu' vicino gia' pronto (entro 6 s): prima il
                 // riquadro restava vuoto ~0,2 s e poi tornava spesso lo stesso fotogramma chiave ("si ricarica").
                 long near = -1;
-                for (int d = 1; d <= (Single && !_fastSingle ? 1 : 3) && near < 0; d++)
+                for (int d = 1; d <= (Single && !_fastSingle ? (int)Math.Ceiling(Near / Quantum) : 3) && near < 0; d++)
                     foreach (long k in new[] { key - d, key + d })
                         if (_cache.ContainsKey(k)) { near = k; break; }
                 if (near < 0 || !_cache.TryGetValue(near, out b)) continue;
@@ -164,9 +239,48 @@ internal sealed class TimelinePreview
                 double slot = _slot;
                 _cts = new CancellationTokenSource();
                 // Aspetta che il puntatore si fermi, evitando cinque letture di rete a ogni passaggio sulla timeline.
-                await Task.Delay(180);
+                await Task.Delay(_thumbs != null ? 40 : Single ? 300 : 180);
                 if (!_active) break;
                 if (serial != _serial) continue;
+                if (_thumbsTask is { } asking)
+                {
+                    var found = await asking;
+                    if (!string.Equals(file, _file, StringComparison.Ordinal)) return;
+                    _thumbsTask = null;
+                    if (found != null)
+                    {
+                        _thumbs = found; Single = false; Quantum = found.IntervalMs / 1000.0;
+                        Console.Error.WriteLine($"[anteprima] miniature del server: {found.Width}x{found.Height}, una ogni {Quantum:0.##} s");
+                        // Il passo e' cambiato: il punto si ricalcola su quello nuovo.
+                        _slot = slot = Math.Floor(Math.Max(0, slot) / Quantum) * Quantum;
+                    }
+                }
+                if (_thumbs is { } thumbs)
+                {
+                    bool complete = await FillFromThumbs(thumbs, slot);
+                    if (!string.Equals(file, _file, StringComparison.Ordinal)) return;
+                    if (complete)
+                    {
+                        if (_active) _show(Tiles(_slot), _slot);
+                        if (serial == _serial) break;
+                        continue;
+                    }
+                    // Foglio mancante: da qui in poi i fotogrammi si prendono dal film, come senza miniature.
+                    Console.Error.WriteLine("[anteprima] miniature del server non leggibili: uso il film");
+                    DropThumbs();
+                    _show(null, _slot);
+                    foreach (var b in _cache.Values) b.Dispose();
+                    _cache.Clear(); _lru.Clear(); _shown.Clear(); _cardShown = false;
+                    Single = true; Quantum = 10.0;
+                    _slot = slot = Math.Floor(Math.Max(0, slot) / Quantum) * Quantum;
+                }
+                if (Single && Tiles(slot)?[0] != null)
+                {
+                    _show(Tiles(_slot), _slot);
+                    if (serial == _serial) break;
+                    continue;
+                }
+                _grabbing = Single ? slot : -1;
                 // Tutti e cinque insieme (0,15 s anche in 4K60).
                 var order = Single ? new[] { 2 } : new[] { 2, 1, 3, 0, 4 };
                 var center = Array.Empty<int>();
@@ -179,7 +293,7 @@ internal sealed class TimelinePreview
                     var times = batch.Select(i => SlotTime(slot, i)).Where(t => !_failed.Contains(Key(t))).ToArray();
                     if (times.Length == 0) continue;
                     MenuAmbient.Frame?[] frames;
-                    try { frames = await Task.Run(() => MenuAmbient.GrabFramesAsync(file, times, FrameWidth, probe, TimeSpan.FromSeconds(10), _cts.Token, keyframes: true)); }
+                    try { frames = await Task.Run(() => MenuAmbient.GrabFramesAsync(file, times, FrameWidth, probe, TimeSpan.FromSeconds(Single ? 15 : 10), _cts.Token, keyframes: true)); }
                     catch { break; }
                     if (!string.Equals(file, _file, StringComparison.Ordinal)) return;
                     for (int k = 0; k < times.Length; k++) if (frames[k] is { } f) Put(times[k], f);
@@ -200,9 +314,10 @@ internal sealed class TimelinePreview
                     // Il puntatore puo' essersi spostato: si mostra la striscia del punto attuale con quel che c'e'.
                     if (_active) _show(Tiles(_slot), _slot);
                 }
+                _grabbing = -1;
                 if (serial == _serial) break;
             }
         }
-        finally { _running = false; }
+        finally { _running = false; _grabbing = -1; }
     }
 }

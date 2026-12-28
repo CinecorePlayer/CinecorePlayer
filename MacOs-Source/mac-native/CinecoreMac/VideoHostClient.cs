@@ -47,6 +47,9 @@ public sealed class VideoHostClient : IDisposable
     public bool BitstreamActive => (_mpv?.OutputFormat ?? _sidecar?.OutputFormat)?.StartsWith("spdif-", StringComparison.Ordinal) == true;
     // Per accendere l'audio nativo a film avviato (cambio d'uscita senza riaprire): sorgente, ultimo stato noto.
     private string? _liveAudioSource;
+    private SharedStream? _shared;
+    /// <summary>Indirizzo locale del film di rete in corso (scaricato una volta sola), null se non c'e'.</summary>
+    public string? SharedUrl => _mpv == null ? _shared?.Url : null;
     private bool _hostMuted, _lastPlaying;
     private double _lastPos;
     private int _lastVolume = 100, _lastOffsetMs, _lastAutoDelayMs;
@@ -166,13 +169,21 @@ public sealed class VideoHostClient : IDisposable
             if (Environment.GetEnvironmentVariable("CINECORE_WINE_ARM64") is { Length: > 0 } forced) return forced;
             // Il motore scaricato (MacEngine) o, in sviluppo, la copia del progetto.
             string bundle = MacEngine.WineApp;
-            return File.Exists(Path.Combine(bundle, "Contents", "MacOS", "wine")) && File.Exists(MacEngine.VideoHostExe) ? bundle : null;
+            return MacEngine.Supported && File.Exists(Path.Combine(bundle, "Contents", "MacOS", "wine")) && File.Exists(MacEngine.VideoHostExe) ? bundle : null;
         }
     }
 
     /// <summary>Esiste il runtime FEX accanto a quello Rosetta: la scelta compare nelle Impostazioni.</summary>
     public static bool Arm64Installed =>
         File.Exists(Path.Combine(MacEngine.WineApp, "Contents", "MacOS", "wine"));
+
+    /// <summary>
+    /// CineMT, il motore grafico di Cinecore (Direct3D 9 e 11 su Metal): d3d9.dll, d3d11.dll, dxgi.dll e il modulo del Mac
+    /// stanno accanto a VideoHost.exe; il driver finestra di Wine ha la patch 0028. Dal 26/12/2026 sostituisce Mullion.
+    /// CINECORE_GRAPHICS=wine lo spegne nelle prove (Direct3D di Wine, molto piu' lento).
+    /// </summary>
+    public static bool CineMT => (Environment.GetEnvironmentVariable("CINECORE_GRAPHICS") is null or "" or "cinemt") && Arm64Bundle != null
+        && File.Exists(Path.Combine(Path.GetDirectoryName(HostPath)!, "cinemt-native.so"));
 
     /// <summary>Processo di Wine con lo stesso ambiente di mac/cinecore-env.sh (VideoHost, ffprobe).</summary>
     public static ProcessStartInfo WineStartInfo(bool createCache = true)
@@ -195,14 +206,14 @@ public sealed class VideoHostClient : IDisposable
         if (useArm64)
         {
             // Il runtime IOSurface usa il suo prefisso (stessi filtri, preparato da mac/run-madvr-arm64.sh --iosurface).
-            string prefix = Environment.GetEnvironmentVariable("CINECORE_ARM64_PREFIX") ?? (arm64!.EndsWith("IOSurface.app", StringComparison.Ordinal)
-                ? MacEngine.Prefix : Path.Combine(root, "dist", "mac", "runtime-arm64", "prefix"));
-            if (arm64.EndsWith("IOSurface.app", StringComparison.Ordinal)) env["GRAPHICS_BACKEND"] = "mullion";
+            string prefix = Environment.GetEnvironmentVariable("CINECORE_ARM64_PREFIX") ?? MacEngine.Prefix;
+            env["GRAPHICS_BACKEND"] = "wine";
             foreach (string name in new[] { "WINEARCH", "WINELOADER", "WINESERVER", "WINEDLLPATH", "DYLD_FALLBACK_LIBRARY_PATH" })
                 env.Remove(name);
             env["WINEPREFIX"] = prefix;
             DisableMadVrTray(prefix);
-            env["WINEDLLOVERRIDES"] = "quartz=n";
+            // Wine preferisce le DLL accanto al programma: senza CineMT quelle di Direct3D restano le sue.
+            env["WINEDLLOVERRIDES"] = CineMT ? "quartz,d3d9,d3d10core,d3d11,dxgi=n" : "quartz=n;d3d9,d3d10core,d3d11,dxgi=b";
             // WineD3D ARM64X può leggere un comando non valido dalla coda D3D9 sotto madVR.
             env["WINE_D3D_CONFIG"] = "csmt=0";
             // Il percorso WineMetalGL altera i colori SDR. OpenGL di macOS richiede la copia
@@ -213,6 +224,17 @@ public sealed class VideoHostClient : IDisposable
             // dell'area dell'OSD di madVR (senza, le cifre nuove si sovrappongono alle vecchie).
             env["CINECORE_BRIDGE_REVERSE"] = Environment.GetEnvironmentVariable("CINECORE_BRIDGE_REVERSE") ?? "osd";
             cache = Path.Combine(prefix, "cinecore-shaders");
+            if (CineMT)
+            {
+                env["CINECORE_GRAPHICS"] = "cinemt";
+                // madVR condivide le texture fra Direct3D 9 e 11 senza copie: il ponte del VideoHost non serve.
+                env["CINECORE_D3D9_BRIDGE"] = "0";
+                env["CINECORE_D3D9_KEEP_FLIPEX"] = "1";
+                env["CINEMT_LAB_PROFILE"] = "probe-v1";
+                env["CINEMT_LAB_BOUNDS"] = "1";
+                env["CINEMT_LAB_CACHE"] = cache = Path.Combine(prefix, "cinemt-shaders");
+                env["CINEMT_HDR"] = "1";
+            }
             // Cache su disco del codice x86 tradotto da FEX (nel prefisso, AppData\Local\fex-emu, ~56 MB): dalla seconda
             // apertura madVR/LAV/.NET non si ritraducono. Misurato il 23/11/2026, 4 aperture alternate: pronto in
             // 6,7-6,8 s contro 7,9-8,2 s; riproduzione identica, nessun avviso di FEX. CINECORE_FEX_CACHE=0 la spegne.
@@ -235,6 +257,14 @@ public sealed class VideoHostClient : IDisposable
         env["WINEMSYNC"] = "1";
         env["DXMT_LOG_LEVEL"] = "none";
         env["DXMT_SHADER_CACHE_PATH"] = cache;
+        // Blu-ray protetti: libaacs.dll e libbdplus.dll accanto a VideoHost.exe sono il ponte verso il Mac (mac-native/AacsBridge), che
+        // decifra con le stesse librerie di MPV (MakeMKV, poi libaacs con il KEYDB.cfg). Vedi MacDisc.BridgeProviders.
+        if (MacDisc.AacsBridgeLibrary is { } aacsBridge)
+        {
+            env["CINECORE_AACS_UNIXLIB"] = @"\??\" + ToWinePath(aacsBridge);
+            env["CINECORE_AACS_PROVIDERS"] = MacDisc.BridgeProviders();
+            env["CINECORE_BDPLUS_PROVIDERS"] = MacDisc.BridgeBdPlusProviders();
+        }
         if (createCache) Directory.CreateDirectory(cache);
         return psi;
     }
@@ -289,11 +319,19 @@ public sealed class VideoHostClient : IDisposable
         // Flussi di rete (Jellyfin, Emby): l'indirizzo con il token, solo in memoria; i file locali come percorso di Wine.
         bool stream = file.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || file.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
         string playbackSource = stream ? CinecorePlayer2025.Utilities.JellyfinClient.PlaybackUrl(file) : file;
+        if (stream && string.IsNullOrWhiteSpace(ExternalAudio) && SharedStreamWanted(playbackSource))
+        {
+            var shared = await SharedStream.OpenAsync(playbackSource);
+            if (session != SessionId) { shared?.Dispose(); return; }
+            _shared?.Dispose(); _shared = shared;
+            if (shared != null) { playbackSource = shared.Url; Console.Error.WriteLine("[rete] film scaricato una volta sola per video e audio"); }
+        }
         bool watchLocalMadVr = renderer == "madvr" && !stream && Arm64Bundle != null;
-        string hostPath = disc != null ? (featureSet > 0 ? MacDisc.VideoHostPathForTitleSet(disc, featureSet) : MacDisc.VideoHostPath(disc)) : stream ? playbackSource : ToWinePath(file);
+        string hostPath = disc != null ? (featureSet > 0 ? (disc.Kind == DiscKind.Bluray ? MacDisc.VideoHostPathForPlaylist(disc, featureSet) : MacDisc.VideoHostPathForTitleSet(disc, featureSet)) : MacDisc.VideoHostPath(disc)) : stream ? playbackSource : ToWinePath(file);
         psi.ArgumentList.Add("--file"); psi.ArgumentList.Add(hostPath);
         psi.ArgumentList.Add("--renderer"); psi.ArgumentList.Add(renderer);
         psi.ArgumentList.Add("--start"); psi.ArgumentList.Add(startSeconds.ToString("0.###", CultureInfo.InvariantCulture));
+        psi.ArgumentList.Add("--start-hidden");
         psi.ArgumentList.Add("--rect"); psi.ArgumentList.Add($"{x},{y},{w},{h}");
         if (!string.IsNullOrWhiteSpace(ExternalAudio))
         {
@@ -331,7 +369,7 @@ public sealed class VideoHostClient : IDisposable
         // questo file l'orologio dei vsync veri e il VideoHost vi scrive a quale vsync deve apparire ogni fotogramma.
         // Senza modulo il file non nasce e il VideoHost presenta come prima.
         string? vsyncFile = null;
-        if (Arm64Bundle != null && Environment.GetEnvironmentVariable("CINECORE_VSYNC_FILE") is not { Length: > 0 })
+        if (Arm64Bundle != null && !CineMT && Environment.GetEnvironmentVariable("CINECORE_VSYNC_FILE") is not { Length: > 0 })
         {
             vsyncFile = Path.Combine(Path.GetTempPath(), $"cinecore-vsync-{Environment.ProcessId}-{session}.bin");
             try { File.Delete(vsyncFile); } catch { }
@@ -398,6 +436,7 @@ public sealed class VideoHostClient : IDisposable
         if (nativeAudio)
         {
             var sidecar = _sidecar = new MpvAudioSidecar(line => { if (session == SessionId) Console.Error.WriteLine("[audio] " + line); });
+            sidecar.Hold(); // suona quando la schermata di caricamento lascia il posto al film (ReleaseAudio)
             sidecar.Start(audioSource!, startSeconds, 0, outputUid);
         }
         var commands = _commands = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
@@ -492,7 +531,7 @@ public sealed class VideoHostClient : IDisposable
         if (renderer == "madvr" && Arm64Bundle != null && MacPower.LowPowerMode && Environment.GetEnvironmentVariable("CINECORE_PIPELINE") == null)
             psi.Environment["CINECORE_PIPELINE"] = "1";
         vsyncFile = null;
-        if (Arm64Bundle != null && Environment.GetEnvironmentVariable("CINECORE_VSYNC_FILE") is not { Length: > 0 })
+        if (Arm64Bundle != null && !CineMT && Environment.GetEnvironmentVariable("CINECORE_VSYNC_FILE") is not { Length: > 0 })
         {
             vsyncFile = Path.Combine(Path.GetTempPath(), $"cinecore-vsync-{Environment.ProcessId}-{tag}.bin");
             try { File.Delete(vsyncFile); } catch { }
@@ -630,7 +669,7 @@ public sealed class VideoHostClient : IDisposable
     /// <summary>Una riga del protocollo (dal VideoHost o da mpv) diventa l'evento corrispondente.</summary>
     // ----- DVD con i menu (MacDvdNav): il navigatore produce il flusso, il motore lo ricarica a ogni salto -----
     /// <summary>Navigatore del DVD in riproduzione (null per file, Blu-ray, DVD con un titolo scelto o menu spenti).</summary>
-    internal MacDvdNav? DvdNav { get; private set; }
+    internal IDiscNav? DvdNav { get; private set; }
     private int _navGen;
     private double _navEnginePos;
     /// <summary>Posizione del motore nel flusso del navigatore (per sincronizzare i pulsanti disegnati dall'app).</summary>
@@ -639,12 +678,15 @@ public sealed class VideoHostClient : IDisposable
 
     private void AttachDvdNav(MacDisc.Source? disc)
     {
-        MacDvdNav? nav = null;
+        IDiscNav? nav = null;
         if (disc is { Kind: DiscKind.Dvd } && MacDisc.ChosenTitle(disc) == null && MacDvdNav.Enabled && MacDvdNav.Available)
         {
             var vobs = MacDisc.MainTitleVobs(disc);
             nav = MacDvdNav.For(disc.Root, vobs.Count > 0 && MacDisc.IsScrambled(vobs[0]));
         }
+        // Blu-ray con i menu HDMV (MacBlurayNav); senza menu, con menu BD-J o con un titolo scelto: dritto sul film.
+        else if (disc is { Kind: DiscKind.Bluray } && MacDisc.ChosenTitle(disc) == null && MacBlurayNav.Enabled && MacBlurayNav.Available)
+            nav = MacBlurayNav.For(disc.Root);
         if (ReferenceEquals(nav, DvdNav)) return;
         if (DvdNav != null) { DvdNav.Restart -= OnNavRestart; DvdNav.Changed -= OnNavChanged; }
         DvdNav = nav;
@@ -652,7 +694,7 @@ public sealed class VideoHostClient : IDisposable
     }
 
     /// <summary>Navigatore che il motore sta leggendo (null se il film del DVD e' passato a madVR / MPC-VR).</summary>
-    internal MacDvdNav? ActiveDvdNav => DvdStreaming ? DvdNav : null;
+    internal IDiscNav? ActiveDvdNav => DvdStreaming ? DvdNav : null;
     /// <summary>Il motore legge il flusso del navigatore (menu, o tutto il disco con MPV).</summary>
     public bool DvdStreaming { get; private set; }
     /// <summary>MPV mostra i menu al posto di madVR / MPC-VR (DvdRequestedRenderer), che riprendono col film.</summary>
@@ -750,7 +792,7 @@ public sealed class VideoHostClient : IDisposable
     {
         if (command.IndexOfAny(new[] { '\r', '\n' }) >= 0) return;
         if (DvdStreaming && DvdNav is { } dvd && command.StartsWith("seek ", StringComparison.Ordinal)
-            && double.TryParse(command.AsSpan(5), NumberStyles.Float, CultureInfo.InvariantCulture, out double dvdSeek)) { dvd.Seek(dvdSeek); return; }
+            && double.TryParse(command.AsSpan(5), NumberStyles.Float, CultureInfo.InvariantCulture, out double dvdSeek)) { dvd.EngineGeneration = _navGen; dvd.Seek(dvdSeek); return; }
         if (_mpv != null) { _mpv.Send(command); return; }
         if (command.StartsWith("volume ", StringComparison.Ordinal) && int.TryParse(command.AsSpan(7), out int vol)) _lastVolume = vol;
         else if (command.StartsWith("audio-offset ", StringComparison.Ordinal) && int.TryParse(command.AsSpan(13), NumberStyles.Integer, CultureInfo.InvariantCulture, out int off)) _lastOffsetMs = off;
@@ -759,6 +801,9 @@ public sealed class VideoHostClient : IDisposable
         if (_hostMuted && command.StartsWith("volume ", StringComparison.Ordinal)) return;
         _commands?.Writer.TryWrite(command);
     }
+
+    /// <summary>L'immagine sta comparendo: l'audio nativo puo' partire, nel punto in cui e' il video.</summary>
+    public void ReleaseAudio() => _sidecar?.Release();
 
     /// <summary>Comandi che riguardano l'audio, girati anche all'audio nativo (il VideoHost li riceve comunque).</summary>
     private void ForwardAudio(string command)
@@ -954,6 +999,16 @@ public sealed class VideoHostClient : IDisposable
         catch { return null; }
     }
 
+    /// <summary>File di un server di casa, oppure film il cui audio lo suona l'app: una sola lettura con la scorta.</summary>
+    private static bool SharedStreamWanted(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.IsLoopback && Environment.GetEnvironmentVariable("CINECORE_QA_SHARED") != "1") return false;
+        if (MpvAudioSidecar.WantedFor(true)) return true;
+        if (uri.Host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) || !uri.Host.Contains('.')) return true;
+        return System.Net.IPAddress.TryParse(uri.Host, out var ip) && ip.GetAddressBytes() is { Length: 4 } b &&
+            (b[0] == 10 || b[0] == 192 && b[1] == 168 || b[0] == 172 && b[1] is >= 16 and <= 31);
+    }
+
     public static string ToWinePath(string unixPath) => "Z:" + Path.GetFullPath(unixPath).Replace('/', '\\');
 
     private Process? _closing;
@@ -961,6 +1016,7 @@ public sealed class VideoHostClient : IDisposable
     public void Dispose()
     {
         SessionId++;
+        if (_shared != null) { var shared = _shared; _shared = null; shared.Dispose(); }
         Task audioStopped = Task.CompletedTask;
         if (_mpv != null) { var engine = _mpv; _mpv = null; engine.Dispose(); audioStopped = engine.Stopped; }
         if (_sidecar != null) { var audio = _sidecar; _sidecar = null; audio.Dispose(); audioStopped = audio.Stopped; }

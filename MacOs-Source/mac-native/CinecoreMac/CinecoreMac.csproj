@@ -7,8 +7,8 @@
     <TargetFramework>net9.0</TargetFramework>
     <Nullable>enable</Nullable>
     <AssemblyName>CinecoreMac</AssemblyName>
-    <Version>0.1.1</Version>
-    <InformationalVersion>Beta 1.1</InformationalVersion>
+    <Version>0.1.3</Version>
+    <InformationalVersion>Beta 1.3</InformationalVersion>
     <RootNamespace>CinecoreMac</RootNamespace>
     <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -23,6 +23,7 @@
   <ItemGroup>
     <!-- Nomi delle tracce audio ripuliti come su Windows: lo stesso file. -->
     <Compile Include="..\..\Utilities\SubtitleNameNormalizer.cs" Link="Shared\SubtitleNameNormalizer.cs" />
+    <Compile Include="..\..\Utilities\MediaNameCleaner.cs" Link="Shared\MediaNameCleaner.cs" />
     <Compile Include="..\..\Utilities\AppDataPaths.cs" Link="Shared\AppDataPaths.cs" />
     <!-- Metadati di film e serie (TMDb), riconoscimento di titolo, anno ed episodi: gli stessi file di Windows. -->
     <Compile Include="..\..\Utilities\MovieMetadataService*.cs" Link="Shared\%(Filename)%(Extension)" />
@@ -77,8 +78,10 @@
     <Compile Include="..\..\Audio\AutomixAnalyzer.cs" Link="Shared\Audio\AutomixAnalyzer.cs" />
     <Compile Include="..\..\Audio\AutomixAnalyzer.Beats.cs" Link="Shared\Audio\AutomixAnalyzer.Beats.cs" />
     <Compile Include="..\..\Audio\AutomixPlanner.cs" Link="Shared\Audio\AutomixPlanner.cs" />
+    <Compile Include="..\..\Audio\AutomixContacts.cs" Link="Shared\Audio\AutomixContacts.cs" />
     <Compile Include="..\..\Audio\AutomixPlanner.Cued.cs" Link="Shared\Audio\AutomixPlanner.Cued.cs" />
     <Compile Include="..\..\Audio\AutomixPlanner.DjTechniques.cs" Link="Shared\Audio\AutomixPlanner.DjTechniques.cs" />
+    <Compile Include="..\..\Audio\AutomixPlanner.SetOrder.cs" Link="Shared\Audio\AutomixPlanner.SetOrder.cs" />
     <Compile Include="..\..\Audio\AutomixRules.cs" Link="Shared\Audio\AutomixRules.cs" />
     <Compile Include="..\..\Audio\AutomixPhaseAligner.cs" Link="Shared\Audio\AutomixPhaseAligner.cs" />
     <Compile Include="..\..\Audio\ManualMixStore.cs" Link="Shared\Audio\ManualMixStore.cs" />

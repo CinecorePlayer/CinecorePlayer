@@ -30,7 +30,35 @@ public sealed partial class MainWindow
                             Console.Error.WriteLine($"[qa] nativeFullscreen={MacWindowChrome.IsNativeFullscreen(this)} resumeCards={_library.QaVisibleResumeCards} topChromeInset={_hud.TopChromeInset:0}");
                             if (IsFullscreen) MacWindowChrome.VisibleFullscreenTitlebarBottom(this, diagnostics: true);
                             break;
+                        case "dump":
+                        {
+                            // La finestra disegnata su file dall'app stessa: nessuna cattura dello schermo.
+                            if (Content is not Avalonia.Controls.Control page) break;
+                            using var picture = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(Math.Max(1, (int)page.Bounds.Width), Math.Max(1, (int)page.Bounds.Height)), new Vector(96, 96));
+                            picture.Render(page);
+                            picture.Save(argument);
+                            _video.Send("shot " + argument + ".video.png");
+                            break;
+                        }
                         case "open": OpenFile(argument); break;
+                        case "open-photos": _library.OpenExternalPhotos(argument.Split('|')); break;
+                        case "direct-match":
+                            // Rete di sicurezza dei nomi, senza toccare l'indice delle copertine: "percorso|percorso|...".
+                            foreach (string p in argument.Split('|', StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                string path = p;
+                                _ = System.Threading.Tasks.Task.Run(() =>
+                                {
+                                    var clean = CinecorePlayer2025.Utilities.MediaNameCleaner.CleanMovie(System.IO.Path.GetFileNameWithoutExtension(path), out bool sure);
+                                    bool ok = CinecorePlayer2025.Utilities.MovieMetadataService.TryDirectMetadataMatch(path, default, out string t, out int? y);
+                                    Console.Error.WriteLine($"[qa] diretto \"{System.IO.Path.GetFileName(path)}\" pulito=\"{clean.Title}\" ({clean.Year}) sicuro={sure} -> {(ok ? $"\"{t}\" ({y})" : "nessuna corrispondenza")}");
+                                });
+                            }
+                            break;
+                        case "bar-hover":Console.Error.WriteLine("[qa] barra " + _library.QaHoverBar(argument)); break;
+                        case "play-state":
+                            Console.Error.WriteLine($"[qa] play titolo=\"{_hud.Title}\" file={(_file == null ? "-" : System.IO.Path.GetFileName(_file))} video={_hud.VideoVisible} pronto={_videoReady} fotogramma={_firstFrameSeen} in-riproduzione={_hud.IsPlaying} pos={_hud.Position:0.0}/{_hud.Duration:0.0} caricamento={_loading.IsVisible} libreria={_library.IsVisible} hdr={_hdr.IsOpen}");
+                            break;
                         case "subtitle": LoadSubtitle(argument); break;
                         case "pause": _video.Pause(); break;
                         case "send": _video.Send(argument); break;
@@ -63,6 +91,7 @@ public sealed partial class MainWindow
                         case "overlay-alpha": MacWindowChrome.SetWindowAlpha(this, double.Parse(argument, System.Globalization.CultureInfo.InvariantCulture)); break;
                         case "prompts": _introOutro = new CinecorePlayer2025.Utilities.IntroOutroEpisodeMarkers { Intro = new() { StartSeconds = 0, EndSeconds = 30 }, Outro = new() { StartSeconds = 0, EndSeconds = 45 } }; _videoQueue.Add(new LibraryItem { Path = _file ?? "", Title = "Episodio dopo" }); break;
                         case "renderer": SetRenderer(argument); break;
+                        case "choose-preset": ChoosePreset(argument); break;
                         case "windows": Console.Error.WriteLine("[qa] windows renderer=" + _renderer + " running=" + _video.IsRunning + " scalaWine=" + WineScale() + " finestra=" + RenderScaling + " schermi=" + string.Join(",", Screens.All.Select(sc => sc.Bounds + "@" + sc.Scaling)) + " rect=" + VideoRect()); break;
                         case "menu": ShowContextMenu(new Point(160, 100)); break;
                         // Prove: tutte le voci del menu, a ogni livello, passate dalla traduzione (con CINECORE_QA_L10N scrive le mancanti).
@@ -141,6 +170,9 @@ public sealed partial class MainWindow
                         case "color-picker": Console.Error.WriteLine("[qa] picker " + _settings.TestPicker(argument)); break;
                         case "keychain-status": Console.Error.WriteLine("[qa] keychain authorizationRequired=" + CinecorePlayer2025.Utilities.Keychain.AccessRequired + " authorizing=" + CinecorePlayer2025.Utilities.Keychain.Authorizing); break;
                         case "item-menu": _library.TestItemContextMenu(argument); break;
+                        case "lyrics-prefetch": _library.TestPrefetchLyrics(argument.Split('|')); break;
+                        case "ui-freeze": System.Threading.Thread.Sleep(int.Parse(argument)); break; // prova del sorvegliante dei blocchi
+                        case "lib-hit": Console.Error.WriteLine("[qa] " + _library.TestActivateHit(argument)); break;
                         case "text-menu": Console.Error.WriteLine("[qa] testo " + _library.TestTextMenu(argument)); break;
                         case "closemenu": _menu.Close(); break;
                         case "info": _hud.OpenInfo(); break;
@@ -208,10 +240,22 @@ public sealed partial class MainWindow
                         case "album-play": _library.TestPlayOpenAlbum(int.Parse(argument)); break;
                         case "mix-open": _library.TestManualMix(); break;
                         case "mix-state": Console.Error.WriteLine("[qa] mix " + _manualMix.QaState + " salvato=" + (CinecorePlayer2025.Audio.ManualMixStore.Get(_library.TestMusicPaths.From, _library.TestMusicPaths.To) is { } savedMix ? savedMix.ToString() : "-")); break;
-                        case "mix-tip": { var t = argument.Split(','); _manualMix.QaTip(t[0], double.Parse(t[1], System.Globalization.CultureInfo.InvariantCulture), double.Parse(t[2], System.Globalization.CultureInfo.InvariantCulture)); break; }
                         case "mix-close": _manualMix.QaClose(); break;
                         case "mix-preset": _manualMix.QaPreset(int.Parse(argument)); break;
                         case "mix-preview": _manualMix.QaPreview(argument); break;
+                        case "automix-batch": AutomixBatch(argument); break;
+                        case "mix-files":
+                            {
+                                // Solo per le prove: apre l'editor con due file qualsiasi ("A|B" o "A|B|copertinaA|copertinaB"), senza coda musicale.
+                                var two = argument.Split('|');
+                                var preparing = ManualMixView.PrepareAsync(two[0], two[1]);
+                                _manualMix.Open(two[0], two[1], System.IO.Path.GetFileNameWithoutExtension(two[0]), System.IO.Path.GetFileNameWithoutExtension(two[1]), "", "", two.Length > 2 ? two[2] : null, two.Length > 3 ? two[3] : null, () => 0.2f, null, null);
+                                _ = preparing.ContinueWith(t => Dispatcher.UIThread.Post(() => _manualMix.Ready(two[0], two[1], t.Result)));
+                            }
+                            break;
+                        case "mix-control": _manualMix.QaControl(argument); break;
+                        case "mix-mouse": _manualMix.QaMouse(argument); break;
+                        case "mix-rects": Console.Error.WriteLine("[qa] rects " + _manualMix.QaRects()); break;
                         case "mix-speed": _manualMix.QaSpeed(argument); break;
                         case "mix-outspeed": _manualMix.QaOutSpeed(argument); break;
                         case "mix-lane": _manualMix.QaLane(argument); break;
@@ -220,7 +264,7 @@ public sealed partial class MainWindow
                             _manualMix.QaOverview(scrub[0], double.Parse(scrub[1], System.Globalization.CultureInfo.InvariantCulture));
                             break;
                         case "mix-save": _manualMix.QaSave(); break;
-                        case "mix-seek": _library.TestMusicSeekBeforeMix(); break;
+                        case "mix-seek": _library.TestMusicSeekBeforeMix(argument.Length > 0 ? double.Parse(argument, System.Globalization.CultureInfo.InvariantCulture) : 6); break;
                         case "cd-open": OpenAudioCd(argument); break;
                         case "lib-search": _library.TestSearch(argument); break;
                         case "spot-search": _spotlight.TestSearch(argument); break;
@@ -312,7 +356,18 @@ public sealed partial class MainWindow
                         case "lib-filters": _library.TestFilters(); break;
                         case "bar-click": Console.Error.WriteLine("[qa] bar-click " + argument + ": " + _library.TestClickBar(argument) + " | " + _library.TestMusicState); break;
                         case "signin": _library.TestSignIn(); break;
-                        case "mini": ToggleMiniPlayer(); break;
+                        case "front":
+                            // Finestra davanti alle altre (registrazioni dello schermo durante le prove).
+                            Topmost = true; Activate(); Topmost = false;
+                            Console.Error.WriteLine($"[qa] front {Position.X},{Position.Y} {Width:0}x{Height:0} scala={RenderScaling} stato={WindowState}");
+                            break;
+                        case "mini":
+#if CINECORE_WINDOWS
+                            ToggleMiniPlayerAnimated();
+#else
+                            ToggleMiniPlayer();
+#endif
+                            break;
                         case "photo-edit-tool": _photoEdit.QaTool(argument); break;
                         case "photo-editor": _photoEdit.Open(argument); break;
                         case "audio-formats":
@@ -363,6 +418,8 @@ public sealed partial class MainWindow
                         case "renderer-choose": MacSettings.ChooseRenderer(argument); SetRenderer(MacSettings.EffectiveRenderer); Console.Error.WriteLine($"[qa] renderer scelto={argument} motore={_renderer}"); break;
                         case "web-max": MacWebResolver.MaxHeight = int.Parse(argument); break;
                         case "hdr-fps": _hdr.TestFps(int.Parse(argument)); break;
+                        case "hdr-play": _hdr.TogglePlay?.Invoke(); break;
+                        case "hdr-close": _hdr.Close(); break;
                         case "hdr-chart": _hdr.SetChart(int.Parse(argument)); break;
                         case "hdr-mode": _hdr.SetMode(argument == "live"); break;
                         case "hdr-export": _hdr.ExportTo(argument); break;
@@ -373,7 +430,7 @@ public sealed partial class MainWindow
                                 $"hdr={r.IsHdr} err={r.Error} {r.Transfer} {r.Primaries} {r.Width}x{r.Height} {r.BitDepth}bit cll={r.DeclaredMaxCll} fall={r.DeclaredMaxFall} master={r.MasteringMaxNits}/{r.MasteringMinNits} hdr10+={r.Hdr10Plus} " +
                                 $"campioni={r.Samples.Count}/{r.RequestedSamples} picco={r.MeasuredPeakNits:0}@{r.MeasuredPeakTime:0.0} max={r.MeasuredMaxNits:0} mediaMax={r.MeasuredMaxAverageNits:0} mediana={r.MedianNits:0.0} nero={r.BlackNits:0.0000} " +
                                 $"gamut={r.GamutRec709:P1}/{r.GamutP3:P1}/{r.GamutRec2020:P1} attiva={r.ActiveWidth}x{r.ActiveHeight} inCorso={_hdr.Running}") +
-                                (l == null ? " live=-" : $" live t={l.Time:0.00} picco={l.PeakNits:0} media={l.AverageNits:0.0} nero={l.BlackNits:0.0000}"));
+                                (l == null ? " live=-" : $" live t={l.Time:0.00} picco={l.PeakNits:0} media={l.AverageNits:0.0} nero={l.BlackNits:0.0000}") + " | " + _hdr.QaLive);
                             break;
                         }
                         case "music-cmd": _library.TestMusicCommand(argument); break;
@@ -433,5 +490,49 @@ public sealed partial class MainWindow
                 catch (Exception ex) { Console.Error.WriteLine("[qa] failed " + action + ": " + ex.GetType().Name); }
             }, TimeSpan.FromMilliseconds(milliseconds));
         }
+    }
+
+    /// <summary>
+    /// Prove dell'Automix: ogni riga del file <paramref name="list"/> e' "A|B|prefisso". Analizza i due brani, fa decidere il
+    /// passaggio come alla fine del brano (75 s prima) e lo scrive (mix, solo A, solo B) in prefisso-*.f32, piu' prefisso.txt.
+    /// </summary>
+    private static void AutomixBatch(string list)
+    {
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            foreach (var line in System.IO.File.ReadAllLines(list))
+            {
+                var parts = line.Split('|');
+                if (parts.Length < 3) continue;
+                try
+                {
+                    var pa = await CinecorePlayer2025.Audio.AutomixAnalyzer.PrepareAsync(parts[0]);
+                    var pb = await CinecorePlayer2025.Audio.AutomixAnalyzer.PrepareAsync(parts[1]);
+                    if (pa == null || pb == null) { System.IO.File.WriteAllText(parts[2] + ".txt", "analisi non riuscita\n"); continue; }
+                    var s = CinecorePlayer2025.Audio.CinecoreAudioSettings.Current;
+                    double endAt = s.AutomixTrimSilence ? Math.Min(pa.Duration, pa.End) : pa.Duration;
+                    var plan = CinecorePlayer2025.Audio.AutomixPlanner.Plan(pa, pb, endAt, Math.Max(0, endAt - 75), CinecorePlayer2025.Audio.AutomixPreferences.From(s), parts[0], parts[1]);
+                    var info = new System.Text.StringBuilder();
+                    info.AppendLine(System.FormattableString.Invariant($"A {pa.TailBpm:0.0} BPM key {pa.Camelot} ({pa.KeyConfidence:0.00}) | B {pb.HeadBpm:0.0} BPM key {pb.Camelot} ({pb.KeyConfidence:0.00})"));
+                    info.AppendLine("decisione " + CinecorePlayer2025.Audio.AutomixPlanner.LastCuedDecision);
+                    if (plan == null || plan.Curves == null) { info.AppendLine("piano: nessuno o non a curve " + plan?.Kind); System.IO.File.WriteAllText(parts[2] + ".txt", info.ToString()); continue; }
+                    double start = Math.Max(0, plan.Start - 4);
+                    info.AppendLine(System.FormattableString.Invariant($"piano {plan.Kind} start {plan.Start:0.00} fade {plan.Fade:0.00} s0 {plan.S0:0.00} ratio {plan.Ratio:0.000} gain {plan.GainDb:0.0} render_start {start:0.00}"));
+                    System.IO.File.WriteAllText(parts[2] + ".txt", info.ToString());
+                    foreach (var (only, suffix) in new[] { ('\0', "mix"), ('A', "a"), ('B', "b") })
+                    {
+                        CinecorePlayer2025.Audio.MixPreviewPlayer.QaOnly = only;
+                        Environment.SetEnvironmentVariable("CINECORE_PREVIEW_DUMP", parts[2] + "-" + suffix + ".f32");
+                        using var player = new CinecorePlayer2025.Audio.MixPreviewPlayer();
+                        player.PlayTransition(parts[0], parts[1], start, plan.Start, plan.S0, plan.Fade, plan.Curves, 1f, plan.Ratio, 1, plan.GainDb);
+                    }
+                    CinecorePlayer2025.Audio.MixPreviewPlayer.QaOnly = '\0';
+                    Environment.SetEnvironmentVariable("CINECORE_PREVIEW_DUMP", null);
+                    Console.Error.WriteLine("[qa] automix-batch fatto " + parts[2]);
+                }
+                catch (Exception ex) { Console.Error.WriteLine("[qa] automix-batch " + parts[2] + ": " + ex.Message); }
+            }
+            Console.Error.WriteLine("[qa] automix-batch finito");
+        });
     }
 }

@@ -63,6 +63,7 @@ internal static class Program
                     rect = new Rectangle(int.Parse(p[0]), int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3]));
                     break;
                 case "--d3d9": d3d11 = false; break;
+                case "--start-hidden": VideoForm.StartHidden = true; break;
                 case "--toplevel": topLevel = true; break;
                 case "--madvr-set":
                     // --madvr-set hdrMode=toneMapMath | displayBitdepth=10 | ... (impostazioni di madVR per questa sessione)
@@ -111,6 +112,11 @@ internal static class Program
         if (parsed != 0) return parsed;
         void InstallGraphics()
         {
+            // CineMT: LAV e gli altri filtri cercano Direct3D nella loro cartella e in system32, non accanto a questo
+            // programma. Caricate qui per percorso, Wine le riusa per nome.
+            if (VideoForm.CineMT)
+                foreach (string dll in new[] { "dxgi.dll", "d3d11.dll", "d3d10core.dll", "d3d9.dll" })
+                    if (!NativeLibrary.TryLoad(System.IO.Path.Combine(AppContext.BaseDirectory, dll), out _)) Out.Line("error CineMT: " + dll + " non caricata");
             if (renderer != "mpcvr" && Environment.GetEnvironmentVariable("CINECORE_D3D9_SHIM") != "0") D3D9Shim.Install();
             else if (Environment.GetEnvironmentVariable("CINECORE_D3D9_BRIDGE") != "0") D3D9SharedBridge.Install(); // cadenza DXGI misurata anche per MPC-VR
         }
@@ -161,6 +167,8 @@ internal static class Out
 internal sealed class VideoForm : Form
 {
     private static readonly Guid CLSID_LavSplitterSource = new("B98D13E7-55DB-4385-A33D-09FD1BA26338");
+    /// <summary>Motore grafico CineMT (vedi VideoHostClient): Direct3D 9 e 11 si passano le texture da soli, niente ponte.</summary>
+    internal static readonly bool CineMT = Environment.GetEnvironmentVariable("CINECORE_GRAPHICS") == "cinemt";
     private static readonly Guid CLSID_LavVideo = new("EE30215D-164F-4A92-A4EB-9D4C13390F9F");
     private static readonly Guid CLSID_LavAudio = new("E8E73B6B-4CB3-44A4-BE99-4F7BCB96E491");
     private static readonly Guid CLSID_MadVR = new("E1A8B82A-32CE-4B0D-BE0D-AA68C772E423");
@@ -205,6 +213,12 @@ internal sealed class VideoForm : Form
     private VideoToolboxQuery? _videoToolbox;
     public bool TopLevelVideo { get; init; }
     internal static bool LowPower;
+    /// <summary>
+    /// La finestra nasce invisibile (stessa trasparenza del cambio di schermo intero, vedi "stack" e la patch 0017 di Wine)
+    /// e compare col primo "stack" dell'app, a film pronto: prima copriva di nero la schermata di caricamento.
+    /// </summary>
+    internal static bool StartHidden;
+    private readonly Rectangle _startBounds;
     internal static readonly System.Collections.Generic.List<(string Key, string Value)> MadVrTry = new();
     internal static string[] MadVrDump = Array.Empty<string>();
     public double StartSeconds { get; init; }
@@ -236,7 +250,9 @@ internal sealed class VideoForm : Form
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        Bounds = TrimFullWidth(rect);
+        _startBounds = TrimFullWidth(rect);
+        // Il titolo che la nasconde vale solo a finestra gia' creata: fino ad allora e' un punto nell'angolo dello schermo.
+        Bounds = StartHidden ? new Rectangle(Screen.FromRectangle(_startBounds).Bounds.Right - 1, Screen.FromRectangle(_startBounds).Bounds.Bottom - 1, 2, 2) : _startBounds;
         BackColor = Color.Black;
         Text = "Cinecore Video";
         _status.Tick += (_, _) => ReportPosition();
@@ -262,6 +278,11 @@ internal sealed class VideoForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (StartHidden)
+        {
+            SetWindowText(Handle, "Cinecore Video owner:0:transition");
+            Bounds = _startBounds;
+        }
         try { BuildGraph(); }
         catch (Exception ex) { Out.Line("error " + ex.GetBaseException().Message.Replace('\n', ' ')); }
         var reader = new Thread(ReadCommands) { IsBackground = true, Name = "stdin" };
@@ -291,7 +312,7 @@ internal sealed class VideoForm : Form
                 _lastDrawn = drawn; _lastDropped = dropped;
             }
             long cur = 0; _seeking?.GetCurrentPosition(out cur);
-            Out.Line(string.Create(CultureInfo.InvariantCulture, $"stats pos={cur / 1e7:0.0} cpu={cpuPct:0}% {q} | {D3D9SharedBridge.TakeMetrics()}"));
+            Out.Line(string.Create(CultureInfo.InvariantCulture, $"stats pos={cur / 1e7:0.0} cpu={cpuPct:0}%{(Network ? " coda=" + QueuedVideo() : "")} {q} | {D3D9SharedBridge.TakeMetrics()}"));
             if (HookTrace.On)
             {
                 // Stallo: la posizione avanza (audio) ma madVR non disegna piu'. Elenco una volta a 6 s e una a 20 s.
@@ -326,6 +347,56 @@ internal sealed class VideoForm : Form
     private int _cueGeneration;
     private bool _cueing;
 
+    [ComImport, Guid("46070104-1318-4A82-8822-E99AB7CD15C1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IBufferInfo // LAV Splitter (include/IBufferInfo.h)
+    {
+        [PreserveSig] int GetCount();
+        [PreserveSig] int GetStatus(int index, out int samples, out int size);
+        [PreserveSig] int GetPriority();
+    }
+
+    private bool Network => _file.StartsWith("http", StringComparison.OrdinalIgnoreCase);
+    private int _dryTicks, _reserve = 120;
+    private long _lastDryAt;
+
+    /// <summary>Fotogrammi pronti nella coda video di LAV, -1 se non si sa.</summary>
+    private int QueuedVideo() => _source is IBufferInfo info && info.GetCount() > 0 && info.GetStatus(0, out int samples, out _) >= 0 ? samples : -1;
+
+    /// <summary>
+    /// Film di rete piu' veloce della rete: a coda vuota il video andava avanti a scatti e perdeva l'audio. Si ferma, rifa'
+    /// una scorta di qualche secondo e riparte ("playing cue": per l'app e' in riproduzione, l'audio aspetta l'immagine).
+    /// </summary>
+    private void WatchNetworkQueue(long position, long duration)
+    {
+        if (!Network || !_playing || _cueing || _control == null || duration > 0 && duration - position < 20 * 10_000_000L) { _dryTicks = 0; return; }
+        int queued = QueuedVideo();
+        if (queued is < 0 or > 2) { _dryTicks = 0; return; }
+        if (++_dryTicks < 2) return;
+        _dryTicks = 0;
+        long now = Environment.TickCount64;
+        _reserve = _lastDryAt > 0 && now - _lastDryAt < 60000 ? Math.Min(300, _reserve + 90) : 120;
+        _lastDryAt = now;
+        int generation = ++_cueGeneration;
+        _cueing = true;
+        _control.Pause();
+        Out.Line("buffering 1");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var timer = new System.Windows.Forms.Timer { Interval = 150 };
+        timer.Tick += (_, _) =>
+        {
+            bool current = generation == _cueGeneration && _control != null;
+            if (current && QueuedVideo() is >= 0 and var ready && ready < _reserve && clock.ElapsedMilliseconds < 30000) return;
+            timer.Stop(); timer.Dispose();
+            Out.Line("buffering 0");
+            if (!current) return;
+            _cueing = false;
+            if (_playing) _control!.Run();
+            _lastDryAt = Environment.TickCount64;
+            Out.Line($"info scorta rifatta in {clock.ElapsedMilliseconds} ms ({QueuedVideo()} fotogrammi)");
+        };
+        timer.Start();
+    }
+
     /// <summary>Dopo un salto in riproduzione: Run quando il grafo e' pronto (S_OK di GetState), al massimo dopo 3 s.</summary>
     private void StartCue()
     {
@@ -353,7 +424,7 @@ internal sealed class VideoForm : Form
         // IQualProp e' fornita sia da madVR sia da MPC-VR. La sonda si ferma subito, senza costo a regime.
         try
         {
-            bool bridgeReady = _renderer != "madvr" || !_d3d11 || D3D9SharedBridge.HasVideoFrame;
+            bool bridgeReady = _renderer != "madvr" || !_d3d11 || CineMT || D3D9SharedBridge.HasVideoFrame;
             if (bridgeReady && _videoRenderer is IQualProp qp && qp.get_FramesDrawn(out int drawn) >= 0 && drawn > 0)
             {
                 _firstFrame.Stop();
@@ -483,7 +554,7 @@ internal sealed class VideoForm : Form
         DsError.ThrowExceptionForHR(_graph.AddFilter(lavAudio, "LAV Audio Decoder"));
         bool autoDelay = _audioDelayMs == null && _renderer == "madvr" && _d3d11
             && Environment.GetEnvironmentVariable("CINECORE_D3D9_SHIM") != "0"
-            && D3D9SharedBridge.UsesFrameDelay;
+            && !CineMT && D3D9SharedBridge.UsesFrameDelay;   // senza ponte nessun fotogramma trattenuto
         var lavSettings = autoDelay || _audioDelayMs.HasValue ? lavAudio as ILavAudioSettings : null;
         if (lavSettings != null)
             DsError.ThrowExceptionForHR(lavSettings.SetRuntimeConfig(1));
@@ -1059,16 +1130,14 @@ internal sealed class VideoForm : Form
 
     /// <summary>
     /// MPC Video Renderer usa gli shader D3D11 perché il driver non espone ID3D11VideoDevice.
-    /// Mullion su ARM64 usa la modalità flip per ridimensionare il backbuffer durante il fullscreen.
+    /// CineMT usa la modalità flip per ridimensionare il backbuffer durante il fullscreen.
     /// Il runtime Intel usa discard per evitare il video nero.
     /// </summary>
     private static void ConfigureMpcVr()
     {
         try
         {
-            bool usesArm64Mullion = Environment.GetEnvironmentVariable("GRAPHICS_BACKEND") == "mullion"
-                && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CINECORE_WINE_ARM64"));
-            int defaultSwapEffect = usesArm64Mullion ? 1 : 0;
+            int defaultSwapEffect = CineMT ? 1 : 0;
             int swapEffect = int.TryParse(Environment.GetEnvironmentVariable("CINECORE_MPCVR_SWAP"), out int requested)
                 ? requested : defaultSwapEffect;
             using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\MPC-BE Filters\MPC Video Renderer");
@@ -1256,7 +1325,7 @@ internal sealed class VideoForm : Form
         try
         {
             basic.GetVideoSize(out int vw, out int vh);
-            if (_stereo == 0 && _cropAspect <= 0)
+            if (_stereo == 0 && (_cropAspect <= 0 || _bothEyes != 0))
             {
                 basic.SetDefaultSourcePosition();
                 // Schermo intero esteso 3D: il fotogramma doppio si stira su tutti gli schermi (un occhio per schermo).
@@ -1264,10 +1333,10 @@ internal sealed class VideoForm : Form
             }
             // Formato a schermo del fotogramma (pixel non quadrati nei DVD e nei 3D a meta' risoluzione).
             double frame = vh > 0 ? vw / (double)vh : 0;
-            // Mai a madVR: sotto Wine GetPreferredAspectRatio va in crash nativo dentro madVR (VideoHost chiuso con 0xFD a
-            // ogni film 3D, 21/11) e un try/catch non lo ferma. A lui non serve: GetVideoSize e' gia' nel formato giusto.
-            if (_videoRenderer is not IMadVRCommand)
-                try { if (_graph is IBasicVideo2 b2 && b2.GetPreferredAspectRatio(out int ax, out int ay) == 0 && ax > 0 && ay > 0) frame = ax / (double)ay; } catch { }
+            // Mai GetPreferredAspectRatio: sotto Wine va in crash nativo (VideoHost chiuso con 0xFD a ogni film 3D o ritagliato:
+            // madVR 21/11, MPC-VR 28/12) e un try/catch non lo ferma. Le proporzioni le dichiara il collegamento, come in
+            // Letterbox; a madVR non servono: GetVideoSize e' gia' nel formato giusto.
+            if (_videoRenderer is not IMadVRCommand && _videoRenderer != null && PictureAspect(_videoRenderer) is double declared) frame = declared;
             // madVR dichiara la misura gia' corretta per il formato (3840x1080 per un SBS 1920x1080 in 32:9), ma la
             // sorgente la vuole in pixel veri del fotogramma: si usa la misura del collegamento.
             if (_videoRenderer != null && ConnectionType(_videoRenderer, PinDirection.Input) is { Width: > 0, Height: > 0 } native)
@@ -1305,6 +1374,9 @@ internal sealed class VideoForm : Form
     // 3D → 2D (stereo sbs|tab|none): la sorgente e' l'occhio sinistro (o quello in alto), mostrato con le proporzioni
     // dell'occhio; dove la sorgente ridotta non e' accettata (MPC-VR) si ingrandisce il fotogramma come per il ritaglio.
     private int _stereo; // 0 nessuno, 1 SBS, 2 TAB
+    // Tutti e due gli occhi (stereo both-sbs|both-tab, per TV e proiettori 3D): il fotogramma intero con le proporzioni di
+    // un occhio, perche' lo schermo lo divide a meta' e riallarga le due immagini.
+    private int _bothEyes;
 
     private Rectangle ApplyStereo(IBasicVideo basic, int vw, int vh, double frame, int w, int h)
     {
@@ -1336,6 +1408,7 @@ internal sealed class VideoForm : Form
                 // proporzioni vere sono quelle dichiarate. madVR la da' gia' corretta (e chiederglielo presto lo blocca).
                 double aspect = vw / (double)vh;
                 if (_videoRenderer is not IMadVRCommand && _videoRenderer != null && PictureAspect(_videoRenderer) is double declared) aspect = declared;
+                if (_bothEyes == 1 && aspect >= 2.6) aspect /= 2; else if (_bothEyes == 2 && aspect <= 1.2) aspect *= 2;
                 double s = Math.Min(w / aspect, (double)h);
                 int dw = (int)Math.Round(aspect * s), dh = (int)Math.Round(s);
                 return new Rectangle((w - dw) / 2, (h - dh) / 2, dw, dh);
@@ -1377,6 +1450,7 @@ internal sealed class VideoForm : Form
             _seeking.GetDuration(out long dur);
             Out.Line(string.Create(CultureInfo.InvariantCulture, $"pos {cur / 1e7:0.000} {dur / 1e7:0.000} {(_playing ? (_cueing ? "playing cue" : "playing") : "paused")}"));
             if (ended) Out.Line("ended");
+            else WatchNetworkQueue(cur, dur);
             // Bitrate in tempo reale (scheda Info), una volta al secondo, da LAV Splitter.
             if (Environment.TickCount64 - _bitrateAt >= 1000) { _bitrateAt = Environment.TickCount64; ReportBitrates(); }
         }
@@ -1487,6 +1561,7 @@ internal sealed class VideoForm : Form
                     break;
                 case "stereo":
                     _stereo = p[1] switch { "sbs" => 1, "tab" => 2, _ => 0 };
+                    _bothEyes = p[1] switch { "both-sbs" => 1, "both-tab" => 2, _ => 0 };
                     FitVideo();
                     break;
                 case "scale":

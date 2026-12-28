@@ -54,6 +54,10 @@ internal sealed class PhotoEditView : Grid
     private bool _syncing;
 
     public bool IsOpen => IsVisible;
+    /// <summary>"Continua a modificare": la chiusura chiesta e' stata rifiutata.</summary>
+    public event Action? CloseRefused;
+    public void AskClose() => RequestClose();
+    private void RefuseClose() { HidePrompt(); CloseRefused?.Invoke(); }
 
     // Icone delle regolazioni, nell'ordine di PhotoEditCanvas.Adjustments.
     private static readonly string[] AdjustIcons =
@@ -411,7 +415,7 @@ internal sealed class PhotoEditView : Grid
     {
         if (_prompt.IsVisible)
         {
-            if (e.Key == Key.Escape) HidePrompt();
+            if (e.Key == Key.Escape) RefuseClose();
             else if (e.Key is Key.Enter or Key.Return) { HidePrompt(); _canvas.Save(); }
             else return;
             e.Handled = true;
@@ -440,7 +444,7 @@ internal sealed class PhotoEditView : Grid
         discard.Classes.Add("secondary");
         var save = PhotoUi.TextButton("Salva una copia", () => { HidePrompt(); _canvas.Save(); }, primary: true);
         foreach (var b in new[] { discard, save }) { b.Height = 38; b.MinWidth = 160; b.CornerRadius = new CornerRadius(19); b.HorizontalContentAlignment = HorizontalAlignment.Center; b.VerticalContentAlignment = VerticalAlignment.Center; }
-        var keep = PhotoUi.TextButton("Continua a modificare", HidePrompt);
+        var keep = PhotoUi.TextButton("Continua a modificare", RefuseClose);
         keep.FontWeight = FontWeight.Normal; keep.HorizontalAlignment = HorizontalAlignment.Center;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 14, 0, 0), Children = { discard, save } };
         var column = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, detail, buttons, keep } };
@@ -455,7 +459,7 @@ internal sealed class PhotoEditView : Grid
             },
             Children = { column },
         };
-        grid.PointerPressed += (_, e) => { if (ReferenceEquals(e.Source, grid)) { e.Handled = true; HidePrompt(); } };
+        grid.PointerPressed += (_, e) => { if (ReferenceEquals(e.Source, grid)) { e.Handled = true; RefuseClose(); } };
         return grid;
     }
 

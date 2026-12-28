@@ -866,6 +866,77 @@ namespace CinecorePlayer2025.Utilities
             (await SendAsync(HttpMethod.Post, account.Address, path, token, body, ct).ConfigureAwait(false))?.Dispose();
         }
 
+        /// <summary>Miniature gia' pronte di un film (Jellyfin "Trickplay"): fogli JPEG da Columns x Rows immagini, una ogni IntervalMs.</summary>
+        public sealed record Trickplay(Account Account, string ItemId, string SourceId, int Width, int Height, int Columns, int Rows, int Count, int IntervalMs);
+
+        /// <summary>Le miniature del flusso, larghe almeno <paramref name="width"/> se il server ne ha; null se non le ha generate (o e' Emby).</summary>
+        public static async Task<Trickplay?> GetTrickplayAsync(string streamUrl, int width, CancellationToken ct)
+        {
+            if (!TryParseStream(streamUrl, out Account account, out string itemId, out string sourceId)) return null;
+            using var doc = await SendAsync(HttpMethod.Get, account.Address, $"/Users/{account.UserId}/Items/{itemId}?Fields=Trickplay", TokenOf(account), null, ct).ConfigureAwait(false);
+            if (doc == null || !doc.RootElement.TryGetProperty("Trickplay", out var sources) || sources.ValueKind != JsonValueKind.Object) return null;
+            Trickplay? best = null;
+            foreach (var source in sources.EnumerateObject())
+            {
+                if (!string.Equals(source.Name.Replace("-", ""), sourceId.Replace("-", ""), StringComparison.OrdinalIgnoreCase) || source.Value.ValueKind != JsonValueKind.Object) continue;
+                foreach (var size in source.Value.EnumerateObject())
+                {
+                    var t = new Trickplay(account, itemId, sourceId, Number(size.Value, "Width") ?? 0, Number(size.Value, "Height") ?? 0,
+                        Number(size.Value, "TileWidth") ?? 0, Number(size.Value, "TileHeight") ?? 0, Number(size.Value, "ThumbnailCount") ?? 0, Number(size.Value, "Interval") ?? 0);
+                    if (t.Width is < 16 or > 4096 || t.Height is < 16 or > 4096 || t.Columns is < 1 or > 100 || t.Rows is < 1 or > 100 || t.Count < 1 || t.IntervalMs < 100) continue;
+                    if (best == null || (best.Width < width ? t.Width > best.Width : t.Width >= width && t.Width < best.Width)) best = t;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>Librerie video del server con le miniature accese o spente; null se l'account non e' amministratore.</summary>
+        public static async Task<List<(string Id, string Name, bool On)>?> GetTrickplayLibrariesAsync(Account account, CancellationToken ct)
+        {
+            string? token = TokenOf(account);
+            using var me = await SendAsync(HttpMethod.Get, account.Address, $"/Users/{account.UserId}", token, null, ct).ConfigureAwait(false);
+            if (me == null || !me.RootElement.TryGetProperty("Policy", out var policy) || !policy.TryGetProperty("IsAdministrator", out var admin) || admin.ValueKind != JsonValueKind.True) return null;
+            using var doc = await SendAsync(HttpMethod.Get, account.Address, "/Library/VirtualFolders", token, null, ct).ConfigureAwait(false);
+            var result = new List<(string, string, bool)>();
+            if (doc == null) return result;
+            foreach (var library in doc.RootElement.EnumerateArray())
+            {
+                if (Text(library, "ItemId") is not { } id || Text(library, "CollectionType") is "music" or "books" or "boxsets" or "playlists" || !library.TryGetProperty("LibraryOptions", out var options)) continue;
+                result.Add((id, Text(library, "Name") ?? id, options.TryGetProperty("EnableTrickplayImageExtraction", out var on) && on.ValueKind == JsonValueKind.True));
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Accende o spegne la generazione delle miniature di una libreria. Le opzioni si rileggono adesso e tornano identiche a parte
+        /// quella voce. Il server genera (o cancella, da spenta) nella sua attivita' notturna.
+        /// </summary>
+        public static async Task SetTrickplayLibraryAsync(Account account, string libraryId, bool on, CancellationToken ct)
+        {
+            string? token = TokenOf(account);
+            using var doc = await SendAsync(HttpMethod.Get, account.Address, "/Library/VirtualFolders", token, null, ct).ConfigureAwait(false);
+            if (doc == null) return;
+            foreach (var library in doc.RootElement.EnumerateArray())
+            {
+                if (Text(library, "ItemId") != libraryId || !library.TryGetProperty("LibraryOptions", out var current)) continue;
+                var options = System.Text.Json.Nodes.JsonNode.Parse(current.GetRawText())!;
+                options["EnableTrickplayImageExtraction"] = on;
+                using var _ = await SendAsync(HttpMethod.Post, account.Address, "/Library/VirtualFolders/LibraryOptions", token,
+                    new System.Text.Json.Nodes.JsonObject { ["Id"] = libraryId, ["LibraryOptions"] = options }, ct).ConfigureAwait(false);
+                return;
+            }
+        }
+
+        /// <summary>Un foglio di miniature (JPEG), null se il server non lo da'.</summary>
+        public static async Task<byte[]?> GetTrickplaySheetAsync(Trickplay t, int sheet, CancellationToken ct)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{t.Account.Address.TrimEnd('/')}/Videos/{t.ItemId}/Trickplay/{t.Width}/{sheet}.jpg?mediaSourceId={t.SourceId}");
+            request.Headers.TryAddWithoutValidation("Authorization", Authorization(TokenOf(t.Account)));
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is > 24 * 1024 * 1024) return null;
+            return await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        }
+
         /// <summary>Punto di ripresa e stato "visto" di un elemento, come li conosce il server adesso.</summary>
         public static async Task<(double ResumeSeconds, bool Played)?> GetUserDataAsync(Account account, string itemId, CancellationToken ct)
         {

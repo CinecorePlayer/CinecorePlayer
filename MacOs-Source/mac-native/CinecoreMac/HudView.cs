@@ -22,6 +22,8 @@ public sealed partial class HudView : Control
     private const int TopBarHeight = 60, BtnSize = 34, PlayBtnSize = 58, GapDesired = 68, ExtraBtnVsVolPad = 2, TimelineHeight = 6;
     private const int VolBtnSize = 34, VolTrackThickness = 4, VolKnobRadius = 5;
     private const int IdleHideDelayMs = 2000, HideGraceMs = 900, FadeInMs = 280, FadeOutMs = 240;
+    /// <summary>In pausa l'HUD resta; con la schermata in pausa attiva svanisce dopo questi millisecondi di inattivita' (0 = mai).</summary>
+    public int PausedHideDelayMs { get; set; }
 
     public static readonly Color Accent = Color.FromRgb(50, 128, 235);          // Theme.DefaultAccent
     private static readonly FontFamily Inter = new("avares://CinecoreMac/Assets/Fonts#Inter");
@@ -57,6 +59,12 @@ public sealed partial class HudView : Control
     /// <summary>Fondo nero pieno per un momento (cambio di schermo intero: la finestra video non segue l'animazione).</summary>
     public bool Blackout { get => _blackout; set { if (_blackout != value) { _blackout = value; InvalidateVisual(); } } }
     private bool _blackout;
+    /// <summary>
+    /// Cambio di schermo intero in corso: solo il fondo, niente comandi. macOS sfuma l'immagine di prima dentro quella
+    /// nuova; il video scala in proporzione ma i comandi hanno misure fisse, e l'HUD compariva due volte ("sdoppiato").
+    /// </summary>
+    public bool TransitionHidden { get => _transitionHidden; set { if (_transitionHidden != value) { _transitionHidden = value; InvalidateVisual(); } } }
+    private bool _transitionHidden;
     /// <summary>Solo per le prove (catture dello schermo): l'HUD non sparisce mai.</summary>
     public static readonly bool AlwaysVisible = Environment.GetEnvironmentVariable("CINECORE_HUD_PIN") == "1";
 
@@ -173,7 +181,7 @@ public sealed partial class HudView : Control
         bool active = top is Window { IsActive: true };
         // Movimento dentro la finestra che non e' arrivato come evento (es. finestra video di Wine sopra): vale lo stesso.
         if (moved && IsVisible && active && inside is { } p && top != null) PointerActivity(top.TranslatePoint(p, this) ?? p);
-        bool hide = IsVisible && IsPlaying && active && inside != null && !_menuBlock && _opacity <= 0.01f
+        bool hide = IsVisible && (IsPlaying || PausedHideDelayMs > 0) && active && inside != null && !_menuBlock && _opacity <= 0.01f
             && (DateTime.UtcNow - _cursorMoved).TotalMilliseconds >= 400;
         MacCursor.SetHidden(hide);
     }
@@ -197,7 +205,7 @@ public sealed partial class HudView : Control
         // CursorTick qui sopra ha gia' rimesso il puntatore. Riparte quando l'HUD torna visibile.
         if (!IsVisible) { _timer.Stop(); return; }
         bool pointerBusy = _dragTimeline || _dragVol;
-        bool keep = !_forcedHide && (AlwaysVisible || !IsPlaying || pointerBusy || _infoOpen || _castOpen || (DateTime.UtcNow - _lastMove).TotalMilliseconds < Math.Max(IdleHideDelayMs, HideGraceMs));
+        bool keep = !_forcedHide && (AlwaysVisible || (!IsPlaying && (PausedHideDelayMs <= 0 || (DateTime.UtcNow - _lastMove).TotalMilliseconds < PausedHideDelayMs)) || pointerBusy || _infoOpen || _castOpen || (DateTime.UtcNow - _lastMove).TotalMilliseconds < Math.Max(IdleHideDelayMs, HideGraceMs));
         float target = keep ? 1f : 0f;
         if (target != _fadeTarget) { _fadeFrom = _opacity; _fadeTarget = target; _fadeElapsed = 0; _fadeLast = DateTime.UtcNow; }
         if (_opacity != _fadeTarget)
@@ -320,7 +328,6 @@ public sealed partial class HudView : Control
         if (appear <= 0) return;
         double r = Math.Max(16, Math.Min(size.Width, size.Height) * 0.03);
         var c = new Point(size.Width / 2, size.Height / 2);
-        ctx.DrawEllipse(new SolidColorBrush(Color.FromArgb((byte)(255 * 0.18 * appear), 255, 255, 255)), null, c, r * 1.9, r * 1.9);
         double start = t * 2 * Math.PI * 1.1, sweep = Math.PI * 1.25;
         var arc = new StreamGeometry();
         using (var g = arc.Open())
@@ -341,6 +348,7 @@ public sealed partial class HudView : Control
         ctx.FillRectangle(new SolidColorBrush(VideoVisible && !_blackout ? Color.FromArgb(4, 0, 0, 0) : Colors.Black), new Rect(size));
         Layout(size);
         LayoutPrompts(Math.Round(size.Width / _scale), Math.Round(size.Height / _scale));
+        if (_blackout || _transitionHidden) return;
         DrawBusySpinner(ctx, size);
         if (_opacity <= 0.01f)
         {

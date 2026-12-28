@@ -44,7 +44,7 @@ internal sealed class PhotoViewerView : Grid
     private readonly Panel _stage = new() { ClipToBounds = true, Background = Brushes.Transparent };
     private readonly Border _vignetteTop, _vignetteBottom, _vignetteSides;
     private readonly Image _image = new() { Stretch = Stretch.Uniform, RenderTransformOrigin = RelativePoint.Center };
-    private readonly TextBlock _title, _subtitle, _zoomText, _toast;
+    private readonly TextBlock _title, _subtitle, _zoomText, _toast, _unreadable;
     private readonly Border _titleHost, _actionsHost, _closeHost, _toolsHost, _thumbsHost, _prevHost, _nextHost, _toastHost, _infoHost;
     private readonly Button _prev, _next, _playButton, _shareButton, _deleteButton, _moreButton, _favButton, _infoButton, _editButton, _closeButton;
     private Control _thumbsDivider = null!;
@@ -71,6 +71,10 @@ internal sealed class PhotoViewerView : Grid
 
         // Foto: occupa tutta la finestra, i comandi galleggiano sopra (come Foto di macOS).
         _stage.Children.Add(_image);
+        _unreadable = PhotoUi.Label("Non riesco ad aprire la foto", 15, FontWeight.SemiBold, PhotoUi.Soft);
+        _unreadable.HorizontalAlignment = HorizontalAlignment.Center; _unreadable.VerticalAlignment = VerticalAlignment.Center;
+        _unreadable.IsVisible = false;
+        _stage.Children.Add(_unreadable);
         _stage.Margin = new Thickness(0);
         Children.Add(_stage);
         // Vignettatura sopra e sotto: stacca comandi e bordi della foto dal nero e dice dove finisce la foto.
@@ -344,6 +348,7 @@ internal sealed class PhotoViewerView : Grid
     {
         if (!IsVisible || _items.Count == 0) return;
         var item = _items[_index];
+        _unreadable.IsVisible = false;
         double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 2;
         int width = (int)Math.Clamp(Math.Ceiling(Math.Max(_stage.Bounds.Width, _stage.Bounds.Height) * scaling * Math.Min(_zoom, 2.5) / 256) * 256, 512, 6144);
         string key = item.Path + "|" + width;
@@ -353,7 +358,12 @@ internal sealed class PhotoViewerView : Grid
         int job = ++_loadJob;
         _ = Task.Run(() => Decode(item.Path, width)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
-            if (t.Result is not { } bmp) return;
+            if (t.Result is not { } bmp)
+            {
+                // File rovinato: lo si dice (prima restava il nero, o la foto di prima sotto al nome nuovo).
+                if (job == _loadJob && IsVisible) { _image.Source = null; _unreadable.IsVisible = true; }
+                return;
+            }
             if (!IsVisible) { bmp.Dispose(); return; }
             Remember(key, bmp);
             if (job == _loadJob) _image.Source = bmp;

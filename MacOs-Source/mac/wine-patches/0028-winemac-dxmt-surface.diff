@@ -1,0 +1,44 @@
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -1177,6 +1177,7 @@
+     struct macdrv_client_surface *surface;
+ 
+     surface = client_surface_create(&macdrv_client_surface_funcs, hwnd, pixel_format, raw);
++    if (!surface) return NULL;
+     surface->cocoa_view = macdrv_create_view(cgrect_from_rect(surface->client.monitor_rect));
+     macdrv_set_view_hidden(surface->cocoa_view, TRUE);
+ 
+@@ -2264,3 +2265,33 @@
+     pthread_mutex_init(&win_data_mutex, &attr);
+     pthread_mutexattr_destroy(&attr);
+ }
++
++/* Private Cinecore DXMT ABI. Keep the Wine surface alive for the lifetime
++ * of the swap chain. No Wine structure layout crosses this boundary. */
++__attribute__((visibility("default")))
++void *cinecore_dxmt_create_v1(void *hwnd, void **layer)
++{
++    struct client_surface *client;
++    struct macdrv_client_surface *surface;
++
++    *layer = NULL;
++    if (!hwnd || !(client = macdrv_CreateClientSurface(hwnd, 0, FALSE))) return NULL;
++    surface = impl_from_client_surface(client);
++    if (macdrv_client_surface_acquire_metal_swapchain(surface))
++        *layer = macdrv_swapchain_get_layer(surface->metal_swapchain);
++    if (*layer) return client;
++    client_surface_release(client);
++    return NULL;
++}
++
++__attribute__((visibility("default")))
++void cinecore_dxmt_release_v1(void *client)
++{
++    if (client) client_surface_release(client);
++}
++
++__attribute__((visibility("default")))
++void cinecore_dxmt_present_v1(void *client)
++{
++    if (client) client_surface_present(client);
++}

@@ -28,7 +28,7 @@ namespace CinecorePlayer2025.Audio
         double[]? HeadEntries = null, TrackEntryGrid[]? EntryGrids = null,
         MusicalMap? HeadMusic = null, MusicalMap? TailMusic = null)
     {
-        public const int CurrentVersion = 11; // 11: fase sul battere (basse) invece che sui charleston in levare
+        public const int CurrentVersion = 17; // 17: voce dal classificatore addestrato (macOS SoundAnalysis) // 11: fase sul battere (basse) invece che sui charleston in levare; 12: tonalita' con libKeyFinder
 
         /// <summary>Inizio dei secondi misurati alla fine del brano (TailDb, TailVoice).</summary>
         [System.Text.Json.Serialization.JsonIgnore] public double TailStart => Math.Max(0, Duration - 60);
@@ -90,6 +90,27 @@ namespace CinecorePlayer2025.Audio
         private static string Folder => Path.Combine(global::CinecorePlayer2025.Utilities.AppDataPaths.Get(Environment.SpecialFolder.ApplicationData), "CinecorePlayer2025", "automix");
 
         /// <summary>Profilo gia' pronto (in memoria o salvato), senza misurare.</summary>
+        /// <summary>
+        /// [NOI, 2026-11-26] Tratti cantati del brano (inizio e fine in secondi) da una fonte esatta, il testo sincronizzato;
+        /// null se non c'e'. Impostato dall'app (sul Mac: MusicLyricsService.StoredSyncedLines).
+        /// </summary>
+        public static Func<string, IReadOnlyList<(double Start, double End)>?>? VoiceSpans { get; set; }
+
+        /// <summary>
+        /// [NOI, 2026-11-26] Rilevatore di voce esterno addestrato (sul Mac il classificatore di suoni di macOS, vedi
+        /// MacVoiceDetector): probabilita' di voce 0-100 per secondo dai campioni mono, o null. Senza, la stima dal suono.
+        /// Banco: 0 secondi su 15 strumentali (il rilevatore interno ne segnava 80-100%), 93% d'accordo col testo sincronizzato.
+        /// </summary>
+        public static Func<float[], int, byte[]?>? ExternalVoice { get; set; }
+
+        /// <summary>[NOI, 2026-11-26] Dimentica il profilo (es. e' arrivato il testo sincronizzato): alla prossima richiesta si rimisura.</summary>
+        public static void Forget(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || Running.ContainsKey(path)) return;
+            Memory.TryRemove(path, out _); MemoryStamps.TryRemove(path, out _);
+            try { File.Delete(CachePath(path)); } catch { }
+        }
+
         public static TrackMixProfile? TryGet(string path)
         {
             if (string.IsNullOrWhiteSpace(path)) return null;
@@ -194,6 +215,7 @@ namespace CinecorePlayer2025.Audio
             // Corpo: 25 s a meta' brano. Intro e coda spesso non hanno batteria (pad, voce sola, applausi) e da sole
             // davano tempi a caso; il corpo dice il tempo vero del brano e fa da riferimento alle altre due letture.
             BeatGrid bodyGrid = default;
+            float[]? bodyArray = null;
             if (duration > 110)
             {
                 try
@@ -202,7 +224,7 @@ namespace CinecorePlayer2025.Audio
                     decoder.Seek(bodyFrom);
                     var bodySamples = new List<float>();
                     Levels(decoder, bodyFrom, 25, bodySamples);
-                    if (bodySamples.Count > Rate * 10) bodyGrid = BeatTracker.Analyse(bodySamples.ToArray(), Rate, bodyFrom);
+                    if (bodySamples.Count > Rate * 10) { bodyArray = bodySamples.ToArray(); bodyGrid = BeatTracker.Analyse(bodyArray, Rate, bodyFrom); }
                 }
                 catch { }
             }
@@ -252,12 +274,25 @@ namespace CinecorePlayer2025.Audio
                 .OrderByDescending(g => readings.Count(o => Related(o.Bpm, g.Bpm)))
                 .ThenByDescending(g => g.Confidence)
                 .FirstOrDefault();
+            // [NOI, 2026-11-26] Il tempo di tutto il brano (inizio, corpo e fine insieme) prevale sulle letture dei tratti: un
+            // tratto di 25 s sbagliava di 2/3 o 4/5 e trascinava gli altri.
+            double whole = 0;
+            try { whole = BeatTracker.TempoOf(Rate, headSamples.ToArray(), bodyArray, tailSamples.ToArray()); } catch { }
+            if (whole > 0)
+            {
+                var agreeing = readings.Where(g => Related(g.Bpm, whole)).OrderByDescending(g => g.Confidence).FirstOrDefault();
+                reference = agreeing.Reliable ? agreeing with { Bpm = whole } : new BeatGrid(whole, 0, 2);
+            }
             if (reference.Reliable)
             {
                 BeatGrid Reread(BeatGrid grid, float[]? part, double start)
                 {
-                    if (part == null || (grid.Reliable && Related(grid.Bpm, reference.Bpm))) return grid;
+                    bool same = whole > 0 ? Math.Abs(grid.Bpm / reference.Bpm - 1) < 0.03 : Related(grid.Bpm, reference.Bpm);
+                    if (part == null || (grid.Reliable && same)) return grid;
                     var again = BeatTracker.Analyse(part, Rate, start, reference.Bpm);
+                    // [NOI, 2026-11-26] Col tempo di tutto il brano la rilettura vincolata vale anche se il suo picco e' meno netto
+                    // (il punteggio e' relativo a tutti i tempi): prima l'inizio di Blipotron restava a 82,6 "inaffidabile".
+                    if (!again.Reliable && whole > 0 && again.Bpm > 0) again = again with { Confidence = Math.Max(again.Confidence, 1.9) };
                     return again.Reliable ? again : grid with { Confidence = Math.Min(grid.Confidence, 1.3) };
                 }
                 var (oldHead, oldTail) = (headGrid.Bpm, tailGrid.Bpm);
@@ -296,8 +331,27 @@ namespace CinecorePlayer2025.Audio
                 }
                 headDb = MusicStructure.LevelsPerSecond(headArray, Rate);
                 tailDb = MusicStructure.LevelsPerSecond(tailArray, Rate);
+                byte[]? Trained(float[] mono, int seconds)
+                {
+                    try { return ExternalVoice?.Invoke(mono, Rate) is { Length: > 0 } v ? v.Length >= seconds ? v[..seconds] : v.Concat(new byte[seconds - v.Length]).ToArray() : null; }
+                    catch { return null; }
+                }
                 headVoice = MusicStructure.VoicePerSecondStereo(headLeft.ToArray(), headRight.ToArray(), Rate);
                 tailVoice = MusicStructure.VoicePerSecondStereo(tailLeft.ToArray(), tailRight.ToArray(), Rate);
+                if (Trained(headArray, headVoice.Length) is { } trainedHead && Trained(tailArray, tailVoice.Length) is { } trainedTail)
+                {
+                    headVoice = trainedHead; tailVoice = trainedTail;
+                    Dbg.Log($"[AUTOMIX] {Path.GetFileName(path)}: voce dal classificatore addestrato", Dbg.LogLevel.Info);
+                }
+                // [NOI, 2026-11-26] Testo sincronizzato salvato: la voce e' dove ci sono le righe (stima dal suono solo senza
+                // testo). Il rilevatore dal suono vedeva voci anche nei brani strumentali (banco: 80-100% su 15 strumentali).
+                if (VoiceSpans?.Invoke(path) is { Count: > 0 } spans)
+                {
+                    byte Voice(double t) => spans.Any(sp => t + 1 > sp.Start && t < sp.End) ? (byte)100 : (byte)0;
+                    for (int s = 0; s < headVoice.Length; s++) headVoice[s] = Voice(s);
+                    for (int s = 0; s < tailVoice.Length; s++) tailVoice[s] = Voice(tailStart + s);
+                    Dbg.Log($"[AUTOMIX] {Path.GetFileName(path)}: voce dal testo sincronizzato ({spans.Count} righe)", Dbg.LogLevel.Info);
+                }
             }
             catch (Exception ex) { Dbg.Warn("[AUTOMIX] structure: " + ex.Message); }
             double[] entryCues = MusicStructure.EntryCues(head, FrameSeconds, body);

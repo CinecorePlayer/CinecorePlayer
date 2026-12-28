@@ -21,6 +21,8 @@ public sealed partial class MainWindow
     private static string PlaceholderFolder => Path.Combine(LibraryStore.AppDataDir, "PausePlaceholders");
     private static string DemoFolder => Path.Combine(LibraryStore.AppDataDir, "Demos");
     private static bool CinemaGateEnabled { get => MacSettings.Get("cinemaGate", false); set => MacSettings.Set("cinemaGate", value); }
+    // [NOI, 2026-11-26] Schermata in pausa separata da quella pre-film (prima era la stessa voce): chi l'aveva accesa la ritrova.
+    private static bool PauseScreenEnabled { get => MacSettings.Get("pauseScreen", CinemaGateEnabled); set => MacSettings.Set("pauseScreen", value); }
     private static bool CinemaGateTmdb { get => MacSettings.Get("cinemaGateTmdb", true); set => MacSettings.Set("cinemaGateTmdb", value); }
     private static bool PreRollEnabled { get => MacSettings.Get("preRoll", false); set => MacSettings.Set("preRoll", value); }
 
@@ -64,6 +66,9 @@ public sealed partial class MainWindow
     /// All'apertura di un film dalla libreria: la schermata invece del film. La libreria resta sotto com'era (il chiamante
     /// l'aveva appena nascosta, senza ridisegni in mezzo): annullando non si ricompone.
     /// </summary>
+    /// <summary>[NOI, 2026-11-27] L'apertura in corso riprende da un punto salvato (lo imposta chi chiede di riprodurre).</summary>
+    private bool _startResumes;
+
     private bool InterceptForCinemaGate(string file, string? title)
     {
         if (_gateBypass) { _gateBypass = false; return false; }
@@ -72,10 +77,10 @@ public sealed partial class MainWindow
         _gatePending = (file, title);
         _gateItem = IsStream(file) ? null : FindLibraryItem(file);
         _library.IsVisible = true; _hud.IsVisible = false;
-        string shownTitle = _gateItem?.Title ?? title ?? Path.GetFileNameWithoutExtension(file);
+        string shownTitle = _gateItem?.Title ?? title ?? FileDisplayTitle(file);
         string renderer = Environment.GetEnvironmentVariable("CINECORE_RENDERER") ?? MacSettings.EffectiveRenderer;
         string subtitle = renderer.Equals("madvr", StringComparison.OrdinalIgnoreCase) ? "powered by madVR" : "";
-        _gate.Show(shownTitle, subtitle, GateImage(file, _gateItem, queue: true));
+        _gate.Show(shownTitle, subtitle, GateImage(file, _gateItem, queue: true), _startResumes);
         return true;
     }
 
@@ -127,11 +132,18 @@ public sealed partial class MainWindow
         return true;
     }
 
-    /// <summary>In pausa: la schermata copre il film (l'HUD resta sopra e funziona).</summary>
+    /// <summary>
+    /// In pausa, come Netflix / Apple TV: la schermata arriva solo dopo qualche secondo senza toccare niente, quando
+    /// l'HUD e' svanito (prima compariva subito, sotto i comandi). Mouse o tasto: torna il fotogramma con l'HUD.
+    /// </summary>
+    private const int PauseScreenDelayMs = 6000;
     private void UpdatePauseScreen()
     {
-        bool show = CinemaGateEnabled && _video.IsRunning && !_hud.IsPlaying && _file != null && _afterDemo == null && LibraryStore.IsVideoPath(_file);
+        bool wanted = PauseScreenEnabled && _video.IsRunning && _file != null && _afterDemo == null && LibraryStore.IsVideoPath(_file);
+        _hud.PausedHideDelayMs = wanted ? PauseScreenDelayMs : 0;
+        bool show = wanted && !_hud.IsPlaying && _hud.HudOpacity <= 0.01f && !_menu.IsOpen && !_loading.IsVisible;
         if (!show) { _pauseScreen.Hide(); return; }
+        if (_pauseScreen.IsVisible) return;
         var item = IsStream(_file!) ? null : FindLibraryItem(_file!);
         _pauseScreen.Show(item?.Title ?? _hud.Title, "In pausa", GateImage(_file!, item, queue: false));
     }
@@ -161,7 +173,8 @@ public sealed partial class MainWindow
         } };
         return new MenuEntry("Prima del film", "cinema") { Children = new()
         {
-            new MenuEntry("Schermata pre-film", "image", () => { CinemaGateEnabled = !CinemaGateEnabled; UpdatePauseScreen(); }) { Checked = CinemaGateEnabled },
+            new MenuEntry("Schermata pre-film", "image", () => CinemaGateEnabled = !CinemaGateEnabled) { Checked = CinemaGateEnabled },
+            new MenuEntry("Schermata in pausa", "pause", () => { PauseScreenEnabled = !PauseScreenEnabled; UpdatePauseScreen(); }) { Checked = PauseScreenEnabled },
             new MenuEntry("Usa lo sfondo automatico di TMDb (film e serie)", "movie", () => CinemaGateTmdb = !CinemaGateTmdb) { Checked = CinemaGateTmdb },
             images,
             new MenuEntry("Apri la cartella delle schermate pre-film…", "folder", () => MacFileActions.OpenFolder(PlaceholderFolder)),

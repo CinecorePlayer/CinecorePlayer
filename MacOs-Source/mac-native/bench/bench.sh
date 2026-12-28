@@ -9,10 +9,10 @@ export BENCH_HOST="${BENCH_HOST:-$ROOT/dist/mac-native/videohost-current/VideoHo
 export BENCH_OUT="${BENCH_OUT:-$ROOT/dist/bench/$(date +%Y%m%d-%H%M%S)}"
 export BENCH_PREFIX_SEED="${BENCH_PREFIX_SEED:-$HOME/Library/Application Support/Cinecore/wineprefix-w11}"
 [[ -x "$CINECORE_RUNTIME/wine/bin/wine" && -f "$BENCH_HOST" ]] || {
-  echo "Manca Wine 11 o VideoHost.exe. Vedi README.md." >&2; exit 1;
+  echo "Manca Wine 11 o VideoHost.exe. Vedi README_MAC.md." >&2; exit 1;
 }
 [[ -f "$BENCH_PREFIX_SEED/system.reg" ]] || {
-  echo "Manca un prefisso Wine 11 preparato da usare come base. Vedi README.md." >&2; exit 1;
+  echo "Manca un prefisso Wine 11 preparato da usare come base. Vedi README_MAC.md." >&2; exit 1;
 }
 
 # Il benchmark copia il prefisso e usa una cache separata, anche se il player è aperto.

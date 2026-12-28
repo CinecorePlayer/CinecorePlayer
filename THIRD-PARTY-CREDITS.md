@@ -1,6 +1,6 @@
 # Cinecore Player: Third-Party Credits and Licenses
 
-Reference versions: **Windows Beta 4.1 (0.4.1)**, November 2026, and **macOS Beta 1.1 (0.1.1)**, November 2026.
+Reference versions: **Windows Beta 4.1 (0.4.1)**, November 2026, and **macOS Beta 1.3 (0.1.3)**, December 2026.
 
 Cinecore Player includes or downloads the components listed below. Each third-party component remains subject to its own license and to the terms given by its authors. The PolyForm Noncommercial 1.0.0 license applies only to Cinecore's original code; it does not replace the licenses of these components.
 
@@ -90,16 +90,18 @@ The Mac app (`CinecorePlayer2026.app`) is written in .NET 9 with Avalonia. Bundl
 | Avalonia | 11.3.0 (Avalonia, Avalonia.Desktop, Avalonia.Themes.Fluent, Avalonia.Native) | AvaloniaUI OÜ and contributors; MIT. [Avalonia](https://github.com/AvaloniaUI/Avalonia) |
 | SkiaSharp, HarfBuzzSharp | versions pulled in by Avalonia 11.3.0 | Microsoft; MIT. |
 | libmpv | 0.42.0, built by `mac/build-mpv-coreaudio.sh` (CoreAudio output with Dolby bitstream) | mpv project; GPL-2.0-or-later (the build uses GPL FFmpeg). [mpv](https://mpv.io/) Official source plus the patches in `mac/mpv-patches`. |
-| FFmpeg (libraries, `ffmpeg`, `ffprobe`) | 9.0.2, Homebrew build with `--enable-gpl --enable-version3` | FFmpeg developers; GPL-3.0-or-later for this configuration. [FFmpeg legal](https://ffmpeg.org/legal.html) Cinecore patches in `mac/ffmpeg-patches`. |
+| FFmpeg (libraries, `ffmpeg`, `ffprobe`) | 9.1, Homebrew build with `--enable-gpl --enable-version3` | FFmpeg developers; GPL-3.0-or-later for this configuration. [FFmpeg legal](https://ffmpeg.org/legal.html) Cinecore patches in `mac/ffmpeg-patches`. |
 | libplacebo | 7.387.0 | VideoLAN; LGPL-2.1-or-later. |
 | MoltenVK, Vulkan loader, shaderc | 1.4.2 / 1.4 | Khronos Group, The Brenwill Workshop, Google; Apache-2.0. |
 | Rubber Band Library | 4.0.0 | Particular Programs Ltd; GPL-2.0-or-later. |
-| libass, fribidi, harfbuzz, freetype, fontconfig, graphite2, libunibreak | Homebrew build | libass ISC; fribidi LGPL-2.1-or-later; HarfBuzz MIT; FreeType FTL; Fontconfig MIT; Graphite2 LGPL-2.1-or-later/MPL; libunibreak zlib. |
-| libbluray, libudfread, libdvdnav, libdvdread, libdvdcss | Homebrew build | VideoLAN; libbluray and libudfread LGPL-2.1-or-later; libdvdnav, libdvdread and libdvdcss GPL-2.0-or-later. No AACS keys included: libaacs and `KEYDB.cfg` are supplied by the user. |
+| libass, fribidi, harfbuzz, freetype, fontconfig, graphite2, libunibreak | libass 0.17.5 built by `mac/build-libass.sh`, the others Homebrew builds | libass ISC, with the Cinecore patch in `mac/libass-patches`; fribidi LGPL-2.1-or-later; HarfBuzz MIT; FreeType FTL; Fontconfig MIT; Graphite2 LGPL-2.1-or-later/MPL; libunibreak zlib. |
+| libbluray, libudfread, libdvdnav, libdvdread, libdvdcss, libaacs, libgcrypt, libgpg-error | Homebrew build | VideoLAN and g10 Code; libbluray, libudfread, libaacs, libgcrypt and libgpg-error LGPL-2.1-or-later; libdvdnav, libdvdread and libdvdcss GPL-2.0-or-later. No AACS keys included: `KEYDB.cfg` is supplied by the user. |
+| libKeyFinder, FFTW | 2.2.8 / 3.3.11, Homebrew build (`cinecore-keyfinder`, a separate program) | Ibrahim Sha'ath and Mixxx developers, GPL-3.0-or-later; FFTW (Matteo Frigo, MIT) GPL-2.0-or-later. |
 | dav1d, x264, x265, SVT-AV1, libvpx, libvmaf, opus, LAME, mpg123 | Homebrew build | dav1d BSD-2-Clause; x264 and x265 GPL-2.0-or-later; SVT-AV1 BSD-3-Clause-Clear; libvpx BSD-3-Clause; libvmaf BSD-2-Clause-Patent; Opus BSD-3-Clause; LAME and mpg123 LGPL-2.1-or-later. |
 | zimg, Little CMS, uchardet, LuaJIT, MuJS | Homebrew build | zimg WTFPL; lcms2 MIT; uchardet MPL-1.1/GPL-2.0/LGPL-2.1; LuaJIT MIT; MuJS ISC. |
 | OpenSSL, libarchive, zstd, lz4, xz (liblzma), brotli, libb2, libpng, libjpeg-turbo, PCRE2, GLib, gettext (libintl), libsamplerate | Homebrew build | OpenSSL Apache-2.0; libarchive BSD-2-Clause; zstd BSD-3-Clause; lz4 BSD-2-Clause; liblzma 0BSD; brotli MIT; libb2 CC0; libpng libpng License; libjpeg-turbo IJG/BSD-3-Clause; PCRE2 BSD-3-Clause; GLib and libintl LGPL-2.1-or-later; libsamplerate BSD-2-Clause. |
-| Wine (replaced files: `wined3d`, `winemac`) | based on MetalSharp Wine 6.0 | Wine project; LGPL-2.1-or-later. Cinecore changes in `mac/wine-patches`. |
+| CineMT | 0.1 | Cinecore; LGPL-3.0-or-later, with parts of other projects under their own licenses (Mullion LGPL-2.1-or-later, DXMT MIT, LLVM Apache-2.0 with LLVM exception, Microsoft tessellator MIT). Sources: [CineMT v0.1](https://github.com/CinecorePlayer/CineMT/releases/tag/v0.1); texts in `Contents/Resources/Licenses/CineMT`. |
+| Wine | reduced copy of MetalSharp Wine 6.0 (Wine 11.20, ARM64, with FEX), made by `mac/build-wine-slim.py` | Wine project, LGPL-2.1-or-later. Original package and sources: [MetalSharp-Wine v6.0](https://github.com/metalsharp/MetalSharp-Wine). Cinecore changes in `mac/wine-patches`; license texts of Wine and of the libraries it includes are in the Wine package (`share/licenses/wine`). It also carries, as in the original package, `d3dcompiler_47.dll` (Microsoft) and the Metal Shader Converter libraries (Apple). |
 | VideoToolbox bridge (`CinecoreVideoToolbox.dll`, `cinecorevt.so`) | from the LAV Filters FFmpeg fork, `mac/build-videotoolbox-bridge.sh` | Hendrik Leppkes and FFmpeg developers; LGPL-2.1-or-later. |
 | VideoHost (process for the madVR and MPC-VR renderers under Wine) | DirectShowLib 1.0.0, Vortice.Direct3D11 3.6.2 | DirectShowLib LGPL-2.1; Vortice.Windows (Amer Koleci) MIT. |
 
@@ -107,7 +109,6 @@ The Mac app (`CinecorePlayer2026.app`) is written in .NET 9 with Avalonia. Bundl
 
 | Component | Version | Source and license |
 |---|---|---|
-| MetalSharp Wine | 6.0 arm64 | [MetalSharp-Wine](https://github.com/metalsharp/MetalSharp-Wine); Wine LGPL-2.1-or-later. Fingerprint checked against `mac/engine-runtime.json`. |
 | madVR | 0.92.17 | madshi, from madshi.net; terms in `third-parties/madVR09217/license.txt`. |
 | MPC Video Renderer | 0.9.7.2387 | Aleksoid1978, from GitHub; GPL-3.0. |
 | LAV Filters | 0.80 | Hendrik Leppkes, from GitHub; GPL-2.0-or-later. |

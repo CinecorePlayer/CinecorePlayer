@@ -1,3 +1,4 @@
+using Avalonia;
 using System;
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
@@ -99,6 +100,58 @@ internal static class MacWindowChrome
             }
         }
         catch (Exception ex) { Console.Error.WriteLine("[chrome] " + ex.Message); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct SizeD { public double W, H; }
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern SizeD SendSizeD(IntPtr obj, IntPtr sel);
+
+    /// <summary>
+    /// L'interfaccia e' disegnata su un CAMetalLayer che Avalonia rimisura solo quando disegna dal thread principale:
+    /// uscendo dallo schermo intero poteva restare grande come lo schermo, e macOS schiacciava l'interfaccia in un
+    /// angolo della finestra. Se la superficie non ha la misura della vista si ridisegna subito da qui, e si rimisura.
+    /// Restituisce la differenza trovata (null = tutto a posto).
+    /// </summary>
+    public static string? FixSurfaceSize(TopLevel top, bool fix = true)
+    {
+        if (!OperatingSystem.IsMacOS()) return null;
+        try
+        {
+            IntPtr window = WindowOf(top), metal = objc_getClass("CAMetalLayer");
+            if (window == IntPtr.Zero || metal == IntPtr.Zero) return null;
+            if (FixSurfaceSize(Send(window, S("contentView")), metal, 0) is not { } wrong) return null;
+            if (fix) PaintNow(top);
+            return wrong;
+        }
+        catch (Exception ex) { Console.Error.WriteLine("[superficie] " + ex.Message); return null; }
+    }
+
+    // Il disegno immediato di Avalonia (ITopLevelImpl.Paint, quello che macOS chiede durante il ridimensionamento):
+    // gira qui, sul thread principale. L'interfaccia e' privata, quindi si passa dalla riflessione.
+    private static void PaintNow(TopLevel top)
+    {
+        object? impl = typeof(TopLevel).GetProperty("PlatformImpl")?.GetValue(top);
+        var type = typeof(TopLevel).Assembly.GetType("Avalonia.Platform.ITopLevelImpl");
+        if (impl != null && type?.GetProperty("Paint")?.GetValue(impl) is Action<Rect> paint) paint(new Rect(top.ClientSize));
+        else Console.Error.WriteLine("[superficie] ridisegno non disponibile");
+    }
+
+    private static string? FixSurfaceSize(IntPtr view, IntPtr metal, int depth)
+    {
+        if (view == IntPtr.Zero || depth > 3) return null;
+        IntPtr layer = Send(view, S("layer"));
+        if (layer != IntPtr.Zero && SendBool(layer, S("isKindOfClass:"), metal))
+        {
+            var bounds = SendRectD(view, S("bounds"));
+            double scale = SendDouble(Send(view, S("window")), S("backingScaleFactor")); // contentsScale resta 1
+            var size = SendSizeD(layer, S("drawableSize"));
+            if (Math.Abs(size.W - bounds.W * scale) <= 2 && Math.Abs(size.H - bounds.H * scale) <= 2) return null;
+            return $"{size.W:0}x{size.H:0} invece di {bounds.W * scale:0}x{bounds.H * scale:0}";
+        }
+        IntPtr items = Send(view, S("subviews"));
+        ulong n = SendULong(items, S("count"));
+        for (ulong i = 0; i < n; i++)
+            if (FixSurfaceSize(SendIndex(items, S("objectAtIndex:"), i), metal, depth + 1) is { } found) return found;
+        return null;
     }
 
     [DllImport(ObjC, EntryPoint = "objc_msgSend")] private static extern void SendSetDouble(IntPtr obj, IntPtr sel, double v);

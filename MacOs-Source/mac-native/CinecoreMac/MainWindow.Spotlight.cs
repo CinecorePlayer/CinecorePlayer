@@ -15,7 +15,8 @@ public sealed partial class MainWindow
             _spotlightReturnPath = item.Path;
             _spotlight.Close();
             _videoQueue.Clear(); _library.PauseMusic(); ShowLibrary(false);
-            StartVideo(item.Path, item.Title);
+            _startResumes = resumeAt > 1;
+            try { StartVideo(item.Path, item.Title); } finally { _startResumes = false; }
             _resumeOnReady = resumeAt > 1 ? resumeAt : null;
         };
         // "In coda": parte dopo il titolo in corso (o subito dopo il prossimo scelto).

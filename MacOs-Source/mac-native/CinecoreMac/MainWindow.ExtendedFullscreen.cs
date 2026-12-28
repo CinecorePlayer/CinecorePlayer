@@ -133,6 +133,11 @@ public sealed partial class MainWindow
         if (!_video.IsRunning) return;
         bool keepBoth = _extendedFs && CanExtendFullscreen;
         _video.Send("stretch " + (keepBoth ? "1" : "0"));
-        _video.Send(MacStereo.Command(keepBoth ? StereoMode.None : _stereo));
+        _video.Send(!keepBoth && StereoFit && Native3D != StereoMode.None
+            ? Native3D == StereoMode.Sbs ? "stereo both-sbs" : "stereo both-tab"
+            : MacStereo.Command(keepBoth ? StereoMode.None : _stereo));
+        // In mpv togliere il 3D toglie anche il ritaglio: si rimette.
+        if (!keepBoth && _stereo == StereoMode.None && Native3D == StereoMode.None && _cropAspect > 0)
+            _video.Send("crop " + _cropAspect.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 }

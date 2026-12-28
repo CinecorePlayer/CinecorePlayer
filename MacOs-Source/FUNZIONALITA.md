@@ -1,6 +1,6 @@
 ﻿# Cinecore Player per macOS: tutte le funzioni
 
-Versione di riferimento: Beta 1.1 per macOS (0.1.1), 24 novembre 2026. Mac con Apple Silicon, macOS 13 o successivo.
+Versione di riferimento: Beta 1.3 per macOS (0.1.3), 28 dicembre 2026. Mac con Apple Silicon, macOS 15 o successivo (madVR e MPC Video Renderer lo richiedono).
 Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voce.
 
 ## 1. Cosa riproduce
@@ -12,7 +12,7 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **DVD**: da lettore, cartella `VIDEO_TS` o immagine ISO (montata da sola). Menu interattivi con libdvdnav per tutti i motori: menu, avvertenze e titoli brevi passano da mpv, il film dal motore scelto. Si naviga con frecce, Invio e Indietro, con il mouse o dal telefono; `M` torna al menu del disco. Supporta i DVD protetti con CSS (libdvdcss).
 - **Lettura diretta dei DVD**: in alternativa ai menu, si va dritti al titolo principale scegliendo capitoli, audio e sottotitoli dal menu del player (Impostazioni › Riproduzione › Lettura dei DVD).
 - **Ripresa dei dischi**: alla riapertura di un disco visto in parte si sceglie *Riprendi il film* o *Dal menu*.
-- **Blu-ray**: titolo principale da cartella `BDMV`, disco o ISO (libbluray con mpv; LAV Splitter con madVR e MPC-VR). I Blu-ray protetti si aprono solo con libaacs e un `KEYDB.cfg` dell'utente, importabile da Impostazioni › Riproduzione › Blu-ray protetti: il player non contiene chiavi.
+- **Blu-ray**: titolo principale da cartella `BDMV`, disco o ISO (libbluray con mpv; LAV Splitter con madVR e MPC-VR). I Blu-ray protetti (AACS e BD+) si aprono con MakeMKV installato, oppure con libaacs e un `KEYDB.cfg` dell'utente importabile da Impostazioni › Riproduzione › Blu-ray protetti (solo AACS), con tutti i motori: il player non contiene chiavi. Menu del disco (HDMV) come un lettore da tavolo: pulsanti con tastiera, mouse e telecomando, menu principale e pop-up, capitoli e ritorno al menu a fine film; con madVR / MPC-VR il menu resta su MPV e il film passa al motore scelto. Lingue di audio e sottotitoli dalle Impostazioni anche dai menu. I menu BD-J (Java) non ci sono ancora: quei dischi partono dritti sul film (Impostazioni › Riproduzione › Blu-ray per spegnere i menu).
 - **CD audio**: il CD si apre come un album, riconosciuto tramite MusicBrainz (titoli, artista, anno, copertina) con l'impronta del disco calcolata come su Windows. Lettura senza perdita, passaggi senza pause, testi e ascolti registrati. I dati di un disco già visto restano salvati.
 - **Dischi in libreria**: il disco inserito compare tra i film o gli album e sotto Dispositivi finché resta nel lettore.
 - **Server di rete**: DLNA, Jellyfin, Emby e Plex (capitolo 9).
@@ -23,7 +23,7 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 
 - **Tre motori a scelta**: **mpv** nativo (Vulkan su MoltenVK, decodifica VideoToolbox), **madVR** e **MPC Video Renderer** (con LAV Filters e XySubFilter, sotto Wine per ARM64), più **Auto**. Si sceglie un motore per la sessione e uno predefinito.
 - **Il motore non cambia mai da solo**: in risparmio energetico, o se madVR continua a perdere fotogrammi, l'app avvisa e propone un motore più leggero, riprendendo dallo stesso punto. L'avviso ha *Non mostrare più*, non compare se un preset è già attivo e aspetta che il menu del tasto destro sia chiuso.
-- **Motore madVR e MPC Video Renderer scaricabile**: al primo avvio l'app scarica MetalSharp Wine, madVR, MPC Video Renderer, LAV Filters e XySubFilter dai siti ufficiali, controlla l'impronta SHA-256 di ogni archivio e registra i filtri. Avanzamento e *Annulla* in Impostazioni › Aggiornamenti. Senza motore tutto si riproduce con mpv.
+- **Motore madVR e MPC Video Renderer**: CineMT (Direct3D su Metal, di Cinecore) e Wine alleggerito sono dentro l'app; al primo avvio si scaricano solo madVR, MPC Video Renderer, LAV Filters e XySubFilter dai siti ufficiali (circa 55 MB), con controllo dell'impronta SHA-256 di ogni archivio e registrazione dei filtri. Avanzamento e *Annulla* in Impostazioni › Aggiornamenti. Senza motore tutto si riproduce con mpv.
 - **Presentazione esatta** con madVR e MPC-VR: ogni fotogramma esce alla sincronia verticale giusta, sullo schermo dove si trova il film, anche su schermi esterni e proiettori a 23,976 / 24 Hz.
 - **madVR parte con la coda piena**: nessun fotogramma perso all'avvio e dopo un salto (Componenti › madVR › Prestazioni). mpv parte quando il primo fotogramma è pronto.
 - **Preset dei renderer** (Video › Preset):
@@ -34,7 +34,7 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **Immagine / HDR**, una scelta sola per tutti i motori: Auto, passthrough HDR al display, tone mapping HDR → SDR, oppure HDR → SDR via 3DLUT di madVR. Con mpv l'HDR si vede sullo schermo del Mac in EDR.
 - **Upscaling** di madVR oltre la risoluzione nativa, dal menu.
 - **Frequenza dello schermo**: cambio alla cadenza del film prima dell'avvio, anche quando lo schermo offre solo 24,000 Hz per un film a 23,976.
-- **3D**: rilevamento automatico, Side-by-Side e Top/Bottom → 2D con tutti i motori, uscita nativa, schermo intero esteso su due schermi (un occhio per schermo, `Maiusc+F`).
+- **3D**: rilevamento automatico, Side-by-Side e Top/Bottom → 2D con tutti i motori, uscita nativa con tutti e due gli occhi per TV e proiettori 3D (i Full-SBS e Full-TAB prendono da soli il formato giusto, disattivabile), schermo intero esteso su due schermi (un occhio per schermo, `Maiusc+F`).
 - **Statistiche**: madVR (`Ctrl+J`, con azzeramento), MPC-VR e mpv, dal menu.
 - **Impostazioni dei componenti dentro l'app**: pagine native per madVR (compresa la scheda Prestazioni), MPC Video Renderer, MPV, LAV Video e LAV Audio.
 - **Schermo dei film**: si sceglie su quale schermo aprire il film.
@@ -89,6 +89,7 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **Home** con banner a rotazione e "Continua a guardare".
 - **Cartelle sorgenti** e volumi esterni, aggiunti e tolti dall'interfaccia; fonte predefinita della libreria (Mac o server di rete).
 - **Metadati da TMDb** nella lingua dell'app: locandine, sfondi, trama, generi, cast, registi, episodi. Serve la propria chiave TMDb gratuita.
+- **Nomi dei file ripuliti** (anno, sigle da release, titoli coi punti) con una ricerca di riserva su TMDb quando il nome è incerto; anche i video aperti dal Finder prendono titolo e sfondo durante il caricamento.
 - **Correzione manuale** di titolo e copertina.
 - **Scheda del titolo**: panoramica, dettagli tecnici, recensioni e voti (TMDb, IMDb, Letterboxd, Metacritic), troupe e cast.
 - **Raccolte, filtri, ordinamenti** e **ricerca globale** su vetro.
@@ -117,16 +118,17 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **Equalizzatore** a 10 bande, 31 bande o parametrico (frequenza, guadagno, Q), con preset e preamplificazione.
 - **Volume e protezione**: protezione dalla saturazione (limiter true-peak), ReplayGain per brano o album, loudness, AutoEQ dinamico.
 - **Immagine stereo**: crossfeed per le cuffie, bilanciamento, ampiezza stereo, mono.
-- **Passaggi fra i brani**: senza pause (gapless), dissolvenza incrociata, salto dei silenzi, oppure **Automix** (anche negli album) con stile e intensità: analizza battute, frasi, tonalità e voce e sceglie passaggi da DJ (EQ a tre bande, filtri, eco, brake, loop), con "Solo dissolvenza" e niente effetti da club sulla musica che non è da ballo. **Sincronizzazione tempo**: il brano che entra prende il tempo di quello che esce e poi torna al suo.
-- **Mix manuale**: editor del passaggio con velocità del brano che esce e curve di volume, EQ e filtro disegnate a mano; *Ordina la coda per il mix*.
+- **Passaggi fra i brani**: senza pause (gapless), dissolvenza incrociata, salto dei silenzi, oppure **Automix** (anche negli album) con stile e intensità: analizza battute, frasi, tonalità e voce e sceglie passaggi da DJ (EQ a tre bande, filtri, eco, brake, loop), con "Solo dissolvenza" e niente effetti da club sulla musica che non è da ballo. **Sincronizzazione tempo**: il brano che entra prende il tempo di quello che esce e poi torna al suo, anche a metà o al doppio del tempo (140 e 70 BPM). Quando il mix a tempo non è sicuro (voci che si scontrano, tonalità lontane) niente tagli: loop sul brano che esce o sull'inizio di quello che entra, sovrapposizione corta e morbida, oppure dissolvenza. Livello del brano che entra pareggiato e riportato dolcemente al suo.
+- **Mix manuale**: editor del passaggio con velocità del brano che esce e curve di volume, EQ e filtro disegnate a mano; in Auto mostra il piano vero dell'automix, con sotto ogni comando una riga che spiega la scelta; tonalità dei due brani in parole, loop disegnato sulle forme d'onda, annulla e ripeti. *Ordina la coda per il mix*: l'ordine che dà i passaggi migliori su tutta la coda.
 - **Grafici**: Spettro, VU ad ago, Spettrogramma, Onda, Loudness, Dinamica, Stereo (goniometro), Livelli con correlazione di fase, Info; LUFS integrato, true peak, gamma e PLR dal vivo.
-- **Brano a schermo intero** con copertina e grafici, **mini player**, **barra e coda su vetro** (cronologia, brano in corso, in arrivo; riordino trascinando, durata di ogni brano), volume a scomparsa.
+- **Brano a schermo intero** con copertina e grafici, **mini player** su vetro vero (copertina, comandi e coda; si ridimensiona, ricorda misura e posizione, si apre anche dallo schermo intero), **barra e coda su vetro** (cronologia, brano in corso, in arrivo; riordino trascinando, durata di ogni brano), volume a scomparsa.
 - **Testi**: LRCLIB, Genius e lyrics.ovh, sincronizzati quando disponibili e allineati alla voce dal player (*Sincronizza il testo* nel menu ••• della barra).
 - **Album, artisti con foto** (dal disco, poi Spotify o TIDAL con le proprie chiavi), playlist (copertina dai primi quattro album), preferiti, **radio** con brani simili a fine coda, **Continua ad ascoltare** con avanzamento dell'album, loop del brano.
 - **Ascolti verso Last.fm e ListenBrainz**, con coda per quando manca la rete.
 
 ## 11. Foto
 
+- **Foto aperte dal Finder**: arrivano con le altre della stessa cartella, in ordine di nome, a partire da quella scelta.
 - **Visualizzatore**: zoom, rotazione, specchio, presentazione, preferiti, info, prima e ultima foto.
 - **Editor a capsula** in basso su vetro: penna, forme, testo, filtri; salva sempre una copia.
 - **Azioni del Mac**: condividi, copia, stampa, *Apri con*, *Mostra nel Finder*, imposta come sfondo della scrivania, luoghi in Mappe, sposta nel Cestino.
@@ -135,7 +137,8 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 
 - **Metadati dichiarati**: schermo di mastering, MaxCLL, MaxFALL, Dolby Vision, HDR10+.
 - **Misura reale sul film**: picco e media in nit, percentili, distribuzione della luminosità, gamut oltre Rec.709 e DCI-P3.
-- **Tempo reale**, muto, da 1 a 24 misure al secondo: forma d'onda RGB, vettorscopio, cromaticità CIE 1931, falsi colori.
+- **Tempo reale**, muto, da 1 a 24 misure al secondo: forma d'onda RGB, Parade RGB (i tre canali affiancati), vettorscopio, cromaticità CIE 1931, falsi colori. Anche sui Blu-ray in chiaro (si analizza il flusso del film).
+- **Fine del film** con l'analisi aperta: resta l'ultimo fotogramma, play riparte dall'inizio.
 - **Esportazione** su file.
 
 ## 13. Telecomando dal telefono

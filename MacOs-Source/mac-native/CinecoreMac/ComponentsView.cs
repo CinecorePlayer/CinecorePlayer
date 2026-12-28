@@ -227,8 +227,8 @@ internal sealed class ComponentsView : Control
         _hits.Add((page, "sheet"));
         byte alpha = (byte)Math.Round(255 * e);
         double u = WizardSheet.Scale(page.Size), slide = Math.Round(26 * u * (1 - e));
-        var cancel = WizardSheet.Cancel(page.Size);
-        WizardSheet.DrawCancel(ctx, cancel, Hot(cancel), u, "Chiudi");
+        var cancel = WizardSheet.CloseX(page.Size);
+        WizardSheet.DrawCloseX(ctx, cancel, Hot(cancel), u);
         _hits.Add((cancel, "close"));
 
         var ink = WizardSheet.Ink(alpha);

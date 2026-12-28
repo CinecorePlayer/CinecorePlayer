@@ -42,6 +42,8 @@ internal sealed class OsdView : Control
         InvalidateVisual();
     }
 
+    public void Hide() { IsVisible = false; _frames.Stop(); }
+
     private void Step()
     {
         double now = _clock.Elapsed.TotalMilliseconds;

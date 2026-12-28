@@ -7,6 +7,7 @@
 
 enum { VT_UNIX_OPEN, VT_UNIX_SEND, VT_UNIX_RECEIVE, VT_UNIX_RELEASE, VT_UNIX_FLUSH, VT_UNIX_CLOSE };
 enum { VT_UNIX_NV12 = VT_NV12, VT_UNIX_P010 = VT_P010 };
+enum { VT_UNIX_DOVI, VT_UNIX_RPU, VT_UNIX_HDR10PLUS, VT_UNIX_SIDES };
 #define VT_UNIX_PACKET_LIMIT VT_PACKET_LIMIT
 #define VT_UNIX_EXTRA_LIMIT VT_EXTRA_LIMIT
 
@@ -36,7 +37,10 @@ typedef struct {
     int32_t pitch[2];
     uint64_t held;           // da passare a VT_UNIX_RELEASE quando LAV ha finito
     int32_t status;
-    int32_t reserved;
+    int32_t extended;        // 1 = la DLL ha anche i campi qui sotto (DLL e libreria possono essere di versioni diverse)
+    uint64_t side[VT_UNIX_SIDES];      // metadati dinamici (Dolby Vision, RPU, HDR10+): validi fino a VT_UNIX_RELEASE
+    uint32_t side_size[VT_UNIX_SIDES];
+    uint32_t side_pad;
 } VtUnixReceive;
 
 typedef struct { uint64_t held; } VtUnixRelease;

@@ -29,6 +29,80 @@ namespace CinecorePlayer2025.Audio
         /// Con <paramref name="expectBpm"/> il tempo si cerca solo attorno a quello (+-4%): serve a rileggere intro e coda con il
         /// tempo misurato nel corpo del brano, invece di lasciarle indovinare da sole.
         /// </summary>
+        /// <summary>
+        /// [NOI, 2026-11-26] Tempo del brano da piu' tratti insieme (inizio, corpo, fine): le autocorrelazioni degli attacchi
+        /// si sommano e il tempo vince se si ripete anche su 2 e 4 battiti. Un tratto da solo sbagliava spesso di 2/3 o 4/5
+        /// (Blipotron 124 letto 70,9 e 82,7, Realizer 125 letto 100): misurato su 17 brani con il tempo noto.
+        /// 0 se i tratti non hanno un battito chiaro.
+        /// </summary>
+        public static double TempoOf(int rate, params float[]?[] parts)
+        {
+            double frameSeconds = Hop / (double)rate;
+            int maxAuto = (int)Math.Ceiling(8 * 60.0 / 70 / frameSeconds) + 2;
+            var total = new double[maxAuto + 1];
+            int used = 0;
+            double[] kernel = { 0.25, 0.6, 1, 0.6, 0.25 };
+            // Autocorrelazione normalizzata di un inviluppo ammorbidito (picchi larghi qualche passo: i multipli del periodo
+            // cadono fra due passi interi e senza ammorbidire si perdevano), sommata nel totale.
+            void Add(double[] sharp, double weight)
+            {
+                var env = new double[sharp.Length];
+                for (int i = 0; i < sharp.Length; i++)
+                {
+                    double sum = 0;
+                    for (int k = -2; k <= 2; k++) { int j = i + k; if (j >= 0 && j < sharp.Length) sum += sharp[j] * kernel[k + 2]; }
+                    env[i] = sum;
+                }
+                double mean = env.Average(), variance = 0;
+                for (int i = 0; i < env.Length; i++) variance += (env[i] - mean) * (env[i] - mean);
+                variance /= env.Length;
+                if (variance <= 1e-12) return;
+                for (int lag = 1; lag <= maxAuto; lag++)
+                {
+                    double sum = 0;
+                    for (int i = lag; i < env.Length; i++) sum += (env[i] - mean) * (env[i - lag] - mean);
+                    total[lag] += weight * sum / (env.Length - lag) / variance;
+                }
+            }
+            foreach (var part in parts)
+            {
+                if (part == null || part.Length < rate * 8) continue;
+                var onset = OnsetEnvelope(part, out var low);
+                if (onset.Length < maxAuto * 2) continue;
+                Add(onset, 1);
+                Add(low, 1); // la cassa: nella musica da ballo batte su ogni battito
+                used++;
+            }
+            if (used == 0) return 0;
+            double At(double lag)
+            {
+                int i = (int)Math.Floor(lag); double f = lag - i;
+                if (i < 1 || i + 1 > maxAuto) return 0;
+                return Math.Max(0, total[i] * (1 - f) + total[i + 1] * f);
+            }
+            // Il tempo vero si ripete sul battito, su 2 battiti, sulla battuta e su 2 battute; i 2/3 e i 4/5 no.
+            double Score(double bpm)
+            {
+                double lag = 60.0 / bpm / frameSeconds;
+                return (At(lag) + At(2 * lag) + At(4 * lag) + 0.5 * At(8 * lag)) * Math.Exp(-0.5 * Math.Pow(Math.Log2(bpm / 120.0) / 1.2, 2));
+            }
+            double best = 0, bestBpm = 0, sumScores = 0; int count = 0;
+            for (double bpm = 70; bpm <= 180; bpm += 0.25)
+            {
+                double score = Score(bpm);
+                sumScores += score; count++;
+                if (score > best) { best = score; bestBpm = bpm; }
+            }
+            // Rifinitura a 0,02 BPM attorno al massimo.
+            for (double bpm = bestBpm - 0.3; bpm <= bestBpm + 0.3; bpm += 0.02)
+            {
+                double score = Score(bpm);
+                if (score > best) { best = score; bestBpm = bpm; }
+            }
+            double typical = sumScores / Math.Max(1, count);
+            return typical > 0 && best / typical >= 1.4 && best / used >= 0.08 ? Math.Round(bestBpm, 1) : 0;
+        }
+
         public static BeatGrid Analyse(float[] samples, int rate, double startSeconds, double expectBpm = 0)
         {
             if (rate <= 0 || samples.Length < Fft * 8) return default;
@@ -91,7 +165,9 @@ namespace CinecorePlayer2025.Audio
             if (bestLag == 0 || best <= 0) return default;
             double variance = centered.Sum(v => v * v) / centered.Length;
             // A relative winning score alone cannot distinguish rhythm from a random maximum.
-            if (variance <= 1e-12 || auto[bestLag] / variance < 0.12) return default;
+            // [NOI, 2026-11-26] Con il tempo gia' noto (expectBpm, dal brano intero) si vuole comunque la griglia di quel tratto:
+            // il controllo sul battito lo fanno poi i contatti sul suono vero.
+            if (variance <= 1e-12 || (expectBpm <= 0 && auto[bestLag] / variance < 0.12)) return default;
             var positive = scores.Skip(minLag).Where(v => v > 0).ToList();
             double typical = positive.Count > 0 ? positive.Average() : 0;
             double confidence = typical > 0 ? best / typical : 0;

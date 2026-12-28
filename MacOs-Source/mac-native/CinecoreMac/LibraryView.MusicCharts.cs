@@ -166,6 +166,19 @@ internal sealed partial class LibraryView
         _shownShort = _lufsS;
     }
 
+    private long _analysisOnAt;
+
+    /// <summary>Misure, storie e spettrogramma vuoti: i grafici ripartono dal suono che si sente adesso.</summary>
+    private void ClearChartData()
+    {
+        _fedMetrics = null; _specSmooth = null; _specPeak = null; _lastMetricsMs = 0; _lastLoudSample = 0;
+        _waveHistory.Clear(); _loudHistory.Clear(); _dynHistory.Clear(); _dominantRecent.Clear();
+        _scopeL = Array.Empty<float>(); _scopeR = Array.Empty<float>();
+        _rmsPowL = _rmsPowR = 0; _rmsL = _rmsR = _peakL = _peakR = _holdL = _holdR = -90; _corr = _balance = 0;
+        _vuEnergyFrames = -1; _vuRms[0] = _vuRms[1] = 0;
+        _gram = null; // l'immagine vecchia la libera il GC (puo' essere ancora nella scena in corso)
+    }
+
     /// <summary>Entrando nei grafici si parte dalla prima scheda, con i dati azzerati.</summary>
     private void ResetCharts()
     {
@@ -190,8 +203,12 @@ internal sealed partial class LibraryView
 
     private void DrawFsAnalysis(DrawingContext ctx, Rect column, double alpha)
     {
+        // L'analisi riparte (grafici appena aperti, o di ritorno da Info): via le misure vecchie, che restavano ferme sullo
+        // schermo finche' arrivava la prima nuova (~0,3 s) e poi saltavano: sembrava che i grafici partissero a scatti.
+        bool wantAnalysis = _fsTab != TabInfo;
+        if (wantAnalysis && !_audio.AnalysisEnabled) { ClearChartData(); _analysisOnAt = Environment.TickCount64; }
+        _audio.AnalysisEnabled = wantAnalysis;
         FeedCharts();
-        _audio.AnalysisEnabled = _fsTab != TabInfo;
         if (_chartFadeStart >= 0 && ChartFade >= 1) _chartFadeStart = -1;
         alpha *= ChartFade;
         double menuAlpha = alpha;
@@ -228,10 +245,14 @@ internal sealed partial class LibraryView
         if (chart.Height >= FU(60))
         {
             var whole = new Rect(column.X, legendRow.Y, column.Width, Math.Max(1, chart.Bottom - legendRow.Y));
-            if (info) DrawChartsInfo(ctx, new Rect(column.X, legendRow.Y, column.Width, column.Bottom - legendRow.Y), A, small, medium);
+            if (info) DrawChartsInfo(ctx, new Rect(column.X, legendRow.Y, column.Width, column.Bottom - legendRow.Y), column.Center.Y, A, small, medium);
             else if (_fedMetrics == null)
+            {
+                // Le prime misure arrivano quando il suono esce dalle casse (~0,3 s): fino ad allora niente scritte.
+                if (Environment.TickCount64 - _analysisOnAt > 900)
                 FsText(ctx, _audio.IsPlaying ? "Analisi in corso…" : "Avvia il brano per vedere i grafici", Math.Max(12, FU(22)), DisplayRegular, W(A(170)),
                     new Rect(chart.X, chart.Y + chart.Height / 2 - FU(20), chart.Width, FU(40)), TextAlignment.Center);
+            }
             else switch (_fsTab)
             {
                 case TabSpectrum: DrawChartSpectrum(ctx, legendRow, chart, A, small, medium); break;
@@ -610,7 +631,8 @@ internal sealed partial class LibraryView
     }
 
     /// <summary>Formato del file e percorso del suono, su due colonne: nome piccolo, valore sotto. Blocco centrato in verticale.</summary>
-    private void DrawChartsInfo(DrawingContext ctx, Rect r, Func<double, byte> A, double small, double medium)
+    /// <summary>Le voci del brano in due colonne, centrate sull'altezza della copertina (<paramref name="centerY"/>), mai sopra il titolo.</summary>
+    private void DrawChartsInfo(DrawingContext ctx, Rect r, double centerY, Func<double, byte> A, double small, double medium)
     {
         var rows = _infoRows;
         if (rows.Count == 0)
@@ -623,8 +645,9 @@ internal sealed partial class LibraryView
         int perColumn = (rows.Count + columns - 1) / columns;
         int maxRows = Math.Max(1, (int)((r.Height + FU(30)) / rowH));
         perColumn = Math.Min(perColumn, maxRows);
-        double blockH = perColumn * rowH - FU(30);
-        double top = r.Y + Math.Max(0, (r.Height - blockH) / 2);
+        // Altezza vera del blocco: l'ultima riga finisce col valore (etichetta + 6 + valore), senza lo stacco sotto.
+        double blockH = perColumn * rowH - (rowH - LineH(small) - FU(6) - LineH(medium));
+        double top = Math.Max(r.Y, Math.Min(centerY - blockH / 2, r.Bottom - blockH));
         for (int i = 0; i < rows.Count; i++)
         {
             int col = i / perColumn, row = i % perColumn;

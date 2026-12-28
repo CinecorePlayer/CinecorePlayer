@@ -26,8 +26,8 @@ echo
 
 # Immagine disco da distribuire: finestra con sfondo (mac/dmg/make-background.swift), l'app e il collegamento ad
 # Applicazioni con la freccia in mezzo, icona del volume di Cinecore (dmgbuild, mac/dmg/dmg-settings.py: scrive la
-# disposizione della finestra senza aprire il Finder). I componenti di terze parti NON sono dentro: al primo avvio l'app
-# scarica il motore di Cinecore e madVR, MPC Video Renderer, LAV Filters e XySubFilter dai siti dei loro autori.
+# disposizione della finestra senza aprire il Finder). Dentro c'e' anche Wine alleggerito; al primo avvio
+# l'app scarica madVR, MPC Video Renderer, LAV Filters e XySubFilter dai siti dei loro autori.
 DMG="$OUT/CinecorePlayer2026-Mac-$VERSION-arm64.dmg"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cinecore-dmg.XXXXXX")"
 trap 'rm -rf -- "$WORK"' EXIT

@@ -15,28 +15,29 @@ namespace CinecoreMac;
 
 /// <summary>
 /// Il "motore Windows" (madVR, MPC Video Renderer, LAV Filters, XySubFilter sotto Wine ARM64), come i componenti
-/// dell'installer di Windows: il .dmg ha solo i pezzi nostri, il resto si scarica dai siti ufficiali al primo avvio.
+/// dell'installer di Windows.
 ///
-/// Dai siti ufficiali (impronte SHA-256 fissate nel manifesto, Contents/Resources/Engine/engine-manifest.json):
-///   - MetalSharp Wine 6.0 ARM64, dalla release v6.0 di github.com/metalsharp/MetalSharp-Wine;
-///   - madVR da madshi.net, MPC Video Renderer, LAV Filters e XySubFilter dalle release GitHub degli autori.
-/// Pezzi nostri, dentro l'app (Contents/Resources/Engine, mac/build-engine-overlay.sh): le librerie di Wine ricompilate
-/// con le nostre patch (wined3d, winemac), quartz.dll, le impostazioni di madVR/LAV/MPC-VR/XySubFilter, il ponte
-/// VideoToolbox. Il prefisso di Windows lo crea Wine stesso (wineboot) su questo Mac; poi si registrano i filtri.
+/// Dentro l'app (Contents/Resources/Engine, mac/build-engine-overlay.sh; impronte SHA-256 in engine-manifest.json):
+///   - Wine alleggerito (wine.tar.xz, mac/build-wine-slim.py): MetalSharp Wine 6.0 ARM64 con le nostre patch e solo i
+///     file che servono al VideoHost, 0,4 GB invece di 1,5 e niente piu' 1,4 GB da scaricare (26/12/2026);
+///   - quartz.dll, le impostazioni di madVR/LAV/MPC-VR/XySubFilter, il ponte VideoToolbox.
+/// La grafica Direct3D la fa CineMT, accanto a VideoHost.exe (Contents/Resources/VideoHost).
+/// Dai siti degli autori, al primo avvio: madVR (madshi.net), MPC Video Renderer, LAV Filters e XySubFilter (GitHub).
+/// Il prefisso di Windows lo crea Wine stesso (wineboot) su questo Mac; poi si registrano i filtri.
 /// Tutto in ~/Library/Application Support/Cinecore/engine.
 ///
-/// In sviluppo (cartella del progetto con dist/mac/runtime-arm64) si usano le copie del progetto, come prima.
+/// In sviluppo (cartella del progetto con dist/mac/runtime) si usano le copie del progetto.
 /// </summary>
 internal static class MacEngine
 {
-    public sealed record Runtime(string Name, string Version, string Url, string Sha256, long Size, string App);
+    public sealed record Runtime(string Name, string Version, string Archive, string Sha256, long Size);
     public sealed record Component(string Name, string Version, string Url, string Sha256, long Size, List<ComponentFile> Files);
     public sealed record ComponentFile(string Zip, string Path, string Sha256, long Size);
     public sealed record OverlayFile(string Path, string Sha256, long Size);
     public sealed record Manifest(string Version, Runtime Runtime, List<Component> Components, List<OverlayFile> Overlay,
         List<string> Register, long InstalledSize);
 
-    private const string WineAppName = "MetalSharp-Wine-IOSurface.app";
+    private const string WineAppName = "Cinecore-Wine.app";
     private static readonly HttpClient Http = CreateClient();
     private static CancellationTokenSource? _cts;
 
@@ -45,13 +46,13 @@ internal static class MacEngine
     /// <summary>Cartella del motore installato.</summary>
     public static string Dir => Path.Combine(global::CinecorePlayer2025.Utilities.AppDataPaths.Get(Environment.SpecialFolder.LocalApplicationData), "Cinecore", "engine");
 
-    private static string DevRuntime => Path.Combine(VideoHostClient.RepoRoot, "dist", "mac", "runtime-arm64");
+    private static string DevRuntime => Path.Combine(VideoHostClient.RepoRoot, "dist", "mac", "runtime");
     /// <summary>Cartella del progetto con il runtime accanto: si usano quelle copie (sviluppo).</summary>
     public static bool Dev => Environment.GetEnvironmentVariable("CINECORE_ENGINE_DEV") != "0" &&
         File.Exists(Path.Combine(DevRuntime, WineAppName, "Contents", "MacOS", "wine"));
 
     public static string WineApp => Dev ? Path.Combine(DevRuntime, WineAppName) : Path.Combine(Dir, WineAppName);
-    public static string Prefix => Dev ? Path.Combine(DevRuntime, "prefix-iosurface") : Path.Combine(Dir, "prefix");
+    public static string Prefix => Dev ? Path.Combine(DevRuntime, "prefix") : Path.Combine(Dir, "prefix");
     public static string VtBridge => Dev ? Path.Combine(DevRuntime, "CinecoreVideoToolbox.dll") : Path.Combine(Dir, "CinecoreVideoToolbox.dll");
     public static string VideoHostExe
     {
@@ -77,13 +78,7 @@ internal static class MacEngine
         }
     }
 
-    /// <summary>Un pezzo nostro nella cartella dei pezzi: nell'app la parte di Wine sta in "wine-overlay" (non ".app").</summary>
-    private static string OverlaySource(string path)
-    {
-        string direct = Path.Combine(OverlayDir, path);
-        if (File.Exists(direct) || !path.StartsWith(WineAppName + "/", StringComparison.Ordinal)) return direct;
-        return Path.Combine(OverlayDir, "wine-overlay", path[(WineAppName.Length + 1)..]);
-    }
+    private static string OverlaySource(string path) => Path.Combine(OverlayDir, path);
 
     private static string FirstStartFlag => Path.Combine(Dir, "first-start");
     /// <summary>Il motore non ha ancora mostrato un fotogramma su questo Mac (prima apertura lenta).</summary>
@@ -98,9 +93,7 @@ internal static class MacEngine
 
     /// <summary>Solo siti degli autori, in https, e solo percorsi dentro il motore.</summary>
     private static bool Valid(Manifest m) =>
-        Uri.TryCreate(m.Runtime.Url, UriKind.Absolute, out var r) && r.Scheme == "https" && r.Host == "github.com" &&
-        r.AbsolutePath.StartsWith("/metalsharp/MetalSharp-Wine/releases/download/", StringComparison.Ordinal) && Sha(m.Runtime.Sha256) &&
-        Regex.IsMatch(m.Runtime.App, @"^[\w .\-]+\.app$") &&
+        Regex.IsMatch(m.Runtime.Archive ?? "", @"^[\w.\-]+\.tar\.xz$") && Sha(m.Runtime.Sha256) &&
         m.Components.TrueForAll(c => Uri.TryCreate(c.Url, UriKind.Absolute, out var u) && u.Scheme == "https" &&
             (u.Host is "www.madshi.net" or "madshi.net" || (u.Host == "github.com" && u.AbsolutePath.Contains("/releases/download/", StringComparison.Ordinal))) &&
             Sha(c.Sha256) && c.Files.Count > 0 &&
@@ -130,7 +123,9 @@ internal static class MacEngine
     }
 
     /// <summary>Si puo' installare (c'e' un manifesto per questa versione dell'app e non e' gia' installato quello).</summary>
-    public static bool CanInstall => !Dev && Available is { } m && InstalledVersion != m.Version;
+    /// <summary>CineMT e' compilato per macOS 15 o successivo: prima, i film usano mpv.</summary>
+    public static bool Supported => OperatingSystem.IsMacOSVersionAtLeast(15);
+    public static bool CanInstall => !Dev && Supported && Available is { } m && InstalledVersion != m.Version;
     public static bool Busy => _cts != null;
     public static string State { get; private set; } = "";
     public static double Progress { get; private set; }
@@ -147,7 +142,7 @@ internal static class MacEngine
 
     private static long DownloadSize(Manifest m)
     {
-        long size = m.Runtime.Size;
+        long size = 0;
         foreach (var c in m.Components) size += c.Size;
         return size;
     }
@@ -203,6 +198,8 @@ internal static class MacEngine
         if (free < need) throw new IOException($"spazio insufficiente: servono {SizeLabel(need)}, liberi {SizeLabel(free)}");
 
         // I pezzi nostri prima di tutto: se mancano o sono diversi dal manifesto non si scarica nulla.
+        string wineArchive = OverlaySource(m.Runtime.Archive);
+        if (!File.Exists(wineArchive) || await Sha256Async(wineArchive, ct) != m.Runtime.Sha256) throw new InvalidDataException("pezzo del motore mancante o diverso: " + m.Runtime.Archive);
         foreach (var o in m.Overlay)
         {
             string file = OverlaySource(o.Path);
@@ -213,9 +210,7 @@ internal static class MacEngine
         Directory.CreateDirectory(work);
         long total = DownloadSize(m), done = 0;
 
-        // 1. Wine (MetalSharp Wine, dalla sua release ufficiale) e i filtri, dai siti degli autori.
-        string runtimeZip = await FetchAsync(m.Runtime.Name + " " + m.Runtime.Version, m.Runtime.Url, m.Runtime.Sha256, m.Runtime.Size, work, done, total, ct).ConfigureAwait(false);
-        done += m.Runtime.Size;
+        // 1. I filtri, dai siti degli autori.
         var archives = new Dictionary<Component, string>();
         foreach (var c in m.Components)
         {
@@ -227,28 +222,19 @@ internal static class MacEngine
         if (Directory.Exists(staging)) Directory.Delete(staging, true);
         Directory.CreateDirectory(staging);
 
-        // 2. Wine estratto e completato con le nostre librerie (le patch per madVR/MPC-VR), poi firmato di nuovo.
+        // 2. Wine alleggerito dal pacchetto dell'app (gia' firmato: tar conserva firme e collegamenti).
         Report("Preparo Wine…", 0.82);
-        string unzip = Path.Combine(staging, "unzip");
-        Run("/usr/bin/ditto", new[] { "-x", "-k", runtimeZip, unzip }, 30 * 60_000, ct, "estrazione di Wine");
-        string app = Path.Combine(unzip, m.Runtime.App);
-        if (!File.Exists(Path.Combine(app, "Contents", "MacOS", "wine"))) throw new InvalidDataException("archivio di Wine diverso dal previsto");
         string wineApp = Path.Combine(staging, WineAppName);
-        Directory.Move(app, wineApp);
-        Directory.Delete(unzip, true);
+        Directory.CreateDirectory(wineApp);
+        Run("/usr/bin/tar", new[] { "-xf", wineArchive, "-C", wineApp }, 5 * 60_000, ct, "estrazione di Wine");
+        if (!File.Exists(Path.Combine(wineApp, "Contents", "MacOS", "wine"))) throw new InvalidDataException("archivio di Wine diverso dal previsto");
+        Run("/usr/bin/codesign", new[] { "--verify", "--deep", wineApp }, 120_000, ct, "controllo della firma di Wine");
         string prefix = Path.Combine(staging, "prefix");
         foreach (var o in m.Overlay)
         {
             if (o.Path.StartsWith("prefix/", StringComparison.Ordinal) || o.Path.EndsWith(".reg", StringComparison.Ordinal)) continue;
             CopyChecked(OverlaySource(o.Path), Path.Combine(staging, o.Path), o.Sha256);
         }
-        // Dieta (EngineSlim): via i simboli di debug delle DLL, Mono, Gecko e le parti di MetalSharp per i giochi.
-        Report("Alleggerisco Wine…", 0.85);
-        Console.Error.WriteLine($"[motore] Wine alleggerito di {SizeLabel(EngineSlim.SlimWine(wineApp))}");
-        foreach (var o in m.Overlay)
-            if (o.Path.StartsWith(WineAppName + "/", StringComparison.Ordinal) && o.Path.EndsWith(".so", StringComparison.Ordinal))
-                Run("/usr/bin/codesign", new[] { "--force", "--sign", "-", Path.Combine(staging, o.Path) }, 120_000, ct, "firma di " + Path.GetFileName(o.Path));
-        Run("/usr/bin/codesign", new[] { "--force", "--deep", "--sign", "-", wineApp }, 20 * 60_000, ct, "firma di Wine");
 
         // 3. Il prefisso di Windows lo crea Wine (niente Mono ne' Gecko: al VideoHost non servono).
         Report("Creo il prefisso di Windows…", 0.88);
@@ -370,17 +356,20 @@ internal static class MacEngine
         if (exit != 0) throw new IOException($"{what} non riuscita: {stderr.Trim()}");
     }
 
-    /// <summary>Un comando di Wine sul prefisso nuovo (senza Mono ne' Gecko, messaggi spenti).</summary>
+    /// <summary>
+    /// Un comando di Wine sul prefisso nuovo (senza Mono ne' Gecko, messaggi spenti). Non in sottofondo (taskpolicy -b): i
+    /// servizi di Wine non si chiudevano piu' e l'attesa del wineserver durava tutti i 5 minuti (26/12/2026; cosi' 11 s).
+    /// </summary>
     private static void Wine(string wineApp, string prefix, CancellationToken ct, params string[] args)
     {
         var all = new List<string> { "WINEPREFIX=" + prefix, "WINEDEBUG=-all", "WINEDLLOVERRIDES=mscoree,mshtml=", Path.Combine(wineApp, "Contents", "MacOS", "wine") };
         all.AddRange(args);
-        var (exit, _, stderr) = ProcessLauncher.Run("/usr/bin/env", all, true, 10 * 60_000, ct);
+        var (exit, _, stderr) = ProcessLauncher.Run("/usr/bin/env", all, false, 10 * 60_000, ct);
         if (exit != 0) throw new IOException($"wine {args[0]} non riuscito ({exit}): {stderr.Trim()[..Math.Min(300, stderr.Trim().Length)]}");
     }
 
     private static void WaitWineServer(string wineApp, string prefix, CancellationToken ct) =>
-        ProcessLauncher.Run("/usr/bin/env", new[] { "WINEPREFIX=" + prefix, Path.Combine(wineApp, "Contents", "MacOS", "wineserver"), "-w" }, true, 5 * 60_000, ct);
+        ProcessLauncher.Run("/usr/bin/env", new[] { "WINEPREFIX=" + prefix, Path.Combine(wineApp, "Contents", "MacOS", "wineserver"), "-w" }, false, 5 * 60_000, ct);
 
     /// <summary>Il prefisso nasce in engine-new: dove il registro nomina quella cartella si mette quella finale.</summary>
     private static void RetargetPrefix(string prefix, string from, string to)

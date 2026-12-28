@@ -45,10 +45,12 @@ internal sealed class CinemaGateView : Control
     }
 
     public bool IsOpen => IsVisible;
+    private bool _resume;
 
-    public void Show(string title, string subtitle, string? imagePath)
+    /// <param name="resume">[NOI, 2026-11-27] Il film riparte da dove ci si era fermati: "Riprendi film" invece di "Avvia film".</param>
+    public void Show(string title, string subtitle, string? imagePath, bool resume = false)
     {
-        _title = title; _subtitle = subtitle; _selected = 0;
+        _title = title; _subtitle = subtitle; _selected = 0; _resume = resume;
         SetImage(imagePath);
         if (!IsVisible) _shownAt = DateTime.UtcNow;
         IsVisible = true;
@@ -93,7 +95,7 @@ internal sealed class CinemaGateView : Control
         _zones.Begin(_mouse);
         var r = new Rect(Bounds.Size);
         if (r.Width < 50 || r.Height < 50) return;
-        double fade = Math.Clamp((DateTime.UtcNow - _shownAt).TotalMilliseconds / 260, 0, 1);
+        double fade = Math.Clamp((DateTime.UtcNow - _shownAt).TotalMilliseconds / (_gate ? 260 : 700), 0, 1);
         if (fade < 1) Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
         using var opacity = ctx.PushOpacity(Smooth(fade));
         double w = r.Width, h = r.Height;
@@ -158,7 +160,7 @@ internal sealed class CinemaGateView : Control
         // Scelte con i pulsanti dell'hero della libreria: quella attiva bianca piena, l'altra in vetro chiaro.
         y = Math.Round(y + choiceGap);
         double x = margin;
-        string[] choices = { "Avvia film", "Torna alla libreria" };
+        string[] choices = { _resume ? "Riprendi film" : "Avvia film", "Torna alla libreria" };
         for (int i = 0; i < choices.Length; i++)
         {
             bool selected = i == _selected;

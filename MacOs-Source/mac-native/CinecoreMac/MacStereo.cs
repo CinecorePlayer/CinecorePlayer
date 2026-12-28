@@ -42,7 +42,8 @@ internal static class MacStereo
         {
             double aspect = width / (double)height;
             if (width >= 3000 && height >= 900 && aspect >= 3.0) return (StereoMode.Sbs, $"frame Full-SBS ({width}x{height})");
-            if (width >= 1440 && height >= 1800 && aspect <= 0.98) return (StereoMode.Tab, $"frame Full-TAB ({width}x{height})");
+            // Sotto 0,82 e' un video verticale (4:5, 9:16 in 4K), non due occhi uno sull'altro (1920x2160 = 0,89).
+            if (width >= 1440 && height >= 1800 && aspect is > 0.82 and <= 0.98) return (StereoMode.Tab, $"frame Full-TAB ({width}x{height})");
         }
         return (StereoMode.None, "contenuto 2D");
     }

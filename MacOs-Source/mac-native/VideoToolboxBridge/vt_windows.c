@@ -145,7 +145,10 @@ static int request(int op)
 
 static int open_hardware(AVCodecContext *ctx)
 {
-    for (int i = 0; i < ctx->nb_coded_side_data; i++) {
+    // Dolby Vision e HDR10+: lo strato di base HDR10 si decodifica in hardware e i metadati dinamici viaggiano col
+    // fotogramma. Il vecchio programma separato via socket non li trasporta: solo li' resta la decodifica software.
+    int in_process = open_unixlib();
+    for (int i = 0; !in_process && i < ctx->nb_coded_side_data; i++) {
         enum AVPacketSideDataType type = ctx->coded_side_data[i].type;
         if (type == AV_PKT_DATA_DOVI_CONF || type == AV_PKT_DATA_DYNAMIC_HDR10_PLUS) return 0;
     }
@@ -153,7 +156,7 @@ static int open_hardware(AVCodecContext *ctx)
         ctx->extradata_size < 0 || ctx->extradata_size > VT_EXTRA_LIMIT ||
         (ctx->extradata_size && !ctx->extradata))
         return 0;
-    if (open_unixlib()) {
+    if (in_process) {
         VtUnixOpen p = {ctx->width, ctx->height, ctx->profile, ctx->level, ctx->color_range, ctx->color_primaries,
             ctx->color_trc, ctx->colorspace, ctx->chroma_sample_location, ctx->pkt_timebase.num, ctx->pkt_timebase.den,
             ctx->extradata_size, (UINT64)(UINT_PTR)ctx->extradata, -1, 0};
@@ -251,6 +254,7 @@ static int receive_unix(AVCodecContext *ctx, AVFrame *frame)
     frame_unref(frame);
     VtUnixReceive p;
     memset(&p, 0, sizeof(p));
+    p.extended = 1;
     if (!unix_call(VT_UNIX_RECEIVE, &p)) return AVERROR_EXTERNAL;
     if (p.status) return p.status;
     const VtFrame *f = &p.f;
@@ -273,7 +277,16 @@ static int receive_unix(AVCodecContext *ctx, AVFrame *frame)
     frame->data[1] = (uint8_t *)(UINT_PTR)p.plane[1];
     frame->linesize[0] = p.pitch[0];
     frame->linesize[1] = p.pitch[1];
-    return fill_frame(ctx, frame, f);
+    int ret = fill_frame(ctx, frame, f);
+    if (ret) return ret;
+    static const enum AVFrameSideDataType dynamic[VT_UNIX_SIDES] = {
+        AV_FRAME_DATA_DOVI_METADATA, AV_FRAME_DATA_DOVI_RPU_BUFFER, AV_FRAME_DATA_DYNAMIC_HDR_PLUS};
+    for (int i = 0; i < VT_UNIX_SIDES; i++)
+        if (!restore_side(frame, dynamic[i], (const uint8_t *)(UINT_PTR)p.side[i], p.side_size[i])) {
+            frame_unref(frame);
+            return AVERROR(ENOMEM);
+        }
+    return 0;
 }
 
 static int receive_hardware(AVCodecContext *ctx, AVFrame *frame)

@@ -83,7 +83,7 @@ internal static class UiText
         int lines = 1, TextAlignment align = TextAlignment.Left, TextTrimming? trimming = null, double lineHeight = double.NaN)
     {
         bool bounded = !double.IsInfinity(maxWidth);
-        if (bounded) maxWidth = Math.Max(1, maxWidth);
+        if (bounded) maxWidth = Math.Max(1, maxWidth) + 0.02; // chi passa la larghezza appena misurata perde l'ultima cifra: senza margine usciva "Prefer…"
         else { lines = 1; trimming = null; }
         if (!Dispatcher.UIThread.CheckAccess()) return Build(text, face, size, color, maxWidth, lines, align, trimming, lineHeight, bounded);
         var key = new Key(text, face, size, color.ToUInt32(), maxWidth, lines, align, trimming, lineHeight);
