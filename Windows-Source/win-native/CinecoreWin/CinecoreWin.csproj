@@ -9,8 +9,8 @@
     <Nullable>enable</Nullable>
     <AssemblyName>CinecorePlayer2026</AssemblyName>
     <Product>Cinecore Player 2026</Product>
-    <Version>0.4.2</Version>
-    <InformationalVersion>Beta 4.2</InformationalVersion>
+    <Version>0.4.3</Version>
+    <InformationalVersion>Beta 4.3</InformationalVersion>
     <RootNamespace>CinecoreMac</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>

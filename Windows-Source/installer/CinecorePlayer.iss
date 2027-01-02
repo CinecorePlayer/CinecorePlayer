@@ -12,13 +12,13 @@
 ; (<Version> e <InformationalVersion> in CinecorePlayer2025.csproj).
 #define AppName "Cinecore Player 2026"
 #ifndef AppVersion
-  #define AppVersion "Beta 4.2"
+  #define AppVersion "Beta 4.3"
 #endif
 #ifndef AppVersionNumber
-  #define AppVersionNumber "0.4.2"
+  #define AppVersionNumber "0.4.3"
 #endif
 #ifndef OutputName
-  #define OutputName "CinecorePlayer2026-Beta4.1-Windows-Setup"
+  #define OutputName "CinecorePlayer2026-Beta4.3-Windows-Setup"
 #endif
 #ifndef AppExe
   #define AppExe "CinecorePlayer2026.exe"

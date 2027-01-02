@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.4.2-Avalonia-Windows"><img src="https://img.shields.io/badge/Windows-Beta%204.2%20(0.4.2)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Beta 4.2"></a>
+  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.4.3-Avalonia-Windows"><img src="https://img.shields.io/badge/Windows-Beta%204.3%20(0.4.3)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Beta 4.3"></a>
   <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.3-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.3%20(0.1.3)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.3"></a>
 </p>
 
@@ -34,7 +34,12 @@
 
 > **Status: beta.** Everything below works in everyday use, but it needs more testing on other GPUs, displays, audio devices and networks, and parts of the interface may still change.
 
-### 🆕 New on Windows: Beta 4.2
+### 🆕 New on Windows: Beta 4.3 (hotfix)
+
+- **Live HDR/SDR analysis** keeps 24 measurements per second on the test PC, with values that stay in place and a colour diagram for the whole film.
+- **madVR *Automatic* preset** now measures your own graphics card and adjusts from the films you watch.
+
+Also new in Beta 4.2:
 
 - **Blu-ray menus** (HDMV), and protected Blu-rays through MakeMKV or your own `KEYDB.cfg` (experimental).
 - **Video Picture in Picture** with every engine.
@@ -88,9 +93,9 @@
 
 All builds are on the [Releases page](https://github.com/CinecorePlayer/CinecorePlayer/releases).
 
-### Windows — Beta 4.2 (0.4.2)
+### Windows — Beta 4.3 (0.4.3)
 
-Download `CinecorePlayer2026-Beta4.2-Windows-Setup.exe` from the release tagged `beta-v0.4.2-Avalonia-Windows` and run it. What's new is in the release notes.
+Download `CinecorePlayer2026-Beta4.3-Windows-Setup.exe` from the release tagged `beta-v0.4.3-Avalonia-Windows` and run it. What's new is in the release notes.
 
 - Includes the .NET runtime, libmpv, FFmpeg, yt-dlp, madVR, MPC Video Renderer, XySubFilter, libaacs and Rubber Band: nothing else to install first.
 - Optional components, selectable one by one: LAV Filters, MPC Audio Decoder, MPC Audio Renderer (with their original installers).
@@ -139,10 +144,10 @@ Advanced video features depend on the renderer, the GPU and the display.
 Each engine has its own settings pages inside Cinecore (madVR, including *Performance* with the DXVA and 3DLUT trade-offs, MPC-VR, LAV, XySubFilter, mpv), so you never need the original control panels.
 
 - **Renderer presets** (right-click › *Video › Presets*):
-  - **Automatic** (default): picks the renderer settings for each film from the GPU, the file's resolution, bitrate and codec, the frame rate, the size on screen and Low Power Mode, and shows in grey what it chose. **macOS, madVR:** it is calibrated on your own Mac, with a short GPU test and then samples from the films you watch, and steps down by itself if frames are dropped
+  - **Automatic** (default): picks the renderer settings for each film from the GPU, the file's resolution, bitrate and codec, the frame rate, the size on screen and Low Power Mode, and shows in grey what it chose. **madVR, Windows and macOS:** it is calibrated on your own computer, with a short GPU test and then samples from the films you watch, and steps down by itself if frames are dropped
   - **Custom**: your own automations, e.g. *"film is 4K and the PC is on battery → madVR: High"*
   - Ready-made **Low, Medium, High, Ultra** and **DVD & low quality** for madVR, MPC-VR and mpv; picking one restarts the film from the same point and never touches your saved Settings
-- **0 dropped frames at start and after seeking** with all three engines; if madVR keeps dropping frames on a GPU that's too weak, the player offers to switch to mpv or MPC-VR — the engine never changes on its own
+- **No dropped frames during playback** on the test PCs (madVR on Windows can drop a few in the first half second); if madVR keeps dropping frames on a GPU that's too weak, the player offers to switch to mpv or MPC-VR — the engine never changes on its own
 - **Formats:** MKV, MP4, M2TS, TS, MOV, AVI, WMV, WebM and everything LAV and mpv read; YouTube and other sites through yt-dlp, with a resolution limit from 144p to 8K
 - **Refresh-rate switching** before the film starts, with exact rational rates (23.976 stays 23.976), also on projectors and external displays; restored on exit
 - **HDR:** passthrough (EDR on Mac displays), HDR→SDR with shaders or a 3DLUT, madVR HDR profiles

@@ -66,9 +66,11 @@ public sealed partial class MainWindow
         double width = ClientSize.Width * RenderScaling, height = ClientSize.Height * RenderScaling;
         if (Screens.ScreenFromWindow(this) is { } screen) { width = Math.Max(width, screen.Bounds.Width); height = Math.Max(height, screen.Bounds.Height); }
         RenderAuto.Choice? Compute() => RenderAuto.Choose(renderer, context, probe, width, height);
+        if (renderer == "madvr") await GpuCalibration.MeasureAsync(); // solo le prime volte
         var choice = Compute();
         if (choice == null) return null;
-        _autoChoice = choice; _autoCompute = Compute; _autoLowPower = context.LowPower;
+        _autoChoice = choice; _autoCompute = Compute; _autoLowPower = RenderAuto.ReducedPower;
+        if (renderer == "madvr") GpuCalibration.Begin(file, _autoLowPower, choice.Downscale, RenderAuto.Load(choice, _autoLowPower, MacPower.ThermalState));
         Console.Error.WriteLine("[preset] automatico: " + choice.Preset.Name + " (" + renderer + ") - " + choice.Reason);
         _autoPresetName = choice.Preset.Name;
         return choice.Preset;
@@ -80,18 +82,23 @@ public sealed partial class MainWindow
     /// </summary>
     private bool LowerAutoPreset()
     {
-        if (_presetMode != "auto" || _renderer != "madvr" || _file is not { } file || _autoChoice is not { Cost: > 0 } current || _autoCompute is not { } compute) return false;
-        double limit = current.Cost * 0.97;
+        if (_presetMode != "auto" || _renderer != "madvr" || _file is not { } file || _autoChoice is not { Budget: > 0 } current || _autoCompute is not { } compute) return false;
+        double limit = RenderAuto.Load(current, _autoLowPower, MacPower.ThermalState) * 0.97;
+        double before = GpuCalibration.SessionLimit(_autoLowPower);
         for (int i = 0; i < 16; i++, limit *= 0.88)
         {
-            RenderAuto.SetSessionLimit(_autoLowPower, limit);
+            GpuCalibration.Overloaded(_autoLowPower, limit);
             if (compute() is not { } next || SameValues(next.Preset, current.Preset)) continue;
-            RenderAuto.RememberFailure(_autoLowPower, file, current.Cost);
+            // Col Mac gia' caldo, l'analisi HDR aperta o l'alimentazione cambiata vale solo per adesso: non si salva.
+            if (MacPower.ThermalState == 0 && !_hdr.IsOpen && RenderAuto.ReducedPower == _autoLowPower) GpuCalibration.MarkFailed();
             Console.Error.WriteLine($"[preset] automatico: {current.Preset.Name} perde fotogrammi, passo a {next.Preset.Name}");
             _announcedPresetId = null;
             SetRenderer(_renderer, restart: true);
             return true;
         }
+        // Gia' al livello piu' leggero: i tentativi non devono restare, altrimenti a ogni secondo il limite scendeva ancora
+        // e tutti i film dopo partivano al minimo.
+        GpuCalibration.RestoreLimit(_autoLowPower, before);
         return false;
     }
 

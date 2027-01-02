@@ -80,6 +80,7 @@ internal static class Program
     {
         FollowParent();
         if (args is ["--mmbd-test", var testLibrary, var testRoot]) return TestMakeMkv(testLibrary, testRoot);
+        if (args is ["--gpu-bench", var benchSeconds]) return GpuBench.Run(double.Parse(benchSeconds, CultureInfo.InvariantCulture));
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         string? file = null; string renderer = "madvr"; Rectangle rect = new(100, 100, 1280, 720); bool d3d11 = true; bool topLevel = false;
         int? audioDelayMs = null;

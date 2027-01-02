@@ -47,7 +47,7 @@ internal sealed class MpvFrameGrabber : IDisposable
     /// Apre il film in pausa. <paramref name="fast"/>: decodifica approssimata (senza filtro di deblocking, un thread),
     /// buona per le anteprime; falso per le misure.
     /// </summary>
-    public static MpvFrameGrabber? Open(string file, string filter, bool fast, int timeoutMs = 8000, bool untimed = false)
+    public static MpvFrameGrabber? Open(string file, string filter, bool fast, int timeoutMs = 8000, bool untimed = false, bool readAhead = false)
     {
         if (!MpvEngine.Available) return null;
         MpvEngine.EnsureResolver();
@@ -57,14 +57,17 @@ internal sealed class MpvFrameGrabber : IDisposable
         var options = new List<(string, string)>
         {
             ("vo", "null"), ("ao", "null"), ("aid", "no"), ("sid", "no"), ("pause", "yes"), ("terminal", "no"),
-            ("hwdec", Environment.GetEnvironmentVariable("CINECORE_GRAB_HWDEC") is { Length: > 0 } hw ? hw : "d3d11va-copy,nvdec-copy"), ("hr-seek", "no"), ("keep-open", "always"), ("cache", "no"),
-            ("demuxer-readahead-secs", "0"), ("load-scripts", "no"), ("config", "no"), ("input-default-bindings", "no"),
+            ("hwdec", Environment.GetEnvironmentVariable("CINECORE_GRAB_HWDEC") is { Length: > 0 } hw ? hw : "d3d11va-copy,nvdec-copy"), ("hr-seek", "no"), ("keep-open", "always"), ("cache", readAhead ? "yes" : "no"),
+            ("demuxer-readahead-secs", readAhead ? "8" : "0"), ("load-scripts", "no"), ("config", "no"), ("input-default-bindings", "no"),
             ("vf", filter),
             // [NOI, 2026-11-24] Senza zimg: nei film Dolby Vision (profilo 8) zimg convertiva i fotogrammi come IPT e le
             // misure HDR uscivano sempre a 10.000 nit (Babylon: 10.000 / 1.414 di media contro 391 / 34 di ffmpeg).
             // Con swscale i valori sono identici a quelli di ffmpeg, al pixel.
             ("sws-allow-zimg", "no"),
         };
+        // Film che scorre (analisi dal vivo): qualche secondo di scorta gia' letto. Senza, su un disco di rete ogni lettura
+        // lenta fermava il decoder (fino a 1,2 s su un remux da 90 Mbit/s).
+        if (readAhead) { options.Add(("cache-secs", "8")); options.Add(("cache-pause", "no")); options.Add(("demuxer-max-bytes", "192MiB")); options.Add(("demuxer-max-back-bytes", "32MiB")); }
         // Senza attese fra un fotogramma e l'altro: frame-step costa solo la decodifica (StepTo).
         if (untimed) options.Add(("untimed", "yes"));
         if (fast) { options.Add(("vd-lavc-skiploopfilter", "all")); options.Add(("vd-lavc-threads", "1")); }
@@ -237,7 +240,14 @@ internal sealed class GpuFrameMeter : IDisposable
     private MpvFrameGrabber? _grabber;
     private bool _disposed;
 
-    public GpuFrameMeter(string file, int width, int height) { _file = file; _w = width; _h = height; }
+    private readonly bool _live;
+    // I buffer dei piani si riusano: 3 MB nuovi a ogni misura, 24 volte al secondo, fermavano l'app per ripulire la memoria.
+    private readonly System.Collections.Concurrent.ConcurrentBag<byte[]> _free = new();
+
+    public GpuFrameMeter(string file, int width, int height, bool live = false) { _file = file; _w = width; _h = height; _live = live; }
+
+    /// <summary>Il buffer di un fotogramma gia' misurato torna disponibile.</summary>
+    public void Recycle(byte[] planes) { if (planes.Length == _w * _h * 6 && _free.Count < 3) _free.Add(planes); }
 
     /// <summary>Tre piani G, B, R a 16 bit (gbrp16le) e il tempo del fotogramma; null se non riesce.</summary>
     public (byte[] Planes, double Time)? Grab(double seconds, bool exact, System.Threading.CancellationToken ct)
@@ -252,7 +262,7 @@ internal sealed class GpuFrameMeter : IDisposable
                     string filter = $"lavfi=[scale=w={_w}:h={_h}:flags=neighbor+accurate_rnd+full_chroma_int+full_chroma_inp:out_range=full," +
                                     "format=rgba64le,setsar=1,setparams=range=pc:color_primaries=bt709:color_trc=iec61966-2-1:colorspace=gbr]";
                     var clock = Stopwatch.StartNew();
-                    _grabber = MpvFrameGrabber.Open(_file, filter, fast: false, untimed: true);
+                    _grabber = MpvFrameGrabber.Open(_file, filter, fast: false, untimed: true, readAhead: _live);
                     if (_grabber == null) { Fail("apertura"); return null; }
                     Console.Error.WriteLine($"[analisi GPU] film aperto in {clock.ElapsedMilliseconds} ms ({_grabber.HwDecoder ?? "cpu"})");
                 }
@@ -269,7 +279,7 @@ internal sealed class GpuFrameMeter : IDisposable
                         Console.Error.WriteLine($"[analisi GPU] fotogramma inatteso {raw.Width}x{raw.Height} {raw.Format}");
                         return null;
                     }
-                    return ToPlanes(raw, w, h);
+                    return ToPlanes(raw, w, h, _free.TryTake(out var used) ? used : new byte[w * h * 6]);
                 });
                 if (planes == null) { Fail("fotogramma"); return null; }
                 _failures = 0;
@@ -286,9 +296,8 @@ internal sealed class GpuFrameMeter : IDisposable
         if (++_failures >= 6) Console.Error.WriteLine("[analisi GPU] troppi errori: torno a ffmpeg");
     }
 
-    private static unsafe byte[] ToPlanes(MpvFrameGrabber.Raw raw, int w, int h)
+    private static unsafe byte[] ToPlanes(MpvFrameGrabber.Raw raw, int w, int h, byte[] planes)
     {
-        var planes = new byte[w * h * 6];
         fixed (byte* outBytes = planes)
         {
             ushort* g = (ushort*)outBytes, b = g + w * h, r = b + w * h;

@@ -1473,26 +1473,63 @@ public sealed partial class MainWindow : Window
     private const int StutterDrops = 30;        // fotogrammi persi...
     private const long StutterWindowMs = 10_000; // ...in 10 s di riproduzione continua
 
+    // Automatico: perdita continua anche piccola (piu' di un fotogramma al secondo), non lo strappo di un salto.
+    private const int AutoDrops = 12, AutoSeconds = 6;
+    private readonly System.Collections.Generic.Queue<(long Tick, int Dropped)> _autoSamples = new();
+    private int _autoToken = -1;
+    private long _autoSettleAt;
+
     private void WatchMadVrStutter(int dropped)
     {
-        bool auto = _presetMode == "auto" && _autoChoice != null;
-        if (_stutterWarned || _renderer != "madvr" || !_hud.IsPlaying || !_videoReady || _library.IsVisible || _hud.RendererPromptVisible
-            || _dropToken != _loadToken || !auto && MacSettings.Get("madvr-stutter-ask", "1") != "1")
+        if (_presetMode == "auto" && _autoChoice != null) WatchAutoPreset(dropped);
+        else WatchHeavyMadVr(dropped, auto: false);
+    }
+
+    /// <summary>Automatico su madVR: ogni secondo alimenta la calibrazione e, se il livello non regge, scende da solo.</summary>
+    private void WatchAutoPreset(int dropped)
+    {
+        long now = Environment.TickCount64;
+        if (_renderer != "madvr" || !_hud.IsPlaying || !_videoReady || _library.IsVisible || _autoToken != _loadToken)
         {
             // Dopo l'avvio e dopo una pausa madVR perde qualche fotogramma mentre si aggancia: i primi secondi non contano.
-            _dropSamples.Clear(); _dropToken = _loadToken; _dropSettleAt = Environment.TickCount64 + 4000; return;
+            _autoSamples.Clear(); _autoToken = _loadToken; _autoSettleAt = now + 4000; GpuCalibration.Interrupt();
+            _dropSamples.Clear(); _dropToken = _loadToken; _dropSettleAt = now + 4000; return; // anche l'altro controllo riparte da capo
         }
+        if (now < _autoSettleAt) return;
+        // Alimentazione cambiata a meta' film, o analisi HDR che usa la stessa scheda: non vale.
+        if (RenderAuto.ReducedPower == _autoLowPower && !_hdr.IsOpen) GpuCalibration.Sample(dropped);
+        else GpuCalibration.Interrupt();
+        _autoSamples.Enqueue((now, dropped));
+        while (now - _autoSamples.Peek().Tick > StutterWindowMs) _autoSamples.Dequeue();
+        var samples = _autoSamples.ToArray();
+        // Distribuiti su piu' secondi: un singolo inceppamento (disco, altra app) non fa cambiare livello.
+        int bad = samples.Zip(samples.Skip(1), (a, b) => b.Dropped > a.Dropped).Count(x => x);
+        bool overloaded = now - samples[0].Tick >= StutterWindowMs - 2000 && dropped - samples[0].Dropped >= AutoDrops && bad >= AutoSeconds;
+        if (!overloaded || !LowerAutoPreset()) { WatchHeavyMadVr(dropped, auto: true); return; }
+        _autoSamples.Clear();
+    }
+
+    private void WatchHeavyMadVr(int dropped, bool auto)
+    {
         long now = Environment.TickCount64;
+        if (_stutterWarned || _renderer != "madvr" || !_hud.IsPlaying || !_videoReady || _library.IsVisible || _hud.RendererPromptVisible
+            || _dropToken != _loadToken || MacSettings.Get("madvr-stutter-ask", "1") != "1")
+        {
+            if (_dropToken != _loadToken || !_hud.IsPlaying || !_videoReady) _dropSettleAt = now + 4000;
+            _dropSamples.Clear(); _dropToken = _loadToken; return;
+        }
         if (now < _dropSettleAt) return;
         _dropSamples.Enqueue((now, dropped));
         while (now - _dropSamples.Peek().Tick > StutterWindowMs) _dropSamples.Dequeue();
         var first = _dropSamples.Peek();
         if (now - first.Tick < StutterWindowMs - 2000 || dropped - first.Dropped < StutterDrops) return;
-        // Distribuiti su piu' secondi: un singolo inceppamento (disco, altra app) non fa cambiare livello.
-        var samples = _dropSamples.ToArray();
-        if (auto && samples.Zip(samples.Skip(1), (a, b) => b.Dropped > a.Dropped).Count(x => x) < 5) return;
-        if (auto && LowerAutoPreset()) { _dropSamples.Clear(); return; }
-        if (MacSettings.Get("madvr-stutter-ask", "1") != "1") return;
+        if (auto)
+        {
+            // Con Automatico uno scatto solo (salto, disco, altra app) non basta: le perdite devono durare; poi, se si puo', si scende.
+            var spread = _dropSamples.ToArray();
+            if (spread.Zip(spread.Skip(1), (a, b) => b.Dropped > a.Dropped).Count(x => x) < 5) return;
+            if (LowerAutoPreset()) { _dropSamples.Clear(); return; }
+        }
         _stutterWarned = _stutterPrompt = true;
         _dropSamples.Clear();
         Console.Error.WriteLine($"[motore] madVR perde fotogrammi: {dropped - first.Dropped} in {(now - first.Tick) / 1000.0:0.#} s");
