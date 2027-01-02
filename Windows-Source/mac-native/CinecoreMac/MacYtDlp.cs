@@ -32,12 +32,12 @@ internal static class MacYtDlp
 
     public static string UserPath => Path.Combine(
         global::CinecorePlayer2025.Utilities.AppDataPaths.Get(Environment.SpecialFolder.LocalApplicationData),
-        "CinecorePlayer2025", "components", "yt-dlp", "yt-dlp");
+        "CinecorePlayer2025", "components", "yt-dlp", OperatingSystem.IsWindows() ? "yt-dlp.exe" : "yt-dlp");
 
     public static string BundlePath => Path.Combine(AppContext.BaseDirectory, "yt-dlp");
 
 #if CINECORE_WINDOWS
-    public static string? Find() => new[] { UserPath + ".exe", BundlePath + ".exe", WinNative.ThirdParty("yt-dlp", "yt-dlp.exe") ?? "" }.FirstOrDefault(File.Exists);
+    public static string? Find() => new[] { UserPath, BundlePath + ".exe", WinNative.ThirdParty("yt-dlp", "yt-dlp.exe") ?? "" }.FirstOrDefault(File.Exists);
 #else
     public static string? Find() => new[] { UserPath, BundlePath, "/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp" }.FirstOrDefault(File.Exists);
 #endif
@@ -56,7 +56,7 @@ internal static class MacYtDlp
     public const string MissingMessage = "yt-dlp non disponibile: controlla la connessione a internet";
 
     public static string Origin(string? path) =>
-        path == null ? "non trovato" : path == UserPath ? "aggiornato da Cinecore" : path == BundlePath ? "nel pacchetto dell'app" : "Homebrew";
+        path == null ? "non trovato" : path == UserPath ? "aggiornato da Cinecore" : path == BundlePath ? "nel pacchetto dell'app" : OperatingSystem.IsWindows() ? "incluso nell'app" : "Homebrew";
 
     private static HttpClient CreateClient()
     {
@@ -124,7 +124,7 @@ internal static class MacYtDlp
         try
         {
             var latest = await LatestAsync(ct).ConfigureAwait(false);
-            if (latest == null) return (installed, null, "versione per Mac non trovata");
+            if (latest == null) return (installed, null, "versione non trovata");
             if (installed != null && Compare(latest.Version, installed) <= 0) return (installed, latest.Version, null);
             string folder = Path.GetDirectoryName(UserPath)!;
             Directory.CreateDirectory(folder);
@@ -144,9 +144,11 @@ internal static class MacYtDlp
             string sha;
             await using (var check = File.OpenRead(temp)) sha = Convert.ToHexString(await SHA256.HashDataAsync(check, ct).ConfigureAwait(false)).ToLowerInvariant();
             if (sha != latest.Sha256 || new FileInfo(temp).Length != latest.Size) { File.Delete(temp); return (installed, latest.Version, "impronta diversa: scartato"); }
-            File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            // Su Windows i permessi Unix non esistono e la chiamata fa errore: l'aggiornamento si fermava sempre qui.
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
             if (Version(temp) is not { } fresh) { File.Delete(temp); return (installed, latest.Version, "il file scaricato non parte"); }
             File.Move(temp, UserPath, overwrite: true);
+            if (OperatingSystem.IsWindows()) File.Delete(Path.ChangeExtension(UserPath, ".download")); // resto dei tentativi falliti prima della correzione
             Console.Error.WriteLine($"[componenti] yt-dlp aggiornato: {installed ?? "-"} -> {fresh}");
             return (fresh, latest.Version, null);
         }
