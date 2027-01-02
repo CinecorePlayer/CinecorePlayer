@@ -164,7 +164,11 @@ Each engine has its own settings pages inside Cinecore (madVR, including *Perfor
 <td width="50%" align="center"><img src="Screenshots/youtube.webp" alt="YouTube inside the player, with trailers and quality selection"><br><sub>YouTube inside the player, with trailers and quality selection</sub></td>
 </tr>
 <tr>
-<td colspan="2" align="center"><img src="Screenshots/hdr-analyzer.webp" alt="HDR analysis: live waveform of a Dolby Vision / HDR10 4K film, with peak, average, black level and dynamic range"><br><sub>HDR analysis: live waveform of a Dolby Vision / HDR10 4K film, with peak, average, black level and dynamic range</sub></td>
+<td width="50%" align="center"><img src="Screenshots/hdr-analyzer.webp" alt="HDR analysis: live waveform of a Dolby Vision / HDR10 4K film, all values in one row"><br><sub>HDR analysis: live waveform of a Dolby Vision / HDR10 4K film, all values in one row</sub></td>
+<td width="50%" align="center"><img src="Screenshots/hdr-rgb.webp" alt="HDR analysis: the three RGB channels over the whole film"><br><sub>HDR analysis: the three RGB channels over the whole film</sub></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="Screenshots/audio-sync.webp" alt="Audio sync: the two tracks as waves; drag one or let Cinecore find the delay"><br><sub>Audio sync: the two tracks as waves; drag one or let Cinecore find the delay</sub></td>
 </tr>
 </table>
 
@@ -199,6 +203,9 @@ The **Cinecore Audio Engine**: FFmpeg decoding, double-precision DSP, output thr
 <tr>
 <td width="50%" align="center"><img src="Screenshots/audio-engine.webp" alt="Cinecore Audio Engine settings: exclusive output, bit perfect and the 10-band equalizer"><br><sub>Cinecore Audio Engine settings: exclusive output, bit perfect and the 10-band equalizer</sub></td>
 <td width="50%" align="center"><img src="Screenshots/music-meters.webp" alt="Full-screen track view with the live spectrum and loudness meters (LUFS, true peak, PLR)"><br><sub>Full-screen track view with the live spectrum and loudness meters (LUFS, true peak, PLR)</sub></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="Screenshots/mix-editor.webp" alt="Mix editor: two songs, one transition"><br><sub>Mix editor: two songs, one transition</sub></td>
 </tr>
 </table>
 
@@ -240,8 +247,8 @@ The **Cinecore Audio Engine**: FFmpeg decoding, double-precision DSP, output thr
 - **Home automations:** HTTP (GET/POST) or MQTT on start, pause, resume, stop and end credits (e.g. Home Assistant). Events follow the session, so lights don't flicker between songs
 
 <p align="center">
-  <img src="Screenshots/remote.webp" alt="The phone remote: D-pad, playback, tracks and volume — no app to install" width="280"><br>
-  <sub>The phone remote: D-pad, playback, tracks and volume — no app to install</sub>
+  <img src="Screenshots/remote.webp" alt="The phone remote: controls, library with Resume, and computer status"><br>
+  <sub>The phone remote: controls, library with Resume, and computer status. No app to install</sub>
 </p>
 
 ### 🖼️ Photos
@@ -249,8 +256,10 @@ The **Cinecore Audio Engine**: FFmpeg decoding, double-precision DSP, output thr
 Viewer with filmstrip, zoom, rotation, mirror, favourites, Info panel (camera, exposure, place in Maps) and slideshow; editor with adjustments, filters, crop and drawing — it always saves a copy, never changes the original. Share, copy, open with, print, set as desktop picture, move to Trash / Recycle Bin.
 
 <p align="center">
-  <img src="Screenshots/photos.webp" alt="Photo viewer with the filmstrip and glass controls"><br>
-  <sub>Photo viewer with the filmstrip and glass controls</sub>
+  <img src="Screenshots/photos.webp" alt="Photo viewer with histogram, information and filmstrip"><br>
+  <sub>Photo viewer with histogram, information and filmstrip</sub><br><br>
+  <img src="Screenshots/photo-edit.webp" alt="Photo editor: 12 drawing tools with thickness, opacity and colour"><br>
+  <sub>Photo editor: 12 drawing tools with thickness, opacity and colour</sub>
 </p>
 
 ### 🧩 System integration
