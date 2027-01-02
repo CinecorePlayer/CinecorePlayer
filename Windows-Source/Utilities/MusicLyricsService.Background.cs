@@ -208,6 +208,14 @@ namespace CinecorePlayer2025.Utilities
         // Un testo non trovato o un errore si ritentano dopo una settimana durante il normale
         // lavoro in background e all'ingresso in Musica; solo la scansione e' esplicita.
         private static readonly TimeSpan RetryInBackground = TimeSpan.FromDays(7);
+
+        /// <summary>Fallito quando il riconoscitore non era ancora installato (MacLyricsSetup): ora si puo' riprovare subito.</summary>
+        private static bool FailedBeforeRecognizer(StoredLyrics stored)
+        {
+            if (stored is not { State: "failed", Result: { IsSynced: false } }) return false;
+            string python = System.IO.Path.Combine(global::CinecorePlayer2025.Utilities.AppDataPaths.Get(Environment.SpecialFolder.ApplicationData), "CinecorePlayer2025", "lyrics-python");
+            return Directory.Exists(python) && stored.UpdatedUtc < Directory.GetCreationTimeUtc(python);
+        }
         private static readonly TimeSpan BackgroundStartupGrace = TimeSpan.FromSeconds(45);
         private static readonly TimeSpan BackgroundLookupSpacing = TimeSpan.FromMilliseconds(1500);
         private readonly DateTime _serviceStartedUtc = DateTime.UtcNow;
@@ -314,7 +322,7 @@ namespace CinecorePlayer2025.Utilities
                 if (stored?.Result?.IsSynced == true) continue;
                 if (IsFinalRejection(stored?.Result)) continue;
                 if (!retryFailed && stored?.State is ("failed" or "unavailable") &&
-                    DateTime.UtcNow - stored.UpdatedUtc < RetryInBackground) continue;
+                    DateTime.UtcNow - stored.UpdatedUtc < RetryInBackground && !FailedBeforeRecognizer(stored)) continue;
                 string key = MediaIdentity(path);
                 if (stored?.State is "queued" or "running" && _backgroundSyncJobs.ContainsKey(key)) continue;
                 if (!_libraryQueued.TryAdd(path, 0)) continue;

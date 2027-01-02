@@ -138,6 +138,9 @@
     <Content Include="..\..\Assets\Icons.Lucide\*.svg" Link="Assets\Icons.Lucide\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\Assets\Icons.Custom\*.svg" Link="Assets\Icons.Custom\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\Assets\hud_icons_new\**\*.svg" Link="Assets\hud_icons_new\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Sincronizzazione dei testi: lo script e i pacchetti che l'app scarica a richiesta (MacLyricsSetup). -->
+    <Content Include="..\..\LyricsSynchronization\music_lyrics_backend.py" Link="LyricsSynchronization\music_lyrics_backend.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\LyricsSynchronization\requirements-win-x64.txt" Link="LyricsSynchronization\requirements-win-x64.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\Assets\remote-icon.png" Link="Assets\remote-icon.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\Assets\Network\*.jpg" Link="Assets\Network\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(ShellAssetsDir)*.ico;$(ShellAssetsDir)*.dll" Link="Assets\Shell\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

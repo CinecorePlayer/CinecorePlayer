@@ -36,6 +36,7 @@
 
 ### 🆕 New on Windows: Beta 4.3 (hotfix)
 
+- **Lyrics in time with the music** with one click: no Python setup by hand (about 600 MB, downloaded only if you ask).
 - **Info panel** redesigned: shorter, with tabs and the video bitrate of the last two minutes. Video and audio bitrates are now read without gaps, so they no longer jump.
 - **Live HDR/SDR analysis** keeps 24 measurements per second on the test PC, with values that stay in place and a colour diagram for the whole film.
 - **madVR *Automatic* preset** now measures your own graphics card and adjusts from the films you watch.
@@ -132,7 +133,7 @@ Download `CinecorePlayer2026-Mac-0.1.4-arm64.dmg` from the release tagged `beta-
 | Disk | — | About 0.5 GB, plus 0.6 GB for the madVR / MPC-VR engine |
 | Metadata | Your own free TMDb key | Your own free TMDb key |
 | Protected Blu-rays | MakeMKV or your own `KEYDB.cfg` | MakeMKV or your own `KEYDB.cfg` |
-| Lyrics sync (optional) | Python + faster-whisper | One click: Python, faster-whisper and model are downloaded by the app |
+| Lyrics sync (optional) | One click: Python, faster-whisper and model are downloaded by the app | One click: Python, faster-whisper and model are downloaded by the app |
 
 Advanced video features depend on the renderer, the GPU and the display.
 
@@ -205,7 +206,7 @@ The **Cinecore Audio Engine**: FFmpeg decoding, double-precision DSP, output thr
 - **Automix:** beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch, then eased back. A **Crossfade only** style, and no club effects (echo, tape stop) on soundtracks, piano and music that isn't for dancing. *Sort queue for mix* by tempo, key and energy. **On macOS (0.1.2)** half and double tempo are mixed in time, and when a tempo mix isn't safe it loops, overlaps softly or crossfades instead of cutting
 - **Manual mix editor:** both waveforms with beat markers, cue points, tempo and effects; **draw the volume, filter and effect curves by hand**; the incoming track follows the outgoing tempo so beats stay locked. A saved transition is reused every time those two tracks play in that order. **On macOS (0.1.2)** it shows the real Automix plan and explains every choice, with undo and redo
 - **Radio:** when the queue ends, it continues with similar tracks from *your* library — offline, no external service
-- **Lyrics:** LRCLIB, Genius, lyrics.ovh; unsynced lyrics aligned to the vocals with faster-whisper (**on macOS** the app installs it with one click, about 600 MB). If Genius asks for a check, *Tools › Genius: verify connection…* opens a window for it, and it stays valid across restarts
+- **Lyrics:** LRCLIB, Genius, lyrics.ovh; unsynced lyrics aligned to the vocals with faster-whisper (the app installs what it needs with one click, about 600 MB). If Genius asks for a check, *Tools › Genius: verify connection…* opens a window for it, and it stays valid across restarts
 - **Library:** rotating artist banner, Continue listening, artist photos and covers (Spotify, TIDAL, Deezer), `.wpl` playlists, audio CDs via MusicBrainz
 - **Meters:** spectrum, spectrogram, waveform, LUFS, stereo, levels and VU with PEAK/CLIP; true peak measured over the whole track, with steadier readouts. On macOS also dynamics, goniometer and phase correlation
 - Full-screen track view, editable queue with history and drag to reorder, **mini player** with artwork, controls and queue (on real glass on the Mac), Last.fm and ListenBrainz scrobbling (queued offline)
@@ -353,7 +354,7 @@ Same interface; these are the main differences. Smaller ones are marked in [`fea
 - Automix and audio alignment are new and can miss on difficult tracks; receiver control verified on a Marantz only
 - Jellyfin tested with 10.11, Emby with 4.10; DLNA depends on the server
 - Subtitles, ratings, metadata and lyrics depend on third-party services
-- Lyrics sync on Windows needs Python with faster-whisper installed separately (the Mac app installs it itself)
+- Lyrics sync needs a separate download of about 600 MB, started from the app
 
 **Windows**
 - Blu-ray: BD-J (Java) menus are not supported. Menus, AACS and UHD were checked with test discs, not with commercial ones

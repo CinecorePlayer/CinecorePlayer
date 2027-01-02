@@ -36,6 +36,7 @@
 
 ### 🆕 New on Windows: Beta 4.3 (hotfix)
 
+- **Lyrics in time with the music** with one click: no Python setup by hand (about 600 MB, downloaded only if you ask).
 - **Info panel** redesigned: shorter, with tabs and the video bitrate of the last two minutes. Video and audio bitrates are now read without gaps, so they no longer jump.
 - **Live HDR/SDR analysis** keeps 24 measurements per second on the test PC, with values that stay in place and a colour diagram for the whole film.
 - **madVR *Automatic* preset** now measures your own graphics card and adjusts from the films you watch.
@@ -124,7 +125,7 @@ Download `CinecorePlayer2026-Mac-0.1.3-arm64.dmg` from the release tagged `beta-
 | Disk | — | About 0.5 GB, plus 0.6 GB for the madVR / MPC-VR engine |
 | Metadata | Your own free TMDb key | Your own free TMDb key |
 | Protected Blu-rays | MakeMKV or your own `KEYDB.cfg` | MakeMKV or your own `KEYDB.cfg` |
-| Lyrics sync (optional) | Python + faster-whisper | Python + faster-whisper |
+| Lyrics sync (optional) | One click: Python, faster-whisper and model are downloaded by the app | One click: Python, faster-whisper and model are downloaded by the app |
 
 Advanced video features depend on the renderer, the GPU and the display.
 
@@ -343,7 +344,7 @@ Same interface; these are the main differences. Smaller ones are marked in [`fea
 - Automix and audio alignment are new and can miss on difficult tracks; receiver control verified on a Marantz only
 - Jellyfin tested with 10.11, Emby with 4.10; DLNA depends on the server
 - Subtitles, ratings, metadata and lyrics depend on third-party services
-- Lyrics sync needs Python with faster-whisper installed separately
+- Lyrics sync needs a separate download of about 600 MB, started from the app
 
 **Windows**
 - Blu-ray: BD-J (Java) menus are not supported. Menus, AACS and UHD were checked with test discs, not with commercial ones

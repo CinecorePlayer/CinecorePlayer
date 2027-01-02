@@ -6,7 +6,10 @@ process boundary: the .NET player remains responsible for cancellation,
 caching, canonical lyrics, fuzzy monotonic alignment, confidence thresholds and
 safe fallback.
 
-Recommended setup:
+The app installs everything by itself on request (`MacLyricsSetup.cs`: standalone
+Python, the packages pinned in `requirements-*.txt`, the `small` model).
+
+Manual setup, for development:
 
 ```powershell
 python -m venv .venv-cinecore-lyrics

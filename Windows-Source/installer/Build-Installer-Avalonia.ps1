@@ -63,7 +63,7 @@ Copy-Item -LiteralPath (Join-Path $avalonia 'THIRD-PARTY-CREDITS.md') -Destinati
 $assembly = ($projectXml.Project.PropertyGroup | ForEach-Object { $_.AssemblyName } | Where-Object { $_ } | Select-Object -First 1)
 if (-not $assembly) { throw 'AssemblyName mancante nel progetto.' }
 $appExe = $assembly + '.exe'
-foreach ($need in @($appExe, 'cinecore.ico', 'third-parties\installers\LAVFilters-0.80.exe', 'third-parties\mpv\x86_64\libmpv-2.dll', 'IntroOutroDetector\IntroOutroDetector.exe')) {
+foreach ($need in @($appExe, 'cinecore.ico', 'third-parties\installers\LAVFilters-0.80.exe', 'third-parties\mpv\x86_64\libmpv-2.dll', 'IntroOutroDetector\IntroOutroDetector.exe', 'LyricsSynchronization\music_lyrics_backend.py', 'LyricsSynchronization\requirements-win-x64.txt')) {
     if (-not (Test-Path (Join-Path $payload $need))) { throw "Manca nel payload: $need" }
 }
 

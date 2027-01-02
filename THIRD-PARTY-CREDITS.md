@@ -51,7 +51,7 @@ Offered at the end of setup, selectable one by one, and launched only with the u
 |---|---|
 | Microsoft Edge WebView2 Runtime | Evergreen; setup downloads Microsoft's bootstrapper only if it is missing and the user agrees. [Distribution](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution) |
 | MakeMKV | GuinpinSoft inc. If the user has installed it, Cinecore uses its `libmmbd64.dll` in place. |
-| Python + faster-whisper | Optional, installed by the user for lyrics sync. |
+| Python + faster-whisper | Optional, for lyrics sync. Not included: on request the app downloads Python ([python-build-standalone](https://github.com/astral-sh/python-build-standalone)), faster-whisper and its packages (PyPI) and the Whisper "small" model (Hugging Face). On Windows also the Microsoft Visual C++ runtime. |
 
 The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php) (Jordan Russell and Martijn Laan; Inno Setup License).
 

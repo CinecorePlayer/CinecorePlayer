@@ -241,6 +241,8 @@ public sealed partial class MainWindow
                             Console.Error.WriteLine($"[qa] volume {_volume:0.00} amplificazione +{_volumeBoostDb} dB motore={Engine} audio nativo={_video.NativeAudioState}");
                             break;
                         case "engine-install": MacEngine.StartInstall(); break;
+                        case "lyrics-setup": Console.Error.WriteLine("[qa] testi " + _library.TestLyricsPrompt(argument)); break;
+                        case "lyrics-install": MacLyricsSetup.Start(); break;
                         case "engine-state": Console.Error.WriteLine($"[qa] motore dev={MacEngine.Dev} installato={MacEngine.Installed} versione={MacEngine.InstalledVersion ?? "-"} occupato={MacEngine.Busy} stato={MacEngine.Status} wine={VideoHostClient.WineAvailable} host={MacEngine.VideoHostExe}"); break;
                         case "storage": Console.Error.WriteLine("[qa] montaggi: " + MacStorage.Describe() + " | lento(" + argument + ")=" + MacStorage.IsSlowMount(argument)); break;
                         case "eq-drag": Console.Error.WriteLine("[qa] eq " + _settings.TestEqDrag(argument)); break;

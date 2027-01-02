@@ -610,6 +610,9 @@ internal sealed partial class LibraryView
             {
                 var result = await LyricsService.FindForMediaAsync(track.Path, cts.Token, provider => Apply(provider), synced => Apply(synced));
                 Apply(result);
+                // Testo trovato ma senza tempi: se manca il componente che li ricava dalla voce, lo si propone.
+                if (result is { IsSynced: false } && !string.IsNullOrWhiteSpace(result.Text))
+                    Dispatcher.UIThread.Post(() => { if (!cts.IsCancellationRequested && _lyricsFor == key) OfferLyricsSetup(); });
             }
             catch (Exception ex) { Console.Error.WriteLine("testi: " + ex.Message); Apply(null); }
         });

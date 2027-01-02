@@ -270,6 +270,11 @@ namespace CinecorePlayer2025.Utilities
                 return File.Exists(configured) ? Path.GetFullPath(configured) : FindOnPath(configured);
 
             // macOS: l'ambiente dei testi in Application Support (lyrics-python, Python 3.12 + faster-whisper).
+            if (OperatingSystem.IsWindows())
+            {
+                string windows = Path.Combine(global::CinecorePlayer2025.Utilities.AppDataPaths.Get(Environment.SpecialFolder.ApplicationData), "CinecorePlayer2025", "lyrics-python", "python.exe");
+                if (File.Exists(windows)) return windows;
+            }
             if (OperatingSystem.IsMacOS())
             {
                 string mac = Path.Combine(global::CinecorePlayer2025.Utilities.AppDataPaths.Get(Environment.SpecialFolder.ApplicationData), "CinecorePlayer2025", "lyrics-python", "bin", "python");

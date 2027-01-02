@@ -92,7 +92,7 @@ namespace CinecorePlayer2025.Utilities
                 if (stored?.Result is LyricsResult saved)
                 {
                     if (!saved.IsSynced && !IsFinalRejection(saved) &&
-                        (stored.State is "queued" or "running" || DateTime.UtcNow - stored.UpdatedUtc > RetryInBackground))
+                        (stored.State is "queued" or "running" || DateTime.UtcNow - stored.UpdatedUtc > RetryInBackground || FailedBeforeRecognizer(stored)))
                     {
                         try { onProviderResult?.Invoke(saved); } catch { }
                         QueueBackgroundSynchronization(MediaIdentity(mediaPath), mediaPath, null, saved, onSynchronizationResult);

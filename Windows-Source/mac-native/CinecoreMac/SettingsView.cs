@@ -255,6 +255,14 @@ internal sealed partial class SettingsView : Control
 
     private double _contentRight;
 
+    private bool _lyricsStatusHooked;
+    private void HookLyricsStatus()
+    {
+        if (_lyricsStatusHooked) return;
+        _lyricsStatusHooked = true;
+        MacLyricsSetup.Changed += () => Dispatcher.UIThread.Post(() => { if (IsVisible) InvalidateVisual(); });
+    }
+
     /// <summary>Le schede non ancora portate su Mac: come il riquadro d'attesa delle pagine dei componenti.</summary>
     private void DrawPlaceholder(DrawingContext ctx, Rect body)
     {
@@ -527,6 +535,13 @@ internal sealed partial class SettingsView : Control
         if (MacEngine.Busy) DeviceButton(ctx, engine, "Annulla", "engine-cancel");
         else if (MacEngine.CanInstall) DeviceButton(ctx, engine, MacEngine.Installed ? "Aggiorna" : "Scarica", "engine-install");
 #endif
+        // Testi sincronizzati sulla voce: Python, faster-whisper e modello si scaricano a richiesta.
+        HookLyricsStatus();
+        bool lyricsReady = MacLyricsSetup.Installed;
+        var lyrics = Row("Sincronizzazione dei testi", MacLyricsSetup.Busy ? L10n.T(MacLyricsSetup.Stage) + "  " + MacLyricsSetup.Percent + "%"
+            : MacLyricsSetup.Error.Length > 0 ? MacLyricsSetup.Error : lyricsReady ? "Installata." : "Mette a tempo sulla voce i testi che non ce l'hanno. Circa 600 MB da scaricare.");
+        if (MacLyricsSetup.Busy) DeviceButton(ctx, lyrics, "Annulla", "lyrics-cancel");
+        else if (!lyricsReady) DeviceButton(ctx, lyrics, "Installa", "lyrics-install");
         y += 12;
 
         Section("Metadati");

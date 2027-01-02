@@ -2491,3 +2491,15 @@ Segnale al renderer	Signal to renderer	Señal al renderer
 Minimo e massimo	Lowest and highest	Mínimo y máximo
 Bitrate video · ultimi {0}	Video bitrate · last {0}	Bitrate de vídeo · últimos {0}
 Bitrate video	Video bitrate	Bitrate de vídeo
+Sincronizzazione dei testi	Lyrics synchronization	Sincronización de letras
+Installata.	Installed.	Instalada.
+Mette a tempo sulla voce i testi che non ce l'hanno. Circa 600 MB da scaricare.	Times lyrics that have no timing to the vocals. About 600 MB to download.	Ajusta a la voz las letras sin tiempos. Unos 600 MB de descarga.
+Testi a tempo di musica	Lyrics in time with the music	Letras al ritmo de la música
+Per sincronizzare questo testo sulla voce serve un componente da scaricare una volta sola (circa 600 MB).	Syncing these lyrics to the vocals needs a component, downloaded only once (about 600 MB).	Para sincronizar esta letra con la voz hace falta un componente que se descarga una sola vez (unos 600 MB).
+Installa	Install	Instalar
+Non ora	Not now	Ahora no
+Continua in sottofondo	Continue in the background	Continuar en segundo plano
+Scarico Python…	Downloading Python…	Descargando Python…
+Installo i componenti…	Installing components…	Instalando componentes…
+Scarico il modello vocale…	Downloading the speech model…	Descargando el modelo de voz…
+Installazione non riuscita: controlla la connessione e lo spazio libero.	Installation failed: check your connection and free space.	La instalación ha fallado: comprueba la conexión y el espacio libre.

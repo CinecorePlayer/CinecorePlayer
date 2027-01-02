@@ -422,6 +422,8 @@ public sealed partial class MainWindow : Window
                 case "update-components": _components.Open(); break;
                 case "engine-install": MacEngine.StartInstall(); break;
                 case "engine-cancel": MacEngine.Cancel(); break;
+                case "lyrics-install": MacLyricsSetup.Start(); break;
+                case "lyrics-cancel": MacLyricsSetup.Cancel(); break;
             }
         };
         _wled.Closed += () => { if (_settings.IsOpen) _settings.Focus(); else if (_library.IsVisible) _library.Focus(); else _hud.Focus(); };
