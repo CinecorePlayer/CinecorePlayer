@@ -72,7 +72,7 @@
 - [Download](#-download)
 - [Requirements](#-requirements)
 - [Features](#-features)
-  - [Video](#-video) · [Audio & subtitles](#-audio--subtitles) · [Music](#-music) · [Library & network](#-library--network) · [Remote & home cinema](#-remote--home-cinema) · [Photos](#-photos) · [System integration](#-system-integration)
+  - [Video](#-video) · [Audio & subtitles](#-audio--subtitles) · [Music](#-music) · [Library & network](#-library--network) · [Remote & home cinema](#-remote--home-cinema) · [Photos](#-photos) · [System integration](#-system-integration) · [On the Mac](#-on-the-mac)
 - [Windows vs macOS](#-windows-vs-macos)
 - [Known limitations](#-known-limitations)
 - [Privacy & keys](#-privacy--keys)
@@ -277,6 +277,35 @@ Viewer with filmstrip, zoom, rotation, mirror, favourites, Info panel (camera, e
   <img src="../Screenshots/settings.webp" alt="Settings: player, video engines and components in one place"><br>
   <sub>Settings: player, video engines and components in one place</sub>
 </p>
+
+### 🍎 On the Mac
+
+<p align="center">
+  <img src="../Screenshots/mac-home.webp" alt="Home on macOS"><br>
+  <sub>Home on macOS: the same interface, with the library on the Mac</sub>
+</p>
+
+<table>
+<tr>
+<td width="50%" align="center"><img src="../Screenshots/mac-player.webp" alt="A film playing with mpv, with the player controls"><br><sub>A film playing with mpv, with the player controls</sub></td>
+<td width="50%" align="center"><img src="../Screenshots/mac-spotlight.webp" alt="Spotlight: full-screen discovery view"><br><sub>Spotlight: full-screen discovery view</sub></td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="../Screenshots/mac-movies.webp" alt="Movies: the poster grid"><br><sub>Movies: the poster grid</sub></td>
+<td width="50%" align="center"><img src="../Screenshots/mac-title-page.webp" alt="Title page: plot, director, cast and recommendations"><br><sub>Title page: plot, director, cast and recommendations</sub></td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="../Screenshots/mac-music.webp" alt="Music home: artist banner, Continue listening and albums"><br><sub>Music home: artist banner, Continue listening and albums</sub></td>
+<td width="50%" align="center"><img src="../Screenshots/mac-album.webp" alt="Album page with track list and suggestions"><br><sub>Album page with track list and suggestions</sub></td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="../Screenshots/mac-lyrics.webp" alt="Full-screen track view with synced lyrics"><br><sub>Full-screen track view with synced lyrics</sub></td>
+<td width="50%" align="center"><img src="../Screenshots/mac-music-meters.webp" alt="Full-screen track view with the live spectrum and loudness meters"><br><sub>Full-screen track view with the live spectrum and loudness meters</sub></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="../Screenshots/mac-settings.webp" alt="Settings on macOS: startup, library and playback"><br><sub>Settings on macOS: startup, library and playback</sub></td>
+</tr>
+</table>
 
 ---
 
