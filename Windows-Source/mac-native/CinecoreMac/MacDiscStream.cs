@@ -111,6 +111,14 @@ internal static class MacDiscStream
                 { nav.Serve(context, gen); return; }
                 response.StatusCode = 404; return;
             }
+            // Menu dei Blu-ray (MacBlurayNav): /bdnav/<gettone>/<generazione>.ts.
+            if (requested.StartsWith("/bdnav/", StringComparison.Ordinal))
+            {
+                var parts = requested.Split('/', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length == 3 && MacBlurayNav.ByToken(parts[1]) is { } bdNav && int.TryParse(Path.GetFileNameWithoutExtension(parts[2]), out int bdGen))
+                { bdNav.Serve(context, bdGen); return; }
+                response.StatusCode = 404; return;
+            }
             string token = Path.GetFileNameWithoutExtension(requested);
             DvdTitle? title;
             lock (Titles) Titles.TryGetValue(token, out title);

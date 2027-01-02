@@ -24,6 +24,27 @@ internal sealed record AmplifierDevice(string Name, string Address, AmplifierPro
 }
 internal sealed record AmplifierStatus(string Volume, bool Muted, float Level = 0f);
 
+/// <summary>Un passo verso il volume scelto (funzione pura, provata con un ricevitore finto).</summary>
+internal static class AmplifierGoal
+{
+    /// <summary>
+    /// Valore da mandare, o null se non c'e' niente da mandare. Giu' tutto subito; su al massimo di
+    /// <paramref name="maxRaise"/> e mai oltre il tetto. <paramref name="expected"/> e' l'ultimo livello noto al player:
+    /// se il ricevitore e' piu' basso, qualcuno lo ha abbassato (telecomando, manopola) e non si rialza contro di lui.
+    /// </summary>
+    public static float? Next(float goal, float now, float? expected, float maxRaise, float ceiling, out bool lowered)
+    {
+        lowered = false;
+        float v = goal;
+        if (v > now)
+        {
+            if (expected is float known && now < known - 0.004f) { lowered = true; return null; }
+            v = Math.Min(v, Math.Min(now + maxRaise, Math.Max(now, ceiling)));
+        }
+        return Math.Abs(v - now) < 0.003f ? null : v;
+    }
+}
+
 // All commands address the main zone. No automatic power/input changes; the only automatic
 // volume change is the per-film level (PlayerForm.FilmVolume), which can only lower it.
 // Network control is independent of the PCM mixer, including during passthrough.
@@ -164,11 +185,80 @@ internal sealed class AmplifierControl : IDisposable
         payload.CopyTo(packet, 16);
         return packet;
     }
+    // Connessione tenuta aperta: Denon/Marantz accettano una sola sessione telnet e, chiusa la precedente, la nuova
+    // si apre dopo ~520 ms (misurato sul Marantz SR7010 il 25/12/2026: 17 ms la prima, poi 516-524 ms ognuna). Con una
+    // connessione per giro ogni passo di volume aspettava mezzo secondo prima di partire. Chiusa dopo 20 s senza comandi.
+    private TcpClient? _tcp;
+    private NetworkStream? _tcpStream;
+    private Timer? _tcpIdle;
+
+    private void CloseTcp()
+    {
+        try { _tcpStream?.Dispose(); } catch { }
+        try { _tcp?.Dispose(); } catch { }
+        _tcpStream = null; _tcp = null;
+    }
+
+    private async Task<NetworkStream> TcpStreamAsync(CancellationToken token)
+    {
+        if (_tcp is { Connected: true } open && _tcpStream != null)
+        {
+            // Chiusa dall'altra parte: leggibile con zero byte disponibili.
+            bool closed;
+            try { closed = open.Client.Poll(0, SelectMode.SelectRead) && open.Client.Available == 0; } catch { closed = true; }
+            if (!closed)
+            {
+                // Messaggi spontanei del ricevitore arrivati nel frattempo (volume dal suo telecomando, ingresso...).
+                var junk = new byte[1024];
+                while (open.Client.Available > 0 && await _tcpStream.ReadAsync(junk, token).ConfigureAwait(false) > 0) { }
+                return _tcpStream;
+            }
+        }
+        CloseTcp();
+        var client = new TcpClient { NoDelay = true };
+        try { await client.ConnectAsync(_device.Address, Port, token).ConfigureAwait(false); }
+        catch { client.Dispose(); throw; }
+        _tcp = client; _tcpStream = client.GetStream();
+        return _tcpStream;
+    }
+
+    private void TouchTcpIdle()
+    {
+        _tcpIdle ??= new Timer(_ =>
+        {
+            if (!_gate.Wait(0)) { try { _tcpIdle?.Change(TimeSpan.FromSeconds(5), Timeout.InfiniteTimeSpan); } catch { } return; }
+            try { CloseTcp(); } finally { _gate.Release(); }
+        });
+        _tcpIdle.Change(TimeSpan.FromSeconds(20), Timeout.InfiniteTimeSpan);
+    }
+
     private async Task<AmplifierStatus> TcpAsync(int step, bool? mute, CancellationToken token, float? desiredLevel = null, Func<AmplifierStatus, float?>? decide = null)
     {
-        using var client = new TcpClient { NoDelay = true };
-        await client.ConnectAsync(_device.Address, Port, token).ConfigureAwait(false);
-        using var stream = client.GetStream();
+        bool reused = _tcp != null;
+        try
+        {
+            AmplifierStatus status;
+            try { status = await TcpSessionAsync(step, mute, token, desiredLevel, decide).ConfigureAwait(false); }
+            catch (Exception ex) when (reused && step == 0 && !token.IsCancellationRequested && ex is (IOException or SocketException))
+            {
+                // Connessione tenuta aperta e caduta nel frattempo: un solo nuovo tentativo, da una connessione pulita.
+                CloseTcp();
+                status = await TcpSessionAsync(step, mute, token, desiredLevel, decide).ConfigureAwait(false);
+            }
+            TouchTcpIdle();
+            return status;
+        }
+        catch
+        {
+            // Risposta a meta' o connessione caduta: il giro dopo riparte da una connessione pulita.
+            CloseTcp();
+            throw;
+        }
+    }
+
+    private async Task<AmplifierStatus> TcpSessionAsync(int step, bool? mute, CancellationToken token, float? desiredLevel, Func<AmplifierStatus, float?>? decide)
+    {
+        var stream = await TcpStreamAsync(token).ConfigureAwait(false);
         bool eiscp = _device.Protocol == AmplifierProtocol.OnkyoIntegraPioneer;
         bool nad = _device.Protocol == AmplifierProtocol.Nad;
         bool anthem = _device.Protocol == AmplifierProtocol.Anthem;
@@ -194,6 +284,8 @@ internal sealed class AmplifierControl : IDisposable
             await Send(nad ? "Main.Volume=" + (-80 + value * 80).ToString("0.0", CultureInfo.InvariantCulture)
                 : anthem ? "Z1VOL" + (-90 + value * 90).ToString("0.0", CultureInfo.InvariantCulture)
                 : eiscp ? "MVL" + ((int)Math.Round(value * 80)).ToString("X2", CultureInfo.InvariantCulture) : "MV" + denon);
+            // Protocollo Denon: almeno 50 ms fra due comandi, altrimenti la domanda che segue puo' andare persa.
+            await Task.Delay(60, token).ConfigureAwait(false);
         }
         if (step != 0)
         {
@@ -424,5 +516,5 @@ internal sealed class AmplifierControl : IDisposable
         token.ThrowIfCancellationRequested();
         return found.OfType<AmplifierDevice>().DistinctBy(d => d.Address).OrderBy(d => d.Name).ToList();
     }
-    public void Dispose() { _disposed = true; _http.Dispose(); }
+    public void Dispose() { _disposed = true; try { _tcpIdle?.Dispose(); } catch { } CloseTcp(); _http.Dispose(); }
 }

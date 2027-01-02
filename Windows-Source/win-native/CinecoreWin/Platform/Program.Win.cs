@@ -31,7 +31,9 @@ internal static class Program
             if (e.ExceptionObject is Exception error) NativeDiagnostics.Crash(error);
         };
         // Un'istanza sola (le prove con CINECORE_QA_* possono girare accanto a quella dell'utente).
-        bool qa = Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null || Environment.GetEnvironmentVariable("CINECORE_MULTI") == "1";
+        // CINECORE_QA_SINGLE=1: prove dell'apertura da Esplora file a programma gia' aperto (istanza unica anche in prova).
+        bool qa = Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null && Environment.GetEnvironmentVariable("CINECORE_QA_SINGLE") != "1"
+            || Environment.GetEnvironmentVariable("CINECORE_MULTI") == "1";
         Mutex? mutex = null;
         if (!qa)
         {
@@ -39,16 +41,25 @@ internal static class Program
             if (!first) { ForwardAndExit(mutex, args); return 0; }
         }
         StartSessionLog();
-        // Blu-ray protetti: libbluray (dentro libmpv e LAV) apre libaacs.dll per nome, dai percorsi di ricerca.
+        // Blu-ray protetti: libbluray (dentro libmpv e LAV) apre libaacs.dll per nome: la copia
+        // buona sta accanto all'eseguibile (CinecoreWin.csproj), il PATH vale per chi lo guarda.
         try
         {
             if (WinNative.ThirdParty("libaacs") is { } aacs)
                 Environment.SetEnvironmentVariable("PATH", aacs + ";" + Environment.GetEnvironmentVariable("PATH"));
         }
         catch { }
+        CinecorePlayer2025.Audio.WinVoiceDetector.Install();
         if (!qa) ListenForFiles();
+        // [NOI, 2027-01-01] Aperto con un film: il processo di madVR / MPC-VR parte subito, mentre nasce la finestra.
+        if (args.Length > 0 && LibraryStore.IsPlayableVideoPath(args[0]))
+            Task.Run(() =>
+            {
+                try { VideoHostClient.PrepareStandby(Environment.GetEnvironmentVariable("CINECORE_RENDERER") ?? MacSettings.EffectiveRenderer, 0); }
+                catch (Exception ex) { Console.Error.WriteLine("[video] preparazione all'avvio: " + ex.Message); }
+            });
         // Tipi di file e icone come la versione Windows (in sottofondo, solo per CinecorePlayer2026.exe).
-        if (!qa) System.Threading.Tasks.Task.Run(FileAssociations.Register);
+        if (!qa && Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") == null) System.Threading.Tasks.Task.Run(FileAssociations.Register);
         if (Environment.GetEnvironmentVariable("CINECORE_QA_STALL") == "1") WatchUiThread();
         // La libreria si legge mentre Avalonia prepara grafica e finestra (prima era sul thread dell'interfaccia).
         try { LibraryStore.Prewarm(); } catch { }
@@ -68,7 +79,8 @@ internal static class Program
         try
         {
             using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-            client.Connect(3000);
+            client.Connect(15000); // piu' file insieme mentre il primo processo sta ancora partendo
+            AllowSetForegroundWindow(-1); // l'istanza aperta puo' venire davanti
             using var writer = new StreamWriter(client);
             writer.WriteLine(args.Length == 0 ? "" : string.Join("|", args.Select(Path.GetFullPath)));
             writer.Flush();
@@ -89,12 +101,14 @@ internal static class Program
                     using var reader = new StreamReader(server);
                     string line = reader.ReadLine() ?? "";
                     var paths = line.Split('|', StringSplitOptions.RemoveEmptyEntries).ToList();
+                    // Mai toccare il dispatcher prima che lo crei il thread principale, ne' consegnare file a una finestra non pronta.
+                    while (!MainWindow.ReadyForFiles) Thread.Sleep(15);
                     Dispatcher.UIThread.Post(() =>
                     {
                         if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow window }) return;
                         if (window.WindowState == Avalonia.Controls.WindowState.Minimized) window.WindowState = Avalonia.Controls.WindowState.Normal;
                         window.Activate();
-                        if (paths.Count > 0) window.OpenFiles(paths);
+                        if (paths.Count > 0) window.OpenFilesFromShell(paths);
                     });
                 }
                 catch { Thread.Sleep(500); }
@@ -156,6 +170,8 @@ internal static class Program
     }
 
     [System.Runtime.InteropServices.DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")] private static extern uint TimeBeginPeriod(uint period);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);
 
     public static AppBuilder BuildAvaloniaApp() =>
         AppBuilder.Configure<App>().UsePlatformDetect()

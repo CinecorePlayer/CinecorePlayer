@@ -69,7 +69,7 @@ internal sealed partial class SettingsView : Control
         Focusable = true;
         ClipToBounds = true;
         IsVisible = false;
-        _menuTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => StepMenu());
+        _menuTimer = new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => StepMenu());
         UiTheme.Changed += InvalidateVisual;
     }
 
@@ -406,6 +406,11 @@ internal sealed partial class SettingsView : Control
         Section("Riproduzione");
         string renderer = MacSettings.Renderer;
         Toggle(Row("Uscita audio", "Audio originale al dispositivo collegato, con tutti i motori. Tiene l’uscita in esclusiva durante il film."), MacSettings.Bitstream, "bitstream", "Bitstream / passthrough", "PCM");
+        string audioLang = AudioTrackPreference.AudioSetting, subLang = AudioTrackPreference.SubtitleSetting;
+        Choice(Row("Audio all’apertura", "La traccia scelta da MPV, madVR e MPC-VR quando apri un film o un disco, se c’è in quella lingua."),
+            audioLang == AudioTrackPreference.AppLanguage ? "Lingua dell’app" : audioLang == AudioTrackPreference.OriginalTrack ? "Originale del disco" : LanguageLabel(audioLang), "audio-track-language");
+        Choice(Row("Sottotitoli all’apertura", "Con una lingua scelta si accendono quando l’audio è in un’altra lingua. Altrimenti solo i forzati."),
+            subLang == AudioTrackPreference.ForcedOnly ? "Solo forzati" : LanguageLabel(subLang), "subtitle-track-language");
         // Uscita HDMI che dichiara solo PCM (adattatori USB-C/HDMI che riscrivono l'EDID del ricevitore): il bitstream
         // passa dentro il PCM, formato per formato, dopo la prova (il ricevitore deve riconoscerlo da solo).
 #if !CINECORE_WINDOWS
@@ -436,6 +441,7 @@ internal sealed partial class SettingsView : Control
         }
 #endif
         Toggle(Row("DVD", "Come un lettore da tavolo: avvertenze, menu del disco e contenuti speciali. Altrimenti si va dritti al film."), MacDvdNav.Enabled, "dvdMenus", "Con i menu", "Dritto al film");
+        Toggle(Row("Blu-ray", "Menu del disco come un lettore da tavolo. I dischi con menu in Java (BD-J) vanno comunque dritti al film."), MacBlurayNav.Enabled, "blurayMenus", "Con i menu", "Dritto al film");
         Toggle(Row("Frequenza dello schermo", "Se lo schermo non è a un multiplo dei fotogrammi del film (24 fps a 60 Hz) passa alla frequenza adatta, e torna com’era alla chiusura."), MacDisplayRate.Enabled, "matchRefresh", "Adatta al film", "Non cambiare");
         Choice(Row("Motore video"), renderer.Equals("Auto", StringComparison.OrdinalIgnoreCase) ? "Automatico" : renderer == "MPCVR" ? "MPCVR" : renderer == "MPV" ? "MPV" : "MADVR", "renderer");
 #if CINECORE_WINDOWS
@@ -452,6 +458,12 @@ internal sealed partial class SettingsView : Control
 #endif
         Choice(Row("Blu-ray protetti", MacDisc.ProtectionStatus()), "KEYDB.cfg…", "disc-protection");
         Choice(Row("Qualità da Jellyfin ed Emby", "Con un limite il server converte il video al volo."), TranscodeLabel(JellyfinBitrate), "jellyfin-quality");
+        if (JellyfinAccount is { } thumbsServer)
+        {
+            LoadThumbLibraries(thumbsServer);
+            Choice(Row("Miniature di Jellyfin", "Anteprime rapide sulla barra dei film del server. Il server elabora di notte tutti i film delle librerie scelte: può lavorare per molte ore e le miniature occupano spazio. Da spente le cancella."),
+                _thumbState switch { ThumbState.Ready => _thumbLibraries.Exists(l => l.On) ? "Attive" : "Disattivate", ThumbState.NotAdmin => "Serve un amministratore", ThumbState.Failed => "Server non raggiungibile", _ => "…" }, "jellyfin-thumbs");
+        }
         y += 12;
 
         if (ImageSizing?.Invoke() is { } sizing)
@@ -988,6 +1000,42 @@ internal sealed partial class SettingsView : Control
     // ------------------------------------------------------------------ dati delle scelte
     private static readonly int[] TranscodeChoices = { 0, 40_000_000, 20_000_000, 10_000_000, 6_000_000, 3_000_000, 1_500_000 };
     // La stessa scelta del client Jellyfin di Windows (jellyfin-quality.txt).
+    private enum ThumbState { Unknown, Ready, NotAdmin, Failed }
+    private ThumbState _thumbState;
+    private List<(string Id, string Name, bool On)> _thumbLibraries = new();
+    private long _thumbLoadedAt;
+    private bool _thumbBusy;
+    private static CinecorePlayer2025.Utilities.JellyfinClient.Account? JellyfinAccount =>
+        CinecorePlayer2025.Utilities.JellyfinClient.Accounts.FirstOrDefault(a => a.Product == CinecorePlayer2025.Utilities.JellyfinClient.Jellyfin);
+
+    /// <summary>Stato vero, letto dal server quando la pagina si disegna (al massimo ogni 30 s).</summary>
+    private void LoadThumbLibraries(CinecorePlayer2025.Utilities.JellyfinClient.Account account)
+    {
+        if (_thumbBusy || _thumbLoadedAt != 0 && Environment.TickCount64 - _thumbLoadedAt < 30000) return;
+        _ = UpdateThumbLibraries(account, null);
+    }
+
+    private void SetThumbLibrary(CinecorePlayer2025.Utilities.JellyfinClient.Account account, string id, bool on)
+    {
+        if (!_thumbBusy) _ = UpdateThumbLibraries(account, ct => CinecorePlayer2025.Utilities.JellyfinClient.SetTrickplayLibraryAsync(account, id, on, ct));
+    }
+
+    private async System.Threading.Tasks.Task UpdateThumbLibraries(CinecorePlayer2025.Utilities.JellyfinClient.Account account, Func<System.Threading.CancellationToken, System.Threading.Tasks.Task>? change)
+    {
+        _thumbBusy = true;
+        try
+        {
+            using var limit = new System.Threading.CancellationTokenSource(8000);
+            if (change != null) await change(limit.Token);
+            var found = await CinecorePlayer2025.Utilities.JellyfinClient.GetTrickplayLibrariesAsync(account, limit.Token);
+            _thumbLibraries = found ?? new();
+            _thumbState = found == null ? ThumbState.NotAdmin : ThumbState.Ready;
+        }
+        catch (Exception ex) { _thumbState = ThumbState.Failed; Console.Error.WriteLine("[jellyfin] miniature: " + ex.GetType().Name); }
+        _thumbLoadedAt = Environment.TickCount64; _thumbBusy = false;
+        InvalidateVisual();
+    }
+
     private static int JellyfinBitrate => CinecorePlayer2025.Utilities.JellyfinClient.TranscodeBitrate;
     private static string TranscodeLabel(int bitrate) =>
         bitrate <= 0 ? "File originale" : (bitrate / 1_000_000.0).ToString("0.#", CultureInfo.InvariantCulture).Replace('.', ',') + " Mbit/s";
@@ -1028,6 +1076,9 @@ internal sealed partial class SettingsView : Control
                 break;
             case "toggle" when hit.Key == "dvdMenus":
                 MacDvdNav.Enabled = !MacDvdNav.Enabled;
+                break;
+            case "toggle" when hit.Key == "blurayMenus":
+                MacBlurayNav.Enabled = !MacBlurayNav.Enabled;
                 break;
             case "toggle" when hit.Key == "matchRefresh":
                 MacDisplayRate.Enabled = !MacDisplayRate.Enabled;
@@ -1233,6 +1284,11 @@ internal sealed partial class SettingsView : Control
                 }))));
                 break;
             }
+            case "jellyfin-thumbs":
+                if (JellyfinAccount is not { } account || _thumbState != ThumbState.Ready || _thumbLibraries.Count == 0) { _thumbLoadedAt = 0; InvalidateVisual(); return; }
+                // Una voce per libreria: la spunta dice se e' accesa, un clic la cambia.
+                ShowChoices(hit.Bounds, _thumbLibraries.Select(l => (l.Name, l.On, (Action)(() => SetThumbLibrary(account, l.Id, !l.On)))));
+                return;
             case "jellyfin-quality":
                 ShowChoices(hit.Bounds, TranscodeChoices.Select(b => (TranscodeLabel(b), b == JellyfinBitrate,
                     (Action)(() => CinecorePlayer2025.Utilities.JellyfinClient.TranscodeBitrate = b))));
@@ -1241,6 +1297,25 @@ internal sealed partial class SettingsView : Control
                 // I nomi delle lingue restano nella loro lingua (non si traducono).
                 ShowChoices(hit.Bounds, L10n.Languages.Select(l => (l.Name, l.Code == L10n.Language, (Action)(() => L10n.Set(l.Code)))));
                 return;
+            case "audio-track-language":
+            {
+                string current = AudioTrackPreference.AudioSetting;
+                ShowChoices(hit.Bounds, new[]
+                    {
+                        ("Lingua dell’app", current == AudioTrackPreference.AppLanguage, (Action)(() => AudioTrackPreference.AudioSetting = AudioTrackPreference.AppLanguage)),
+                        ("Originale del disco", current == AudioTrackPreference.OriginalTrack, (Action)(() => AudioTrackPreference.AudioSetting = AudioTrackPreference.OriginalTrack)),
+                    }.Concat(Languages.Where(l => AudioTrackPreference.Known(l.Code) && l.Code != "pt-br")
+                    .Select(l => (l.Code == "pt-pt" ? "Portoghese" : l.Italian, l.Code == current, (Action)(() => AudioTrackPreference.AudioSetting = l.Code)))));
+                break;
+            }
+            case "subtitle-track-language":
+            {
+                string current = AudioTrackPreference.SubtitleSetting;
+                ShowChoices(hit.Bounds, new[] { ("Solo forzati", current == AudioTrackPreference.ForcedOnly, (Action)(() => AudioTrackPreference.SubtitleSetting = AudioTrackPreference.ForcedOnly)) }
+                    .Concat(Languages.Where(l => AudioTrackPreference.Known(l.Code) && l.Code != "pt-br")
+                    .Select(l => (l.Code == "pt-pt" ? "Portoghese" : l.Italian, l.Code == current, (Action)(() => AudioTrackPreference.SubtitleSetting = l.Code)))));
+                break;
+            }
             case "subtitle-language":
             {
                 string current = MacSettings.SubtitleLanguage is { Length: > 0 } saved ? saved : "it";
@@ -1271,7 +1346,7 @@ internal sealed partial class SettingsView : Control
     private DateTime _menuOpenAt, _menuCloseAt;
     private Action? _menuAfter;
     private int _menuHover = -1, _menuKeyIndex = -1;
-    private readonly DispatcherTimer _menuTimer;
+    private readonly FrameTimer _menuTimer;
     private const double InMs = 190, OutMs = 150, Stagger = 25;
 
     private double PageScale => Math.Clamp(Math.Min(Bounds.Width / 1920, Bounds.Height / 1080), .45, 4);
@@ -1360,8 +1435,8 @@ internal sealed partial class SettingsView : Control
         if (_menuItems == null) return;
         double veil = _menuCloseAt != default ? MenuProgress(0) : Math.Clamp(Since(_menuOpenAt) / InMs, 0, 1);
         veil = 1 - (1 - veil) * (1 - veil);
-        ctx.FillRectangle(Brush(A(UiTheme.Panel, (UiTheme.IsLight ? 200 : 185) * veil)), page);
         int rows = MenuVisibleRows;
+        MenuShade.Draw(ctx, page, veil, themed: true);
         for (int i = (int)_menuScroll; i < Math.Min(_menuItems.Count, _menuScroll + rows); i++)
         {
             double p = MenuProgress(i - (int)_menuScroll);
@@ -1588,6 +1663,8 @@ internal sealed partial class SettingsView : Control
         // Dopo il primo disegno: la posizione delle voci del menu si conosce solo allora.
         if (key is "player" or "components") DispatcherTimer.RunOnce(() => OpenTabMenu(key), TimeSpan.FromMilliseconds(400));
         else if (key is "picker") OpenPicker("accent");
+        else if (key is "jellyfin-thumbs")
+            DispatcherTimer.RunOnce(() => { if (JellyfinAccount is { } account && _thumbLibraries.Count > 0) SetThumbLibrary(account, _thumbLibraries[0].Id, !_thumbLibraries[0].On); }, TimeSpan.FromMilliseconds(300));
         else if (key is "tmdb" or "spotify" or "tidal") DispatcherTimer.RunOnce(() => { ToggleCredentials(key); _scroll = 1e6; InvalidateVisual(); }, TimeSpan.FromMilliseconds(500));
         else if (key.StartsWith("scroll:", StringComparison.Ordinal) && double.TryParse(key[7..], CultureInfo.InvariantCulture, out double y))
             DispatcherTimer.RunOnce(() => { _scroll = Math.Clamp(y, 0, _scrollMax); InvalidateVisual(); }, TimeSpan.FromMilliseconds(300));

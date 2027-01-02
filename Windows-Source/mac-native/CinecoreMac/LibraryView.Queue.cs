@@ -367,16 +367,14 @@ internal sealed partial class LibraryView
                 await Task.Run(() => CinecorePlayer2025.Audio.AutomixAnalyzer.PrepareAsync(track.Path));
             // La coda e' cambiata nel frattempo (altro brano, coda svuotata): non si tocca.
             if (!MusicBarVisible || !ReferenceEquals(_queue[_queueIndex], anchorItem)) return;
-            var profiles = upcoming.ToDictionary(t => t, t => CinecorePlayer2025.Audio.AutomixAnalyzer.TryGet(t.Path));
-            var rhythmic = upcoming.Where(t => profiles[t] is { Bpm: > 0 }).ToList();
-            Console.Error.WriteLine($"[automix] ordine della coda: {upcoming.Count} brani, {profiles.Count(p => p.Value != null)} misurati, {rhythmic.Count} con battito");
-            var ordered = new List<LibraryItem>();
-            var last = anchorItem.IsNetwork ? null : CinecorePlayer2025.Audio.AutomixAnalyzer.TryGet(anchorItem.Path);
-            while (rhythmic.Count > 0)
-            {
-                var best = rhythmic.OrderBy(t => MixDistance(last, profiles[t]!)).First();
-                ordered.Add(best); rhythmic.Remove(best); last = profiles[best];
-            }
+            // [NOI, 2026-11-24] Ordine da DJ: costo di ogni passaggio misurato come lo farebbe l'automix (a tempo, armonia,
+            // livello, carattere) e percorso migliore su tutta la coda; anche i brani senza battito trovano il loro posto.
+            var profiles = upcoming.Select(t => CinecorePlayer2025.Audio.AutomixAnalyzer.TryGet(t.Path)).ToList();
+            var anchorProfile = anchorItem.IsNetwork ? null : CinecorePlayer2025.Audio.AutomixAnalyzer.TryGet(anchorItem.Path);
+            var prefs = CinecorePlayer2025.Audio.AutomixPreferences.From(CinecorePlayer2025.Audio.CinecoreAudioSettings.Current);
+            var order = await Task.Run(() => CinecorePlayer2025.Audio.AutomixPlanner.OrderForMixing(anchorProfile, profiles, prefs, m => Console.Error.WriteLine(m)));
+            if (!MusicBarVisible || !ReferenceEquals(_queue[_queueIndex], anchorItem)) return;
+            var ordered = order.Select(i => upcoming[i]).ToList();
             var placed = new HashSet<LibraryItem>(ordered);
             ordered.AddRange(_queue.Skip(_queueIndex + 1).Where(t => !placed.Contains(t)));
             _queue = _queue.Take(_queueIndex + 1).Concat(ordered).ToList();
@@ -391,18 +389,6 @@ internal sealed partial class LibraryView
         finally { _mixOrderRunning = false; }
     }
 
-    /// <summary>Quanto e' difficile passare da un brano all'altro (0 = ideale): tempo, tonalita', energia (MixDistance di Windows).</summary>
-    private static double MixDistance(CinecorePlayer2025.Audio.TrackMixProfile? from, CinecorePlayer2025.Audio.TrackMixProfile to)
-    {
-        if (from == null || from.Bpm <= 0) return 0;
-        double ratio = to.Bpm / from.Bpm;
-        double tempo = new[] { 1.0, 2.0, 0.5 }.Min(m => Math.Abs(Math.Log(ratio / m)));
-        int harmony = CinecorePlayer2025.Audio.KeyDetector.Compatibility(from.KeyConfidence >= 0.55 ? from.Key : -1, to.KeyConfidence >= 0.55 ? to.Key : -1);
-        double key = harmony == 2 ? 0 : harmony == 1 ? 0.5 : 1;
-        double energy = Math.Abs(from.BodyDb - to.BodyDb) / 6;
-        return tempo / 0.04 + key * 0.8 + energy * 0.3;
-    }
-
     private void MoveQueueItem(int from, int to)
     {
         if (from < 0 || from >= _queue.Count || to < 0 || to >= _queue.Count) return;
@@ -415,6 +401,16 @@ internal sealed partial class LibraryView
         _queueIndex = Math.Max(0, _queue.IndexOf(current));
         if (!_shuffle) _queueOriginal = _queue.ToList();
         UpdateNextSource();
+    }
+
+    /// <summary>La coda della musica comandata dal telefono.</summary>
+    internal void RemoteQueueEdit(string command, int index, string path)
+    {
+        if (command == "queue_clear") { QueueActivate(new Hit(default, "queue-clear")); return; }
+        if (index < 0 || index >= _queue.Count || _queue[index].Path != path) return;
+        if (command == "queue_remove") RemoveQueueItem(index);
+        else if (index != _queueIndex) { _queueIndex = index; StartCurrentTrack(); }
+        InvalidateVisual();
     }
 
     private void RemoveQueueItem(int index)

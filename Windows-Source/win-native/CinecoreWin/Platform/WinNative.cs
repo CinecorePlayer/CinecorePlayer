@@ -30,6 +30,7 @@ internal static class WinNative
     [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);
+    [DllImport("user32")] public static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int max);
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder name, int max);
     public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);

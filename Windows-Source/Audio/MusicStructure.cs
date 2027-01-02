@@ -195,15 +195,43 @@ namespace CinecorePlayer2025.Audio
         /// </summary>
         public static byte[] VoicePerSecondStereo(float[] left, float[] right, int rate)
         {
-            int seconds = Math.Min(left.Length, right.Length) / rate;
+            var x = VoiceInputs(left, right, rate, out var raw);
+            int seconds = x.GetLength(0);
             var result = new byte[seconds];
             if (seconds == 0) return result;
+            var probability = new double[seconds];
+            for (int s = 0; s < seconds; s++)
+            {
+                double z = VoiceBias;
+                for (int i = 0; i < VoiceW.Length; i++) z += VoiceW[i] * (x[s, i] - VoiceMu[i]) / VoiceSd[i];
+                probability[s] = 1 / (1 + Math.Exp(-z));
+            }
+            for (int s = 0; s < seconds; s++)
+            {
+                double sum = 0; int n = 0;
+                for (int k = Math.Max(0, s - 1); k <= Math.Min(seconds - 1, s + 1); k++) { sum += probability[k]; n++; }
+                // Un secondo di silenzio non e' voce, qualunque cosa dicano le proporzioni.
+                result[s] = raw[s, 6] < -60 ? (byte)0 : (byte)Math.Round(100 * Math.Clamp(sum / n, 0, 1));
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Gli 8 indizi per secondo che entrano nella regressione (vedi <see cref="VoicePerSecondStereo"/>); servono anche al
+        /// banco che ritara i pesi. <paramref name="raw"/>: centro, banda, modulazione, armonicita', sua variazione, attacchi, livello.
+        /// </summary>
+        internal static double[,] VoiceInputs(float[] left, float[] right, int rate, out double[,] rawOut)
+        {
+            int seconds = Math.Min(left.Length, right.Length) / rate;
+            var raw = new double[Math.Max(0, seconds), 7];
+            rawOut = raw;
+            if (seconds == 0) return new double[0, 8];
             const int Fft = 2048;
             var window = new double[Fft];
             for (int i = 0; i < Fft; i++) window[i] = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / (Fft - 1));
             var mr = new double[Fft]; var mi = new double[Fft]; var sr = new double[Fft]; var si = new double[Fft];
             int lo = (int)(250.0 * Fft / rate), hi = (int)(4000.0 * Fft / rate);
-            var raw = new double[seconds, 7]; // centro, banda, modulazione, armonicita', sua variazione, attacchi, livello
+            // raw: centro, banda, modulazione, armonicita', sua variazione, attacchi, livello
             var previous = new double[hi - lo];
             var spectrum = new double[hi];
             for (int s = 0; s < seconds; s++)
@@ -273,14 +301,7 @@ namespace CinecorePlayer2025.Audio
                 for (int k = Math.Max(0, s - 1); k <= Math.Min(seconds - 1, s + 1); k++) { sum += raw[k, c] - median[c]; n++; }
                 return sum / n;
             }
-            // Media, scarto e peso di ciascun indizio (regressione logistica), nell'ordine: centro, centro relativo, banda,
-            // modulazione, armonicita' (media su 3 s), sua variazione, attacchi (media su 3 s), livello.
-            double[] mu = { 0.8004, -0.0176, 0.0081, 0.0619, 0.3403, 0.1341, -0.0083, -2.2588 };
-            double[] sd = { 0.1714, 0.1156, 0.2548, 0.2965, 1.5233, 0.6744, 0.0568, 10.6387 };
-            double[] w = { 0.260, 0.016, 0.234, 0.168, 0.179, -0.078, 0.925, 0.498 };
-            // Bias spostato di logit(0,6): il planner considera "voce" da 0,5, che cosi' corrisponde alla soglia scelta (0,6).
-            const double Bias = 0.7452 - 0.4055;
-            var probability = new double[seconds];
+            var inputs = new double[seconds, 8];
             for (int s = 0; s < seconds; s++)
             {
                 double[] x =
@@ -288,18 +309,17 @@ namespace CinecorePlayer2025.Audio
                     raw[s, 0], raw[s, 0] - median[0], raw[s, 1] - median[1], raw[s, 2] - median[2],
                     Smoothed(3, s), raw[s, 4] - median[4], Smoothed(5, s), raw[s, 6] - median[6]
                 };
-                double z = Bias;
-                for (int i = 0; i < x.Length; i++) z += w[i] * (x[i] - mu[i]) / sd[i];
-                probability[s] = 1 / (1 + Math.Exp(-z));
+                for (int i = 0; i < 8; i++) inputs[s, i] = x[i];
             }
-            for (int s = 0; s < seconds; s++)
-            {
-                double sum = 0; int n = 0;
-                for (int k = Math.Max(0, s - 1); k <= Math.Min(seconds - 1, s + 1); k++) { sum += probability[k]; n++; }
-                // Un secondo di silenzio non e' voce, qualunque cosa dicano le proporzioni.
-                result[s] = raw[s, 6] < -60 ? (byte)0 : (byte)Math.Round(100 * Math.Clamp(sum / n, 0, 1));
-            }
-            return result;
+            return inputs;
         }
+
+        // Media, scarto e peso di ciascun indizio (regressione logistica), nell'ordine: centro, centro relativo, banda,
+        // modulazione, armonicita' (media su 3 s), sua variazione, attacchi (media su 3 s), livello.
+        private static readonly double[] VoiceMu = { 0.8004, -0.0176, 0.0081, 0.0619, 0.3403, 0.1341, -0.0083, -2.2588 };
+        private static readonly double[] VoiceSd = { 0.1714, 0.1156, 0.2548, 0.2965, 1.5233, 0.6744, 0.0568, 10.6387 };
+        private static readonly double[] VoiceW = { 0.260, 0.016, 0.234, 0.168, 0.179, -0.078, 0.925, 0.498 };
+        // Bias spostato di logit(0,6): il planner considera "voce" da 0,5, che cosi' corrisponde alla soglia scelta (0,6).
+        private const double VoiceBias = 0.7452 - 0.4055;
     }
 }

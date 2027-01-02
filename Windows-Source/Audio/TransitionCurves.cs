@@ -142,6 +142,9 @@ internal sealed record DeckCurves(AutomationCurve Volume, AutomationCurve LowDb,
 internal sealed partial record TransitionCurves(int PresetId, string Name, DeckCurves Out, DeckCurves In)
 {
     public const double BassKillDb = -20, BandKillDb = -12;
+    /// <summary>[NOI, 2026-11-24] Tetto della linea dei bassi disegnata a mano: 1 = invariati, 1.3 = +6 dB (come Spotify,
+    /// che li alza sopra lo zero). Stessa scala lineare in dB del taglio: dB = 20 * (v - 1).</summary>
+    public const double BassBoostMax = 1.3;
     public const double LowCrossoverHz = 350, HighCrossoverHz = 4000;
 
     private static readonly AutomationCurve Zero = AutomationCurve.Constant(0), Q = AutomationCurve.Constant(0.7071), None = new(0);
@@ -184,17 +187,37 @@ internal sealed partial record TransitionCurves(int PresetId, string Name, DeckC
     private static AutomationCurve BandIn(double at, double db) => Curve(db, Hold(0, Math.Max(0, at - 0.125), db), Line(Math.Max(0, at - 0.125), at, db, 0), Hold(at, 1, 0));
 
     // ----- filtri (Hz esponenziali, Q con risonanza nel tratto attivo) -----
-    private static AutomationCurve Sweep(double start, double end, double fromHz, double toHz, int steps = 8)
+    private static AutomationCurve Sweep(double start, double end, double fromHz, double toHz, int steps = 8, double releaseHz = 0)
     {
         var segs = new List<CurveSegment>();
+        // [NOI, 2026-11-25] Prima dell'inizio il filtro resta aperto. Fuori dai tratti la curva vale il primo punto: il
+        // passa-alto del brano che esce stava a 120 Hz dall'inizio del passaggio invece che da meta' (bassi tolti per tutta
+        // la prima meta', misurato -4/-5 dB su "melt"). Passa-alto che parte dal basso: aperto a 20 Hz; passa-basso che
+        // parte dall'alto: aperto a 22 kHz. Un attimo prima si porta al valore di partenza.
+        double lead = fromHz <= 200 && toHz > fromHz ? 20 : fromHz >= 10000 && toHz < fromHz ? 22000 : 0;
+        if (start > 0 && lead > 0)
+        {
+            double ramp = Math.Min(0.02, start);
+            if (start - ramp > 0) segs.Add(Hold(0, start - ramp, lead));
+            segs.Add(Line(start - ramp, start, lead, fromHz));
+        }
         for (int i = 0; i < steps; i++)
         {
             double a = start + (end - start) * i / steps, b = start + (end - start) * (i + 1) / steps;
             double ha = fromHz * Math.Pow(toHz / fromHz, i / (double)steps), hb = fromHz * Math.Pow(toHz / fromHz, (i + 1) / (double)steps);
             segs.Add(Line(a, b, ha, hb));
         }
+        if (releaseHz > 0 && end < 1) segs.Add(Line(end, Math.Min(1, end + 0.01), toHz, releaseHz));
         return Curve(0, segs.ToArray());
     }
+
+    // [NOI, 2026-11-25] Filtri del brano che entra: a fine corsa si aprono del tutto. Prima il passa-alto restava fermo a
+    // 120 Hz fino alla fine del passaggio (si tiene l'ultimo valore) e i bassi del brano nuovo rientravano di colpo quando
+    // il filtro si spegneva: misurato un salto di +11 dB a fine passaggio (Tarbelt -> Merchants of Novigrad, "melt").
+    /// <summary>Passa-alto del brano che entra: da 9 kHz a 120 Hz, poi aperto (20 Hz) insieme allo scambio dei bassi.</summary>
+    private static AutomationCurve InHighPass(double end) => Sweep(0, end, 9000, 120, releaseHz: 20);
+    /// <summary>Passa-basso del brano che entra: da 120 Hz a 16 kHz, poi aperto (22 kHz).</summary>
+    private static AutomationCurve InLowPass(double end) => Sweep(0, end, 120, 16000, releaseHz: 22000);
     private static AutomationCurve Resonance(double start, double end) =>
         Curve(0.7071, Line(start, start + (end - start) * 0.1, 0.7071, 2.5), Hold(start + (end - start) * 0.1, start + (end - start) * 0.9, 2.5), Line(start + (end - start) * 0.9, end, 2.5, 0.7071));
 
@@ -207,6 +230,11 @@ internal sealed partial record TransitionCurves(int PresetId, string Name, DeckC
 
     /// <summary>[NOI] Preset nostri, fuori dalla tabella di Spotify (non entrano nella rotazione "spotify").</summary>
     public const int FilterFadeId = 20;
+
+    /// <summary>[NOI, 2026-11-24] Preset dell'editor di Spotify che la tabella Auto non ha (composizioni lette dall'app):
+    /// Dissolvenza (B entra pieno ma col passa-alto, A tiene fino a meta' e poi scende, bassi scambiati al centro) e
+    /// Incrocio (B sale nella prima meta', A resta fino alla fine perdendo i bassi, bassi scambiati alla fine).</summary>
+    public const int DissolveId = 21, CrossoverId = 22;
 
     /// <summary>Preset per id. <paramref name="bars"/> serve per i tagli veloci (un sedicesimo di battuta).</summary>
     public static TransitionCurves Preset(int id, int bars = 8)
@@ -223,15 +251,15 @@ internal sealed partial record TransitionCurves(int PresetId, string Name, DeckC
                                  Deck(HoldIn(edge), BassInAt(0.5, w), BandIn(0.5, BandKillDb), BandIn(0.25, BandKillDb))),
             // Rise: bassi scambiati alla fine, passa-alto che sale su A e passa-basso che si apre su B.
             3 => new(3, "rise", Deck(HoldOut(edge), BassOutAt(1, w), hp: Sweep(0.5, 1, 120, 9000), hpq: Resonance(0.5, 1)),
-                                Deck(HoldIn(edge), BassInAt(1, w), lp: Sweep(0, 0.5, 120, 16000), lpq: Resonance(0, 0.5))),
+                                Deck(HoldIn(edge), BassInAt(1, w), lp: InLowPass(0.5), lpq: Resonance(0, 0.5))),
             // Melt: dissolvenza lenta, bassi al centro, passa-alto su entrambi.
             4 => new(4, "melt", Deck(SlowOut(), BassOutAt(0.5, w), hp: Sweep(0.5, 1, 120, 9000), hpq: Resonance(0.5, 1)),
-                                Deck(SlowIn(), BassInAt(0.5, w), hp: Sweep(0, 0.49, 9000, 120), hpq: Resonance(0, 0.49))),
+                                Deck(SlowIn(), BassInAt(0.5, w), hp: InHighPass(0.49), hpq: Resonance(0, 0.49))),
             // Slam: taglio al centro in un sedicesimo di battuta.
             11 => new(11, "slam", Deck(CenterCutOut(w)), Deck(CenterCutIn(w))),
             // Wave: bassi al centro, passa-basso in uscita e in entrata.
             17 => new(17, "wave", Deck(HoldOut(edge), BassOutAt(0.5, w), lp: Sweep(0.5, 1, 16000, 120), lpq: Resonance(0.5, 1)),
-                                  Deck(HoldIn(edge), BassInAt(0.5, w), lp: Sweep(0, 0.5, 120, 16000), lpq: Resonance(0, 0.5))),
+                                  Deck(HoldIn(edge), BassInAt(0.5, w), lp: InLowPass(0.5), lpq: Resonance(0, 0.5))),
             // [NOI] Filter fade, per brani che non si agganciano a tempo: A si assottiglia (passa-alto che sale) e cala
             // nella seconda meta'; B entra chiuso (passa-basso che si apre) e senza bassi fino a meta'. I due ritmi
             // non si scontrano mai a piena banda, e il passaggio dura abbastanza da sentirsi.
@@ -240,28 +268,55 @@ internal sealed partial record TransitionCurves(int PresetId, string Name, DeckC
                      BassOutAt(0.5, w), hp: Sweep(0.1, 0.95, 40, 2200, 12), hpq: Curve(0.7071, Line(0.1, 0.3, 0.7071, 1.4), Hold(0.3, 0.95, 1.4))),
                 Deck(Curve(0, new CurveSegment(0, 0.6, new[] { (0d, 0d), (0.55, 0.92), (1d, 1d) }), Hold(0.6, 1, 1)),
                      BassInAt(0.5, w), lp: Sweep(0, 0.75, 500, 21000, 12), lpq: Curve(1.2, Hold(0, 0.6, 1.2), Line(0.6, 0.75, 1.2, 0.7071)))),
+            DissolveId => Compose(VolumeCutInFadeOut, EqBassMid, FilterHighPassIn, bars) with { PresetId = DissolveId, Name = "dissolve" },
+            CrossoverId => Compose(VolumeFadeInCutOut, EqBassEnd, FilterHighPassHalfOut, bars) with { PresetId = CrossoverId, Name = "crossover" },
             _ => Preset(1, bars) with { PresetId = id, Name = "fade(missing-" + id + ")" },
         };
     }
 
     // ----- passaggio composto a mano (i tre selettori dell'editor del mix manuale) -----
-    /// <summary>Volume: sovrapposizione, dissolvenza, lineare, lenta, taglio al centro, nessuna transizione.</summary>
-    public const int VolumeOverlap = 0, VolumeFade = 1, VolumeLinear = 2, VolumeSlow = 3, VolumeCut = 4, VolumeNone = 5;
-    /// <summary>EQ: nessuno, scambio dei bassi al centro, scambio dei bassi finale, tre bande.</summary>
-    public const int EqNone = 0, EqBassMid = 1, EqBassEnd = 2, EqThreeBand = 3;
-    /// <summary>Filtri: nessuno, passa-basso in entrata e passa-alto in uscita, passa-alto su entrambi, passa-basso su entrambi.</summary>
-    public const int FilterNone = 0, FilterRise = 1, FilterHighPass = 2, FilterLowPass = 3;
+    /// <summary>Volume: sovrapposizione, dissolvenza, lineare, lenta, taglio al centro, nessuna transizione.
+    /// [NOI, 2026-11-24] Poi, come gli stili di Spotify: taglio in entrata e dissolvenza in uscita, dissolvenza in entrata e
+    /// taglio in uscita, veloce in entrata e lento in uscita, dissolvenza in entrata e uscita veloce.</summary>
+    public const int VolumeOverlap = 0, VolumeFade = 1, VolumeLinear = 2, VolumeSlow = 3, VolumeCut = 4, VolumeNone = 5,
+        VolumeCutInFadeOut = 6, VolumeFadeInCutOut = 7, VolumeFastInSlowOut = 8, VolumeFadeInFastOut = 9, VolumeCount = 10;
+    /// <summary>"Sfuma in entrata e in uscita" di Spotify: e' la nostra "Lenta" (B sale nella prima meta', A scende nella seconda).</summary>
+    public const int VolumeFadeInFadeOut = VolumeSlow;
+    /// <summary>EQ: nessuno, scambio dei bassi al centro, scambio dei bassi finale, tre bande.
+    /// [NOI, 2026-11-24] Poi: scambio dei bassi iniziale, taglio dei bassi rapido, taglio dei bassi lungo, dissolvenza dei
+    /// bassi in uscita, dissolvenza dei bassi a meta'.</summary>
+    public const int EqNone = 0, EqBassMid = 1, EqBassEnd = 2, EqThreeBand = 3,
+        EqBassStart = 4, EqQuickBassCut = 5, EqLongBassCut = 6, EqBassFadeOut = 7, EqBassFadeHalf = 8, EqCount = 9;
+    /// <summary>Filtri: nessuno, passa-basso in entrata e passa-alto in uscita, passa-alto su entrambi, passa-basso su entrambi.
+    /// [NOI, 2026-11-24] Poi i filtri su un deck solo e l'incrocio rovesciato (passa-alto in entrata, passa-basso in uscita).</summary>
+    public const int FilterNone = 0, FilterRise = 1, FilterHighPass = 2, FilterLowPass = 3,
+        FilterHighPassOut = 4, FilterLowPassOut = 5, FilterHighPassIn = 6, FilterLowPassIn = 7, FilterHighInLowOut = 8,
+        FilterHighPassHalfOut = 9, FilterNoiseOut = 10, FilterCount = 11;
 
     /// <summary>
-    /// Passaggio composto da volume, EQ e filtri scelti separatamente. I preset dell'editor ne sono combinazioni:
-    /// Dissolvenza = (1,1,0), Ascendente = (0,2,1), Sfumatura = (3,1,2), Onda = (0,1,3), Fusione = (0,3,0), Passaggio
-    /// brusco = (4,0,0), Lineare = (2,0,0); combinazioni uguali ai preset danno le stesse curve.
+    /// Passaggio composto da volume, EQ e filtri scelti separatamente. I preset dell'editor ne sono combinazioni, come in
+    /// Spotify: Dissolvenza = (6,1,6), Ascendente = (0,2,1), Sfumatura = (0,3,0), Onda = (0,1,3), Fusione = (3,1,2),
+    /// Brusco = (4,0,0), Incrocio = (7,2,9), Calda = (1,1,0).
     /// </summary>
     public static TransitionCurves Compose(int volume, int eq, int filter, int bars = 8)
     {
-        double w = Sixteenth(bars), edge = Math.Min(0.02, w * 2);
-        AutomationCurve outVol = volume switch { VolumeFade => SmoothOut(), VolumeLinear => LinearOut(), VolumeSlow => SlowOut(), VolumeCut => CenterCutOut(w), _ => HoldOut(edge) };
-        AutomationCurve inVol = volume switch { VolumeFade => SmoothIn(), VolumeLinear => LinearIn(), VolumeSlow => SlowIn(), VolumeCut => CenterCutIn(w), _ => HoldIn(edge) };
+        // [NOI, 2026-11-24] Forme allineate a quelle dell'editor di Spotify (lette dall'app): "sfuma in uscita" scende nella
+        // seconda meta', "sfuma in entrata" sale nella prima, il taglio centrale dura 1/64 del passaggio.
+        double w = Sixteenth(bars), edge = Math.Min(0.02, w * 2), cut = 1.0 / 64;
+        var halfOut = Curve(1, Hold(0, 0.5, 1), Line(0.5, 1, 1, 0));
+        var halfIn = Curve(0, Line(0, 0.5, 0, 1), Hold(0.5, 1, 1));
+        AutomationCurve outVol = volume switch
+        {
+            VolumeFade => SmoothOut(), VolumeLinear => LinearOut(), VolumeSlow => SlowOut(), VolumeCut => CenterCutOut(cut),
+            VolumeCutInFadeOut => halfOut, VolumeFadeInCutOut => HoldOut(edge), VolumeFastInSlowOut => LinearOut(),
+            VolumeFadeInFastOut => Curve(1, Hold(0, 0.75, 1), Line(0.75, 1, 1, 0)), _ => HoldOut(edge),
+        };
+        AutomationCurve inVol = volume switch
+        {
+            VolumeFade => SmoothIn(), VolumeLinear => LinearIn(), VolumeSlow => SlowIn(), VolumeCut => CenterCutIn(cut),
+            VolumeCutInFadeOut => HoldIn(edge), VolumeFadeInCutOut => halfIn, VolumeFastInSlowOut => Curve(0, Line(0, 0.25, 0, 1), Hold(0.25, 1, 1)),
+            VolumeFadeInFastOut => halfIn, _ => HoldIn(edge),
+        };
         AutomationCurve? outLow = null, inLow = null, outMid = null, inMid = null, outHigh = null, inHigh = null;
         switch (eq)
         {
@@ -271,23 +326,44 @@ internal sealed partial record TransitionCurves(int PresetId, string Name, DeckC
                 outLow = BassOutAt(0.5, w); inLow = BassInAt(0.5, w);
                 outMid = BandOut(0.5, BandKillDb); inMid = BandIn(0.5, BandKillDb);
                 outHigh = BandOut(0.25, BandKillDb); inHigh = BandIn(0.25, BandKillDb); break;
+            // [NOI, 2026-11-24] Tempi presi dagli stili di Spotify.
+            case EqBassStart: outLow = BassOutAt(w, w); inLow = BassInAt(w, w); break;
+            // Il vecchio perde i bassi a 3/4, il nuovo li prende solo alla fine.
+            case EqQuickBassCut: outLow = BassOutAt(0.75 + w, w); inLow = BassInAt(1, w); break;
+            // Niente bassi per tutto il passaggio: il vecchio li perde subito, il nuovo li prende alla fine.
+            case EqLongBassCut: outLow = BassOutAt(w, w); inLow = BassInAt(1, w); break;
+            // Il vecchio sfuma i bassi nella prima meta', il nuovo tiene i suoi.
+            case EqBassFadeOut: outLow = Curve(0, Line(0, 0.5, 0, BassKillDb), Hold(0.5, 1, BassKillDb)); break;
+            case EqBassFadeHalf: outLow = Curve(0, Line(0, 0.5, 0, BassKillDb), Hold(0.5, 1, BassKillDb)); inLow = BassInAt(0.5, w); break;
         }
         AutomationCurve? outHp = null, outHpQ = null, outLp = null, outLpQ = null, inHp = null, inHpQ = null, inLp = null, inLpQ = null;
         switch (filter)
         {
             case FilterRise:
                 outHp = Sweep(0.5, 1, 120, 9000); outHpQ = Resonance(0.5, 1);
-                inLp = Sweep(0, 0.5, 120, 16000); inLpQ = Resonance(0, 0.5); break;
+                inLp = InLowPass(0.5); inLpQ = Resonance(0, 0.5); break;
             case FilterHighPass:
                 outHp = Sweep(0.5, 1, 120, 9000); outHpQ = Resonance(0.5, 1);
-                inHp = Sweep(0, 0.49, 9000, 120); inHpQ = Resonance(0, 0.49); break;
+                inHp = InHighPass(0.49); inHpQ = Resonance(0, 0.49); break;
             case FilterLowPass:
                 outLp = Sweep(0.5, 1, 16000, 120); outLpQ = Resonance(0.5, 1);
-                inLp = Sweep(0, 0.5, 120, 16000); inLpQ = Resonance(0, 0.5); break;
+                inLp = InLowPass(0.5); inLpQ = Resonance(0, 0.5); break;
+            case FilterHighPassOut: outHp = Sweep(0.5, 1, 120, 9000); outHpQ = Resonance(0.5, 1); break;
+            case FilterLowPassOut: outLp = Sweep(0.5, 1, 16000, 120); outLpQ = Resonance(0.5, 1); break;
+            case FilterHighPassIn: inHp = InHighPass(0.49); inHpQ = Resonance(0, 0.49); break;
+            case FilterLowPassIn: inLp = InLowPass(0.5); inLpQ = Resonance(0, 0.5); break;
+            case FilterHighInLowOut:
+                outLp = Sweep(0.5, 1, 16000, 120); outLpQ = Resonance(0.5, 1);
+                inHp = InHighPass(0.49); inHpQ = Resonance(0, 0.49); break;
+            // [NOI, 2026-11-24] Da Spotify: il passa-alto in uscita sale solo fin verso i 500 Hz (toglie i bassi, la voce resta).
+            case FilterHighPassHalfOut: outHp = Sweep(0.5, 1, 40, 480); break;
         }
-        return new(100 + volume * 16 + eq * 4 + filter, $"manual-{volume}{eq}{filter}",
-            Deck(outVol, outLow, outMid, outHigh, outHp, outHpQ, outLp, outLpQ),
-            Deck(inVol, inLow, inMid, inHigh, inHp, inHpQ, inLp, inLpQ));
+        var outDeck = Deck(outVol, outLow, outMid, outHigh, outHp, outHpQ, outLp, outLpQ);
+        // [NOI, 2026-11-24] "Rumore in uscita alla fine" (Spotify): dalla meta' sale un fruscio sopra il brano che esce.
+        if (filter == FilterNoiseOut)
+            outDeck = outDeck with { Riser = Curve(0, Hold(0, 0.5, 0), Line(0.5, 0.5625, 0, 0.35), Line(0.5625, 0.97, 0.35, 0.8), Line(0.97, 1, 0.8, 0)) };
+        return new(100 + volume * 100 + eq * 10 + filter, $"manual-{volume}-{eq}-{filter}",
+            outDeck, Deck(inVol, inLow, inMid, inHigh, inHp, inHpQ, inLp, inLpQ));
     }
 
     /// <summary>Dissolvenza pura a potenza costante: niente EQ, filtri o effetti ("Solo dissolvenza").</summary>
@@ -307,7 +383,7 @@ internal sealed partial record TransitionCurves(int PresetId, string Name, DeckC
         switch (lane)
         {
             case "vol": return Math.Clamp(d.Volume.ValueAt(p), 0, 1);
-            case "bass": return d.LowDb.IsEmpty ? 1 : Math.Clamp(1 - d.LowDb.ValueAt(p) / BassKillDb, 0, 1);
+            case "bass": return d.LowDb.IsEmpty ? 1 : Math.Clamp(1 - d.LowDb.ValueAt(p) / BassKillDb, 0, BassBoostMax);
             case "echo": return d.EchoSend.IsEmpty ? 0 : Math.Clamp(d.EchoSend.ValueAt(p), 0, 1);
             case "filter":
                 double hp = d.HighPassHz.IsEmpty ? 0 : d.HighPassHz.ValueAt(p), lp = d.LowPassHz.IsEmpty ? 0 : d.LowPassHz.ValueAt(p);
@@ -334,7 +410,7 @@ internal sealed partial record TransitionCurves(int PresetId, string Name, DeckC
                 switch (lane)
                 {
                     case "vol": d = d with { Volume = Dense(pts, v => Math.Clamp(v, 0, 1)) }; break;
-                    case "bass": d = d with { LowDb = Dense(pts, v => BassKillDb * (1 - Math.Clamp(v, 0, 1))) }; break;
+                    case "bass": d = d with { LowDb = Dense(pts, v => BassKillDb * (1 - Math.Clamp(v, 0, BassBoostMax))) }; break;
                     case "filter":
                         // Una manopola sola: sotto zero chiude il passa-basso, sopra apre il passa-alto. Spenti restano a
                         // 20 Hz e 20 kHz (trasparenti) cosi' il passaggio dall'uno all'altro e' continuo.
@@ -394,7 +470,7 @@ internal sealed partial record TransitionCurves(int PresetId, string Name, DeckC
     public double InVolumeAt(double p) => In.Volume.ValueAt(p);
 
     // ----- [NOI, 2026-10-26] passaggi con effetti da DJ -----
-    public const int EchoOutId = 30, WashOutId = 31, LoopOutId = 32;
+    public const int EchoOutId = 30, WashOutId = 31, LoopOutId = 32, LoopInId = 33;
     /// <summary>Effetti del mix manuale: nessuno, eco in uscita, riverbero in uscita, loop di una battuta in uscita.</summary>
     public const int FxNone = 0, FxEcho = 1, FxReverb = 2, FxLoop = 3;
 
@@ -454,6 +530,42 @@ internal sealed partial record TransitionCurves(int PresetId, string Name, DeckC
         return new(LoopOutId, "loop-out", outDeck, inDeck);
     }
 
+    /// <summary>
+    /// [NOI, 2026-11-24] Loop in (a tempo): B ripete la sua prima battuta (senza voce) mentre A finisce di cantare; i bassi
+    /// passano a meta'; all'ultima battuta il loop si rilascia e B prosegue da solo. Il contrario del loop out.
+    /// </summary>
+    public static TransitionCurves LoopIn(int bars, double beat)
+    {
+        double w = Sixteenth(bars), release = Math.Clamp(1 - 1.0 / Math.Max(2, bars), 0.5, 0.95);
+        var outDeck = Deck(SmoothOut(), BassOutAt(0.5, w));
+        var inDeck = Deck(SmoothIn(), BassInAt(0.5, w)) with
+        {
+            LoopOn = Curve(1, Hold(0, release, 1), Hold(release, 1, 0)), LoopBeats = 4, BeatSeconds = beat,
+        };
+        return new(LoopInId, "loop-in", outDeck, inDeck);
+    }
+
+    /// <summary>
+    /// [NOI, 2026-11-24] Looping del mix manuale: all'inizio del passaggio il brano che esce registra i suoi
+    /// <paramref name="beats"/> battiti successivi e poi li ripete fino alla fine (0 = niente). Sostituisce il loop di un
+    /// effetto scelto prima (loop roll, costruzione).
+    /// </summary>
+    public TransitionCurves WithLoop(double beats, double beat)
+    {
+        if (!double.IsFinite(beats) || beats == 0) return this;
+        beat = double.IsFinite(beat) && beat > 0.2 && beat < 1.5 ? beat : 0.5;
+        // Valore negativo = "dimezzamento": una battuta in loop che dalla meta' del passaggio si accorcia a 1/2, 1/4, 1/8...
+        bool halving = beats < 0;
+        if (halving) beats = 4;
+        // Il registro del loop dura al massimo LoopMaxSeconds (vedi CurveDeckProcessor): oltre, si accorcia.
+        beats = Math.Max(1, Math.Min(beats, Math.Floor(LoopMaxSeconds / beat)));
+        return this with { Out = Out with { LoopOn = Curve(1, Hold(0, 1, 1)), LoopBeats = beats, BeatSeconds = beat,
+            LoopDivision = halving ? RollSteps(0.5, 0.97) : new AutomationCurve(0) } };
+    }
+
+    /// <summary>Durata massima di un loop (16 battiti a 120 BPM).</summary>
+    internal const double LoopMaxSeconds = 10;
+
     /// <summary>Aggiunge un effetto d'uscita (mix manuale) a un passaggio composto.</summary>
     public TransitionCurves WithFx(int fx, double beat)
     {
@@ -477,8 +589,37 @@ internal sealed partial record TransitionCurves(int PresetId, string Name, DeckC
             case FxLoop:
                 o = o with { LoopOn = Curve(1, Hold(0, 1, 1)), LoopBeats = 4, BeatSeconds = beat };
                 break;
+            case FxEchoHalfCut or FxEchoHalfOut or FxEcho3qCut or FxEcho3qOut or FxDelayHalfCut:
+            {
+                // Mandata che sale in fretta da meta' (o da tre quarti) e alla fine si spegne di colpo o sfuma: le
+                // ripetizioni gia' partite restano (feedback), cosi' il brano che esce "rimbalza" dentro quello nuovo.
+                double at = fx is FxEcho3qCut or FxEcho3qOut ? 0.75 : 0.5, rise = Math.Min(0.06, (1 - at) / 3);
+                bool cut = fx is FxEchoHalfCut or FxEcho3qCut or FxDelayHalfCut;
+                double end = cut ? 0.97 : 1, hold = cut ? end : at + rise + (1 - at - rise) * .35;
+                var send = cut
+                    ? Curve(0, Hold(0, at, 0), Line(at, at + rise, 0, 0.85), Hold(at + rise, end, 0.85), Line(end, 1, 0.85, 0))
+                    : Curve(0, Hold(0, at, 0), Line(at, at + rise, 0, 0.85), Hold(at + rise, hold, 0.85), Line(hold, 1, 0.85, 0));
+                bool delay = fx == FxDelayHalfCut;
+                o = o with
+                {
+                    EchoSend = send,
+                    // Ritardo: ripetizioni piu' lunghe e piu' numerose dell'eco.
+                    EchoFeedback = Curve(delay ? 0.65 : 0.5, Hold(0, 1, delay ? 0.65 : 0.5)),
+                    EchoBeats = delay ? (beat >= 0.45 ? 1 : 2) : beat >= 0.45 ? 0.75 : 1.5, BeatSeconds = beat,
+                };
+                break;
+            }
+            case FxReverbCenter:
+                o = o with { ReverbSend = Curve(0, Hold(0, 0.25, 0), Line(0.25, 0.5, 0, 1), Line(0.5, 0.75, 1, 0), Hold(0.75, 1, 0)) };
+                break;
+            case FxReverbCutEnd:
+                o = o with { ReverbSend = Curve(0, Hold(0, 0.5, 0), Line(0.5, 0.9, 0, 1), Hold(0.9, 0.98, 1), Line(0.98, 1, 1, 0)) };
+                break;
+            case FxReverbOutEnd:
+                o = o with { ReverbSend = Curve(0, Hold(0, 0.5, 0), Line(0.5, 0.75, 0, 1), Line(0.75, 1, 1, 0.2)) };
+                break;
         }
-        return this with { Out = o, PresetId = PresetId + 1000 * fx, Name = Name + "+" + (fx == FxEcho ? "echo" : fx == FxReverb ? "reverb" : "loop") };
+        return this with { Out = o, PresetId = PresetId + 1000 * fx, Name = Name + "+" + FxName(fx) };
     }
 }
 
@@ -511,6 +652,8 @@ internal sealed class CurveDeckProcessor
     private readonly float[]? _loopBuf; private readonly int _loopLen, _loopX;
     private int _loopState, _loopWrite, _loopRead, _loopFade; private bool _loopWanted;
     private int _loopSpan; // lunghezza del giro attuale (loop roll)
+    private int _loopSpanNext; // [NOI, 2026-11-24] giro piu' corto chiesto: parte alla fine del giro in corso
+    private int _loopJoin;     // lunghezza del giro appena finito: la giunzione sfuma con il SUO seguito
     // Riser: rumore filtrato per canale.
     private readonly Bq[] _riserHp, _riserLp; private uint _noise = 0x9E3779B9u; private double _riserLevel, _riserStep;
     // Gate.
@@ -547,7 +690,7 @@ internal sealed class CurveDeckProcessor
         if (curves.UsesReverb) _reverb = new Wash(rate, channels);
         if (curves.UsesLoop)
         {
-            _loopLen = Math.Max(256, (int)Math.Round(Math.Clamp(curves.LoopBeats * curves.BeatSeconds, 0.1, 6) * rate));
+            _loopLen = Math.Max(256, (int)Math.Round(Math.Clamp(curves.LoopBeats * curves.BeatSeconds, 0.1, TransitionCurves.LoopMaxSeconds) * rate));
             _loopX = Math.Max(16, (int)(0.008 * rate));
             _loopBuf = new float[(_loopLen + _loopX) * channels];
         }
@@ -559,7 +702,7 @@ internal sealed class CurveDeckProcessor
             _tapeLen = Math.Max(1024, rate * 4);
             _tape = new float[_tapeLen * channels];
         }
-        _loopSpan = _loopLen;
+        _loopSpan = _loopJoin = _loopLen;
         _gain = Math.Clamp(curves.Volume.ValueAt(0), 0, 1.5);
         // Il deck che entra puo' cominciare con i bassi gia' tolti: si parte dal valore della curva, non da 0 dB.
         _low = Db(curves.LowDb.ValueAt(0)); _mid = Db(curves.MidDb.ValueAt(0)); _high = Db(curves.HighDb.ValueAt(0));
@@ -603,7 +746,9 @@ internal sealed class CurveDeckProcessor
                     _loopWanted = _curves.LoopOn.ValueAt(p) >= 0.5;
                     double div = _curves.LoopDivision.IsEmpty ? 1 : Math.Clamp(_curves.LoopDivision.ValueAt(p), 1 / 64.0, 1);
                     int span = Math.Clamp((int)Math.Round(_loopLen * div), 64, _loopLen);
-                    if (span != _loopSpan) { _loopSpan = span; if (_loopState == 2) _loopRead %= span; }
+                    // [NOI, 2026-11-24] Prima il giro si accorciava subito ("_loopRead %= span"): la lettura saltava a
+                    // meta' giro e nel loop roll / dimezzamento si sentiva un click. Ora il giro nuovo parte al giro dopo.
+                    if (span != _loopSpan) { if (_loopState == 2) _loopSpanNext = span; else _loopSpan = span; }
                 }
                 if (_riserHp.Length > 0)
                 {
@@ -770,11 +915,18 @@ internal sealed class CurveDeckProcessor
                     {
                         // Giunzione: l'inizio del giro si sfuma con quanto registrato subito dopo la fine del giro.
                         double s = _loopRead / (double)_loopX;
-                        v = v * s + _loopBuf[(_loopSpan + _loopRead) * ch + c] * (1 - s);
+                        // [NOI, 2026-11-24] Con _loopJoin e non _loopSpan: quando il giro si accorcia, quello che si stava
+                        // sentendo e' la fine del giro vecchio, e il suo seguito sta dopo quella (prima: click nel roll).
+                        v = v * s + _loopBuf[(_loopJoin + _loopRead) * ch + c] * (1 - s);
                     }
                     target[i + c] = (float)(target[i + c] * (1 - k) + v * k);
                 }
-                if (++_loopRead >= _loopSpan) _loopRead = 0;
+                if (++_loopRead >= _loopSpan)
+                {
+                    _loopRead = 0;
+                    _loopJoin = _loopSpan;
+                    if (_loopSpanNext > 0) { _loopSpan = _loopSpanNext; _loopSpanNext = 0; }
+                }
                 return;
             }
         }

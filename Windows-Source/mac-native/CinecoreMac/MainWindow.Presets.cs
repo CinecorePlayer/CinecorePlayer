@@ -21,6 +21,9 @@ public sealed partial class MainWindow
     private string? _announcedPresetId;
     /// <summary>Cosa ha scelto Automatico per il film in corso (per il menu).</summary>
     private string? _autoPresetName;
+    private RenderAuto.Choice? _autoChoice;
+    private Func<RenderAuto.Choice?>? _autoCompute;
+    private bool _autoLowPower;
 
 #if !CINECORE_WINDOWS
     [DllImport("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")]
@@ -30,10 +33,10 @@ public sealed partial class MainWindow
     /// <summary>Preset per il film che sta per partire con questo motore (null = Impostazioni normali).</summary>
     private async Task<RenderPresets.Preset?> ChoosePresetAsync(string file, string renderer)
     {
-        _autoPresetName = null;
+        _autoPresetName = null; _autoChoice = null; _autoCompute = null;
         if (_presetMode == "") return null;
         if (_presetMode != "auto" && _presetMode != "custom")
-            return RenderPresets.Find(_presetMode) is { } manual && manual.Renderer == renderer ? manual : null;
+            return ManualPreset(renderer);
         if (_presetMode == "custom" && !RenderPresets.HasRules(renderer)) return null;
         ProbeData? probe = _probedFile == file ? _probe : null;
         // Le condizioni sul film (risoluzione, HDR, fotogrammi) aspettano la lettura del file, al massimo 2 secondi.
@@ -58,14 +61,42 @@ public sealed partial class MainWindow
         var context = new RenderPresets.Context(probe?.Width ?? 0, probe?.Height ?? 0, hdr, probe?.Fps ?? 0,
             MacPower.LowPowerMode, MacPower.OnBattery, internalScreen);
         if (_presetMode == "custom") return RenderPresets.Match(renderer, context);
-        // Automatico: l'area del video in pixel veri (quelli che il renderer disegna).
-        double scale = RenderScaling;
-        var choice = RenderAuto.Choose(renderer, context, probe, ClientSize.Width * scale, ClientSize.Height * scale);
+        // Automatico: sempre per lo schermo intero, in pixel veri. Il livello si sceglie una volta all'apertura: calcolato
+        // sulla finestra non reggeva piu' passando a schermo intero.
+        double width = ClientSize.Width * RenderScaling, height = ClientSize.Height * RenderScaling;
+        if (Screens.ScreenFromWindow(this) is { } screen) { width = Math.Max(width, screen.Bounds.Width); height = Math.Max(height, screen.Bounds.Height); }
+        RenderAuto.Choice? Compute() => RenderAuto.Choose(renderer, context, probe, width, height);
+        var choice = Compute();
         if (choice == null) return null;
+        _autoChoice = choice; _autoCompute = Compute; _autoLowPower = context.LowPower;
         Console.Error.WriteLine("[preset] automatico: " + choice.Preset.Name + " (" + renderer + ") - " + choice.Reason);
         _autoPresetName = choice.Preset.Name;
         return choice.Preset;
     }
+
+    /// <summary>
+    /// Automatico su madVR: il livello scelto perde fotogrammi. Passa al primo piu' leggero e riparte dallo stesso punto.
+    /// False se non c'e' niente di piu' leggero (allora si propone un altro motore).
+    /// </summary>
+    private bool LowerAutoPreset()
+    {
+        if (_presetMode != "auto" || _renderer != "madvr" || _file is not { } file || _autoChoice is not { Cost: > 0 } current || _autoCompute is not { } compute) return false;
+        double limit = current.Cost * 0.97;
+        for (int i = 0; i < 16; i++, limit *= 0.88)
+        {
+            RenderAuto.SetSessionLimit(_autoLowPower, limit);
+            if (compute() is not { } next || SameValues(next.Preset, current.Preset)) continue;
+            RenderAuto.RememberFailure(_autoLowPower, file, current.Cost);
+            Console.Error.WriteLine($"[preset] automatico: {current.Preset.Name} perde fotogrammi, passo a {next.Preset.Name}");
+            _announcedPresetId = null;
+            SetRenderer(_renderer, restart: true);
+            return true;
+        }
+        return false;
+    }
+
+    private static bool SameValues(RenderPresets.Preset a, RenderPresets.Preset b) =>
+        a.Values.Count == b.Values.Count && a.Values.All(v => b.Values.TryGetValue(v.Key, out var other) && other == v.Value);
 
     /// <summary>Applica il preset per il motore e lo annuncia quando cambia.</summary>
     private void ApplyPreset(RenderPresets.Preset? preset)
@@ -77,6 +108,18 @@ public sealed partial class MainWindow
             if (preset != null) _osd.Show((_presetMode == "auto" ? "Automatico: " : "Preset: ") + preset.Name, 2200);
         }
         Console.Error.WriteLine("[preset] " + (preset == null ? "nessuno" : preset.Name + " (" + preset.Renderer + ")"));
+    }
+
+    /// <summary>
+    /// Preset scelto a mano: cambiando motore vale lo stesso livello dell'altro motore (madvr-ultra -> mpcvr-ultra).
+    /// Un preset dell'utente esiste solo per il suo motore: sugli altri valgono le Impostazioni.
+    /// </summary>
+    private RenderPresets.Preset? ManualPreset(string renderer)
+    {
+        if (RenderPresets.Find(_presetMode) is not { } manual) return null;
+        if (manual.Renderer == renderer) return manual;
+        return manual.Id.StartsWith(manual.Renderer + "-", StringComparison.Ordinal)
+            ? RenderPresets.Find(renderer + manual.Id[manual.Renderer.Length..]) : null;
     }
 
     private MenuEntry BuildPresetMenu(bool hasEngine)
@@ -91,10 +134,11 @@ public sealed partial class MainWindow
             { Checked = _presetMode == "custom", Value = _presetMode == "custom" && hasEngine ? ComponentSettings.ActivePreset?.Name ?? "Impostazioni" : null });
         root.Children.Add(new MenuEntry("Disattiva preset", "power", () => ChoosePreset("")) { Checked = _presetMode == "" });
         if (presets.Count > 0) root.Children.Add(MenuEntry.Sep());
+        string? manualId = _presetMode is "auto" or "custom" or "" ? null : ManualPreset(engine)?.Id;
         foreach (var preset in presets)
         {
             string id = preset.Id;
-            root.Children.Add(new MenuEntry(preset.Name, PresetIcon(preset), () => ChoosePreset(id)) { Checked = _presetMode == id });
+            root.Children.Add(new MenuEntry(preset.Name, PresetIcon(preset), () => ChoosePreset(id)) { Checked = manualId == id });
         }
         root.Children.Add(MenuEntry.Sep());
         root.Children.Add(new MenuEntry("Gestisci preset…", "settings", () => OpenSettings("Preset")));

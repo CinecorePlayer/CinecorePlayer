@@ -56,7 +56,7 @@ internal static class MacWindowChrome
     }
 
     /// <summary>Tema delle app di Windows (AppsUseLightTheme = 0: scuro).</summary>
-    private static bool WindowsAppsDark()
+    internal static bool WindowsAppsDark()
     {
         try
         {

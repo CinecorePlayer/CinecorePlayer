@@ -10,8 +10,9 @@ namespace CinecorePlayer2025.Audio
     // Cinecore Audio Engine · catena DSP.
     // Tutto in doppia precisione: i float a 32 bit bastano per il trasporto, non per
     // filtri IIR a bassa frequenza (i biquad a 20-40 Hz accumulano errore e rumore).
-    // Ordine: ReplayGain + preamp/headroom -> EQ -> crossfeed -> immagine stereo
-    //         (ampiezza, bilanciamento, mono) -> limiter true-peak -> volume -> loudness.
+    // Ordine: ReplayGain + preamp/headroom -> voce in primo piano -> EQ -> bassi -> brillantezza -> crossfeed
+    //         -> immagine stereo (ampiezza, bilanciamento, mono) -> volume costante -> AutoEQ -> limiter true-peak
+    //         -> volume -> loudness. (Miglioramenti del PCM in CinecoreAudioEnhance.cs.)
     // La loudness sta dopo il volume: alza bassi e alti di meno di quanto il volume abbassa,
     // quindi non puo' mai far saturare.
 
@@ -38,7 +39,11 @@ namespace CinecorePlayer2025.Audio
         CrossfeedLevel Crossfeed = CrossfeedLevel.Off,
         bool Loudness = false,
         bool DynamicEq = false,
-        double DynamicEqOffsetDb = 0)
+        double DynamicEqOffsetDb = 0,
+        EnhanceLevel Dialogue = EnhanceLevel.Off,
+        EnhanceLevel Night = EnhanceLevel.Off,
+        BassEnhance Bass = BassEnhance.Off,
+        EnhanceLevel Brilliance = EnhanceLevel.Off)
     {
         // Prima di Default: i campi statici si inizializzano nell'ordine in cui sono scritti.
         public static readonly double[] GraphicFrequencies = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
@@ -369,6 +374,11 @@ namespace CinecorePlayer2025.Audio
         private double _loudnessForVolumeDb = double.NaN;
         // AutoEQ dinamico (sostituisce la loudness semplice quando acceso).
         private DynamicEq? _dynamicEq;
+        // Miglioramento del PCM (CinecoreAudioEnhance.cs).
+        private DialogueEnhancer? _dialogue;
+        private NightMode? _night;
+        private BassEnhancer? _bass;
+        private Exciter? _exciter;
 
         public AudioEngineMeters Meters { get; } = new();
 
@@ -439,13 +449,28 @@ namespace CinecorePlayer2025.Audio
             for (int c = 0; c < _channels; c++) filters[c] = active.Select(b => new Biquad(b, _rate)).ToArray();
             _filters = filters;
             // Headroom automatico: EQ e ReplayGain positivo non possono spingere oltre 0 dBFS.
-            double boost = MaxBoostDb(settings, _rate) + Math.Max(0, _replayGainDb) + Math.Max(0, settings.PreampDb) + (settings.Width > 1 ? 20 * Math.Log10(settings.Width) : 0);
+            // Miglioramenti del PCM: prima di calcolare il margine, che deve tener conto dei loro rinforzi.
+            if (settings.Dialogue != EnhanceLevel.Off && _channels >= 2)
+            {
+                _dialogue ??= new DialogueEnhancer(_rate);
+                _dialogue.Amount = DialogueEnhancer.AmountFor(settings.Dialogue);
+            }
+            else _dialogue = null;
+            if (settings.Night != EnhanceLevel.Off) { _night ??= new NightMode(_rate); _night.Level = settings.Night; }
+            else _night = null;
+            if (settings.Bass != BassEnhance.Off) { _bass ??= new BassEnhancer(_channels, _rate); _bass.Mode = settings.Bass; }
+            else _bass = null;
+            if (settings.Brilliance != EnhanceLevel.Off) { _exciter ??= new Exciter(_channels, _rate); _exciter.Level = settings.Brilliance; }
+            else _exciter = null;
+            // Il volume costante alza i passaggi deboli di proposito (il limiter tiene i picchi): non entra nel margine.
+            double enhanceBoost = (_bass?.MaxGainDb ?? 0) * 0.5 + (_exciter?.MaxGainDb ?? 0);
+            double boost = MaxBoostDb(settings, _rate) + Math.Max(0, _replayGainDb) + Math.Max(0, settings.PreampDb) + (settings.Width > 1 ? 20 * Math.Log10(settings.Width) : 0) + enhanceBoost;
             double headroom = settings.Protection != ClipProtection.Off ? -boost + Math.Max(0, settings.PreampDb) : 0;
             Meters.HeadroomDb = headroom;
             Meters.ReplayGainDb = _replayGainDb;
             _preGain = Math.Pow(10, (settings.PreampDb + _replayGainDb + headroom + _boostDb) / 20);
-            // Con l'amplificazione il limiter c'e' sempre, anche se la protezione e' spenta.
-            if (settings.Protection == ClipProtection.Limiter || _boostDb > 0)
+            // Con l'amplificazione (o il volume costante, che alza i passaggi deboli) il limiter c'e' sempre.
+            if (settings.Protection == ClipProtection.Limiter || _boostDb > 0 || _night != null)
             {
                 if (_limiter == null) _limiter = new TruePeakLimiter(_channels, _rate, settings.CeilingDbTp);
                 else _limiter.CeilingLinear = Math.Pow(10, settings.CeilingDbTp / 20);
@@ -486,7 +511,7 @@ namespace CinecorePlayer2025.Audio
             Meters.LoudnessBassDb = bass;
         }
 
-        public int LatencyFrames => _limiter?.LatencyFrames ?? 0;
+        public int LatencyFrames => (_limiter?.LatencyFrames ?? 0) + (_dialogue?.LatencyFrames ?? 0);
 
         /// <summary>Elabora <paramref name="frames"/> fotogrammi interlacciati sul posto.</summary>
         /// <summary>
@@ -507,6 +532,8 @@ namespace CinecorePlayer2025.Audio
             double balL = balance > 0 ? 1 - balance : 1, balR = balance < 0 ? 1 + balance : 1;
             bool loud = _loudnessActive;
             var dynamicEq = _dynamicEq;
+            var dialogue = stereo ? _dialogue : null;
+            var night = _night; var bass = _bass; var exciter = _exciter;
             double digitalAttenuation = vol <= 0.0001 ? 60 : -20 * Math.Log10(vol);
             for (int f = 0; f < frames; f++)
             {
@@ -515,11 +542,19 @@ namespace CinecorePlayer2025.Audio
                 {
                     double x = interleaved[o + c];
                     if (Math.Abs(x) >= 0.99997) Meters.SourceClipSamples++;
-                    x *= pre;
+                    _frame[c] = x * pre;
+                }
+                // Voce in primo piano: sull'immagine stereo originale, prima che EQ e crossfeed la cambino.
+                if (dialogue != null) dialogue.Process(ref _frame[0], ref _frame[1]);
+                for (int c = 0; c < _channels; c++)
+                {
+                    double x = _frame[c];
                     var chain = filters[c];
                     for (int i = 0; i < chain.Length; i++) x = chain[i].Process(x);
                     _frame[c] = x;
                 }
+                bass?.Process(_frame);
+                exciter?.Process(_frame);
                 if (stereo)
                 {
                     double l = _frame[0], r = _frame[1];
@@ -538,6 +573,7 @@ namespace CinecorePlayer2025.Audio
                     }
                     _frame[0] = l * balL; _frame[1] = r * balR;
                 }
+                night?.Process(_frame, _channels);
                 if (dynamicEq != null) dynamicEq.Process(_frame, digitalAttenuation);
                 double tp;
                 if (limiter != null) { limiter.Process(_frame, out tp); }

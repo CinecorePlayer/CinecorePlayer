@@ -41,7 +41,7 @@ public sealed partial class MainWindow
         if (_remote != null) return;
         Environment.SetEnvironmentVariable("CINECORE_ASSETS", MacTools.AssetsDirectory);
         _remoteSnapshot = BuildRemoteState();
-        _remoteSnapshotTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) =>
+        _remoteSnapshotTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Normal, (_, _) =>
         {
             if (_closing) return;
             _remoteSnapshot = BuildRemoteState();
@@ -71,7 +71,7 @@ public sealed partial class MainWindow
             if (_closing) return;
             try
             {
-                HandleRemoteCommand(cmd, q);
+                RemoteCommandWithFeedback(cmd, q);
                 if (_closing) return;
                 _remoteSnapshot = BuildRemoteState();
                 if (_remoteCompanionRequested) RefreshRemoteCompanion();
@@ -81,6 +81,7 @@ public sealed partial class MainWindow
         }, RemoteCompanion);
         // Componenti avanzati sul telefono: le stesse schede e gli stessi valori di Impostazioni › Componenti.
         _remote.SettingsProvider = () => Dispatcher.UIThread.Invoke(RemoteComponentSettings);
+        _remote.MenuProvider = () => Dispatcher.UIThread.Invoke(RemoteMenu);
         _remote.SettingsWriter = (provider, key, value) => Dispatcher.UIThread.Invoke(() => ApplyRemoteComponentSetting(provider, key, value));
 #if CINECORE_WINDOWS
         _remote.GetPcStats = PcMonitor.Snapshot;
@@ -130,8 +131,10 @@ public sealed partial class MainWindow
             Position = video ? _hud.Position : track?.Position ?? 0,
             Duration = video ? _hud.Duration : track?.Duration ?? 0,
             Paused = video ? _gatePending != null || !_hud.IsPlaying : track?.Paused ?? true,
-            Volume = track?.Volume ?? _volume,
-            Muted = track?.Muted ?? _muted,
+            // Ricevitore collegato e attivo: il cursore del telefono mostra il suo volume vero (prima quello del motore,
+            // che con il ricevitore non cambia mai).
+            Volume = AmplifierShownLevel is float ampLevel ? ampLevel : track?.Volume ?? _volume,
+            Muted = AmplifierShownLevel.HasValue ? _hud.IsMuted : track?.Muted ?? _muted,
             Renderer = _renderer == "madvr" ? "madVR" : _renderer == "mpv" ? "MPV" : "MPC Video Renderer",
             RendererSelection = video ? _renderer.ToUpperInvariant() : MacSettings.Renderer,
             DefaultRenderer = MacSettings.Renderer,
@@ -216,7 +219,7 @@ public sealed partial class MainWindow
     private object BuildRemoteLibrary()
     {
         var items = _library.RemoteItems(_remoteLibraryNetwork);
-        object Item(LibraryItem i, string kind, string? subtitle = null, IEnumerable<object>? children = null) => new
+        object Item(LibraryItem i, string kind, string? subtitle = null, IEnumerable<object>? children = null, double progress = 0) => new
         {
             path = i.Path,
             title = i.Category == "TV Series" && kind == "series" ? i.SeriesTitle ?? i.Title : i.Title,
@@ -225,6 +228,7 @@ public sealed partial class MainWindow
             kind,
             seasonNumber = i.SeasonNumber,
             episodeNumber = i.EpisodeNumber,
+            progress,
             children = (children ?? Array.Empty<object>()).ToList(),
         };
         var movies = items.Where(i => i.Category == "Movies").OrderBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase).Select(i => Item(i, "movie")).ToList();
@@ -242,10 +246,16 @@ public sealed partial class MainWindow
             .Select(a => new { path = a.Tracks[0].Path, title = a.Title, subtitle = a.Artist,
                 artPath = RemoteArt(RemoteAlbumArt(a)) ?? "",
                 kind = "album", children = a.Tracks.Select(t => Item(t, "music", t.ArtistName ?? "")).ToList() }).ToList();
+        // Da riprendere: la pagina le mostra in cima a Film e Serie TV (mancava il gruppo, e la sezione non compariva piu').
+        var resume = _library.RemoteResume(_remoteLibraryNetwork).Select(r => r.Item.Category == "TV Series"
+            ? Item(r.Item, "resume-series", (r.Item.SeasonNumber.HasValue && r.Item.EpisodeNumber.HasValue ? $"S{r.Item.SeasonNumber:00}E{r.Item.EpisodeNumber:00}, " : "") + Fmt(r.Position), progress: Seen(r.Position, r.Duration))
+            : Item(r.Item, "resume-movie", Fmt(r.Position), progress: Seen(r.Position, r.Duration))).ToList();
+        static double Seen(double position, double duration) => duration > 0 ? Math.Clamp(position / duration, 0, 1) : 0;
         var library = new List<object>();
         if (movies.Count > 0) library.Add(new { key = "Movies", label = "Film", count = movies.Count, items = movies });
         if (series.Count > 0) library.Add(new { key = "TV Series", label = "Serie TV", count = series.Count, items = series });
         if (music.Count > 0) library.Add(new { key = "Music", label = "Musica", count = music.Count, items = music });
+        if (resume.Count > 0) library.Add(new { key = "Resume", label = "Riprendi", count = resume.Count, items = resume });
         return library;
     }
 
@@ -265,12 +275,12 @@ public sealed partial class MainWindow
         var queue = _file == null ? _library.RemoteMusicQueue.Select((t, n) => (object)new
         {
             // La copertina dell'album quando il brano non ne ha una sua (prima si vedevano solo quelle dei pochi brani con ArtPath).
-            path = t.Item.Path, title = t.Item.Title, current = t.Current, kind = "music", index = n, artPath = RemoteArt(_library.TrackArtFor(t.Item)) ?? ""
-        }).ToList() : new List<object> { new { path = _file, title = _hud.Title, current = true, kind = "movie", index = 0, artPath = film?.Poster ?? "" } };
+            path = t.Item.Path, title = t.Item.Title, current = t.Current, kind = "music", index = n, subtitle = t.Item.ArtistName ?? "", artPath = RemoteArt(_library.TrackArtFor(t.Item)) ?? ""
+        }).ToList() : new List<object> { new { path = _file, title = _hud.Title, current = true, kind = "movie", index = 0, subtitle = film?.Meta ?? "", artPath = film?.Poster ?? "" } };
         // Film in coda: la locandina dalla libreria se l'elemento (per esempio da una playlist) non la porta con se'.
         queue.AddRange(_videoQueue.Select((v, n) => (object)new
         {
-            path = v.Path, title = v.Title, current = false, kind = "movie", index = n + 1,
+            path = v.Path, title = v.Title, current = false, kind = "movie", index = n, subtitle = v.Year?.ToString(CultureInfo.InvariantCulture) ?? "",
             artPath = RemoteArt(v.ArtPath ?? _library.ItemFor(v.Path)?.ArtPath ?? v.WideArtPath) ?? "",
         }));
         return new
@@ -394,6 +404,7 @@ public sealed partial class MainWindow
             case "mute": if (TryAmplifierVolume(toggleMute: true)) break; _muted = !_muted; _hud.IsMuted = _muted; ApplyVolume(); break;
             case "info": if (playing) { if (_hud.InfoOpen) _hud.CloseInfo(); else _hud.OpenInfo(); } break;
             case "cast": if (playing) ToggleCast(); break;
+            case "menu": RunRemoteMenu(Value("key")); break;
             case "hdr_analysis": if (HdrCandidate() != null) OpenHdrAnalysis(); break;
             case "avdelay":
                 if (!playing) break;
@@ -449,13 +460,14 @@ public sealed partial class MainWindow
                 if (q.TryGetValue("url", out var url) && !string.IsNullOrWhiteSpace(url))
                 {
                     q.TryGetValue("title", out var title);
-                    var item = _library.RemoteItems(_remoteLibraryNetwork).FirstOrDefault(i => i.Path == url);
+                    var item = _library.RemoteItems(_remoteLibraryNetwork).FirstOrDefault(i => i.Path == url) ?? _library.ItemFor(url);
                     if (item?.Category == "Music") { ShowLibrary(true); _library.PlayMusicFromRemote(item); }
                     else
                     {
                         _spotlight.Close(); _videoQueue.Clear(); _library.PauseMusic(); ShowLibrary(false);
-                        StartVideo(url, item?.Title ?? title);
                         double? resume = item != null ? _library.ResumeFor(item)?.Position : null;
+                        _startResumes = resume > 1;
+                        try { StartVideo(url, item?.Title ?? title); } finally { _startResumes = false; }
                         _resumeOnReady = resume > 1 ? resume : null;
                     }
                 }
@@ -474,6 +486,9 @@ public sealed partial class MainWindow
             // Trackpad del telefono: il puntatore del PC (movimento relativo, clic, rotella).
             // Libreria del telefono: coda, preferiti, playlist ("paths" = elenco JSON dei percorsi).
             case "queue_add": RemoteQueueAdd(RemotePaths(Value("paths"), Value("path"))); break;
+            case "queue_play": case "queue_remove": case "queue_clear":
+                RemoteQueueEdit(cmd, Value("kind") == "music", (int)Num("index"), Value("path"));
+                break;
             case "favorite":
                 foreach (string path in RemotePaths(Value("paths"), Value("path"))) Favorites.Toggle(path);
                 _library.InvalidateVisual();
@@ -540,7 +555,7 @@ public sealed partial class MainWindow
     {
         if (_hud.Duration <= 0 || _probe?.HasVideo != true || _file == null || IsStream(_file)) return;
         StopScan();
-        _timelinePreview.SetSource(_file, _probe, _hud.Duration);
+        _timelinePreview.SetSource(MediaPath(_file), _probe, _hud.Duration, _file != null && IsStream(_file) ? _file : null);
         _timelinePreview.Request(Math.Clamp(seconds, 0, _hud.Duration), _hud.Duration);
         _hud.Poke();
         int version = ++_remoteScrubVersion;
@@ -670,7 +685,7 @@ internal sealed class PairingView : Control
 {
     private QrCode? _code;
     private DateTime _shownAt;
-    private readonly DispatcherTimer _fade;
+    private readonly FrameTimer _fade;
     private Point _mouse;
     private readonly HoverZones _zones = new();
     private bool Hot(Rect r) { _zones.Track(r); return r.Contains(_mouse); }
@@ -678,7 +693,7 @@ internal sealed class PairingView : Control
     public PairingView()
     {
         IsVisible = false; Focusable = true;
-        _fade = new DispatcherTimer(TimeSpan.FromMilliseconds(8), DispatcherPriority.Render, (_, _) =>
+        _fade = new FrameTimer(TimeSpan.FromMilliseconds(8), DispatcherPriority.Render, (_, _) =>
         {
             InvalidateVisual();
             if ((DateTime.UtcNow - _shownAt).TotalMilliseconds > 280) _fade!.Stop();
@@ -701,15 +716,7 @@ internal sealed class PairingView : Control
         var page = new Rect(Bounds.Size);
         double t = Math.Clamp((DateTime.UtcNow - _shownAt).TotalMilliseconds / 260, 0, 1);
         using var fade = ctx.PushOpacity(1 - Math.Pow(1 - t, 3));
-        ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), page);
-        // Vignettatura: quasi nera dietro il codice, piu' leggera verso i bordi.
-        double reach = Math.Min(page.Width, page.Height) * .62;
-        ctx.FillRectangle(new RadialGradientBrush
-        {
-            Center = new RelativePoint(.5, .5, RelativeUnit.Relative), GradientOrigin = new RelativePoint(.5, .5, RelativeUnit.Relative),
-            RadiusX = new RelativeScalar(reach, RelativeUnit.Absolute), RadiusY = new RelativeScalar(reach, RelativeUnit.Absolute),
-            GradientStops = { new GradientStop(Color.FromArgb(246, 0, 0, 0), .46), new GradientStop(Color.FromArgb(0, 0, 0, 0), 1) },
-        }, page);
+        MenuShade.Draw(ctx, page);
         // Il codice: moduli bianchi direttamente sulla vignettatura, a pixel interi.
         double side = Math.Min(page.Width, page.Height) * .5;
         double module = Math.Max(2, Math.Floor(side / code.Size));
@@ -791,11 +798,25 @@ public sealed partial class MainWindow
         return list.Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    /// <summary>Coda dal telefono: passa a una voce, la toglie, oppure svuota quelle in arrivo. Il percorso conferma che la
+    /// voce sia ancora quella vista sul telefono.</summary>
+    private void RemoteQueueEdit(string command, bool music, int index, string path)
+    {
+        if (music) { _library.RemoteQueueEdit(command, index, path); return; }
+        if (command == "queue_clear") { _videoQueue.Clear(); return; }
+        if (index < 0 || index >= _videoQueue.Count || _videoQueue[index].Path != path) return;
+        var item = _videoQueue[index];
+        if (command == "queue_remove") { _videoQueue.RemoveAt(index); return; }
+        _videoQueue.RemoveRange(0, index + 1); // come arrivarci con "successivo"
+        if (_file != null) SaveResumePoint();
+        _library.PauseMusic(); ShowLibrary(false); StartVideo(item.Path, item.Title);
+    }
+
     /// <summary>"In coda" dal telefono: i brani nella coda della musica, film ed episodi dopo quello in corso
     /// (senza niente in corso parte il primo).</summary>
     private void RemoteQueueAdd(List<string> paths)
     {
-        var items = paths.Select(p => _library.ItemFor(p) ?? new LibraryItem { Path = p, Title = Path.GetFileNameWithoutExtension(p) }).ToList();
+        var items = paths.Select(p => _library.ItemFor(p) ?? new LibraryItem { Path = p, Title = FileDisplayTitle(p) }).ToList();
         if (items.Count == 0) return;
         var music = items.Where(i => i.Category == "Music" || (!LibraryStore.IsVideoPath(i.Path) && !i.Path.Contains("://", StringComparison.Ordinal))).ToList();
         if (music.Count > 0) _library.RemoteAddMusicToQueue(music);

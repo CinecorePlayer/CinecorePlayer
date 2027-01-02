@@ -1,6 +1,6 @@
 # Cinecore Player: Third-Party Credits and Licenses
 
-Reference versions: **Windows Beta 4.1 (0.4.1)**, November 2026, and **macOS Beta 1.2 (0.1.2)**, December 2026.
+Reference versions: **Windows Beta 4.2 (0.4.2)**, January 2027, and **macOS Beta 1.2 (0.1.2)**, December 2026.
 
 Cinecore Player includes or downloads the components listed below. Each third-party component remains subject to its own license and to the terms given by its authors. The PolyForm Noncommercial 1.0.0 license applies only to Cinecore's original code; it does not replace the licenses of these components.
 
@@ -25,6 +25,8 @@ None of these components is in the source repository: they are binaries of other
 | .NET Desktop Runtime | 9.0, x64, self-contained (app, VideoHost, IntroOutroDetector) | Microsoft; MIT, notices in the runtime files. [.NET](https://dotnet.microsoft.com/) |
 | FFmpeg | 7.1.1 full build, gyan.dev | FFmpeg developers; built with `--enable-gpl --enable-version3`, GPL-3.0-or-later. [FFmpeg legal](https://ffmpeg.org/legal.html) |
 | libmpv | v0.41.0-690-g1ac687d79, x86-64 and x86-64-v3 | mpv project; GPL-2.0-or-later. [mpv](https://mpv.io/) |
+| YAMNet (ONNX conversion) | 1 | Google; Apache-2.0. Recognises singing for Automix. [YAMNet](https://github.com/tensorflow/models/tree/master/research/audioset/yamnet), [ONNX file](https://huggingface.co/audiomagic/yamnet-onnx) |
+| ONNX Runtime | 1.32.0 | Microsoft; MIT. [ONNX Runtime](https://github.com/microsoft/onnxruntime) |
 | yt-dlp | 2026.08.19 | yt-dlp contributors; [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE) |
 | Rubber Band Library | 4.0.0, built from the official sources (MSVC 2022, x64) | Breakfast Quay; GPL-2.0-or-later, text in `third-parties/rubberband/COPYING.txt`. Used for Automix time-stretching. [Rubber Band](https://breakfastquay.com/rubberband/) |
 | madVR | 0.92.17 | madshi; terms in `third-parties/madVR09217/license.txt`. Original files and license kept as distributed. [madVR](https://www.videohelp.com/software/madVR) |

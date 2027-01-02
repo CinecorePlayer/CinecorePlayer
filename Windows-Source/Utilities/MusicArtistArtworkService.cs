@@ -532,6 +532,22 @@ namespace CinecorePlayer2025.Utilities
             finally { _ = Task.Delay(1100).ContinueWith(_ => MusicBrainzGate.Release(), TaskScheduler.Default); }
         }
 
+        /// <summary>Ricerca per nome su MusicBrainz (JSON), una alla volta come chiede il servizio; null se non risponde.</summary>
+        internal static async Task<string?> MusicBrainzSearchAsync(string artist)
+        {
+            await MusicBrainzGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, "https://musicbrainz.org/ws/2/artist/?fmt=json&limit=10&query=" +
+                    Uri.EscapeDataString("artist:\"" + artist.Replace("\\", " ").Replace("\"", " ") + "\" OR alias:\"" + artist.Replace("\\", " ").Replace("\"", " ") + "\""));
+                request.Headers.UserAgent.ParseAdd("CinecorePlayer/0.3 (https://github.com/CinecorePlayer/CinecorePlayer)");
+                using var response = await Http.SendAsync(request).ConfigureAwait(false);
+                return response.IsSuccessStatusCode ? await response.Content.ReadAsStringAsync().ConfigureAwait(false) : null;
+            }
+            catch { return null; }
+            finally { _ = Task.Delay(1100).ContinueWith(_ => MusicBrainzGate.Release(), TaskScheduler.Default); }
+        }
+
         private static async Task<string?> MusicBrainzLookupAsync(string artist, string? album)
         {
             try

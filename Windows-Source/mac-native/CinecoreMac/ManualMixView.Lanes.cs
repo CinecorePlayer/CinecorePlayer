@@ -29,6 +29,8 @@ internal sealed partial class ManualMixView
 
     private bool LanesAvailable => _ready && !(_vol == TransitionCurves.VolumeNone && !_auto);
     private bool LaneBipolar => _editLane == "filter";
+    /// <summary>Valore in cima alla corsia: i bassi salgono oltre lo zero fino a +6 dB.</summary>
+    private double LaneMax => _editLane == "bass" ? TransitionCurves.BassBoostMax : 1;
 
     /// <summary>Le corsie da salvare o da passare alle curve (null se non ce n'e' nessuna).</summary>
     private Dictionary<string, double[]>? LanesForSave()
@@ -93,14 +95,18 @@ internal sealed partial class ManualMixView
     private double LaneY(Rect lane, double v)
     {
         double top = LaneTop(lane), bottom = LaneBottom(lane);
-        double u = LaneBipolar ? (Math.Clamp(v, -1, 1) + 1) / 2 : Math.Clamp(v, 0, 1);
+        double u = LaneBipolar ? (Math.Clamp(v, -1, 1) + 1) / 2 : Math.Clamp(v, 0, LaneMax) / LaneMax;
         return bottom - u * (bottom - top);
     }
     private double LaneValueAtY(Rect lane, double y)
     {
         double top = LaneTop(lane), bottom = LaneBottom(lane);
         double u = Math.Clamp((bottom - y) / Math.Max(1, bottom - top), 0, 1);
-        if (!LaneBipolar) return u;
+        if (!LaneBipolar)
+        {
+            double b = u * LaneMax;
+            return LaneMax > 1 && Math.Abs(b - 1) < 0.04 ? 1 : b; // i bassi: lo zero (invariati) attira
+        }
         double v = u * 2 - 1;
         return Math.Abs(v) < 0.05 ? 0 : v; // la linea di mezzo (filtro aperto) attira
     }
@@ -108,33 +114,45 @@ internal sealed partial class ManualMixView
 
     private void LayoutLaneChips()
     {
-        double h = P(26), y = _playMix.Center.Y - h / 2, x = _editor.Left + P(4);
-        var face = new Typeface(new FontFamily(AppAssets.Root + "Assets/Fonts#Inter"), FontStyle.Normal, FontWeight.SemiBold);
-        for (int i = 0; i < 4; i++)
-        {
-            double w = P(22) + UiText.Get(LaneLabels[i], face, P(12.5), Colors.White).Width;
-            _laneChips[i] = new Rect(x, y, w, h);
-            x += w + P(6);
-        }
-        _laneReset = _lanes.Count > 0 ? new Rect(x + P(6), y, P(92), h) : default;
+        double h = P(26), y = _playMix.Center.Y - h / 2;
+        Array.Clear(_laneChips);
+        _laneReset = _lanes.Count > 0 ? new Rect(_editor.Left + P(10), y, P(92), h) : default;
     }
+
+    private Rect _barsChip;
 
     private static string LaneKey(int i) => TransitionCurves.LaneNames[i];
 
+    /// <summary>Colore di ogni corsia: lo stesso della sua riga in basso e della sua linea sul grafico.</summary>
+    internal static Color LaneColor(string lane) => lane switch
+    {
+        "bass" => Color.FromRgb(255, 205, 96),
+        "filter" => Color.FromRgb(244, 146, 178),
+        "echo" => Color.FromRgb(185, 163, 232),
+        "loop" => Color.FromRgb(255, 159, 10),
+        _ => Hi,
+    };
+
+    /// <summary>Le corsie che hanno una linea sul grafico: quelle che le scelte in basso rendono attive, o disegnate a mano.</summary>
+    private List<string> VisibleLanes()
+    {
+        var list = new List<string>();
+        if (!LanesAvailable) return list;
+        bool Drawn(string l) => _lanes.ContainsKey("out." + l) || _lanes.ContainsKey("in." + l);
+        int eq = _auto ? TransitionCurves.EqBassMid : _eq, filter = _auto ? TransitionCurves.FilterNone : _filter;
+        // [NOI, 2026-11-24] Bassi e filtro sempre sul grafico, come le tre linee di Spotify: se non fanno niente sono piatte
+        // e tratteggiate, ma si possono prendere e disegnare subito (prima sparivano e sembrava che mancassero).
+        list.Add("bass");
+        list.Add("filter");
+        if ((!_auto && (_fx == TransitionCurves.FxEcho || _fx is >= TransitionCurves.FxEchoHalfCut and <= TransitionCurves.FxDelayHalfCut)) || Drawn("echo")) list.Add("echo");
+        list.Add("vol");
+        if (_editLane is { } edit && list.Remove(edit)) list.Add(edit); // la scelta per ultima: sta sopra
+        return list;
+    }
+
     private void DrawLaneChips(DrawingContext ctx)
     {
-        if (!LanesAvailable) { Array.Clear(_laneChips); _laneReset = default; return; }
         LayoutLaneChips();
-        for (int i = 0; i < 4; i++)
-        {
-            var r = _laneChips[i];
-            bool on = _editLane == LaneKey(i), hot = _hover == "lane" + i;
-            bool drawn = _lanes.ContainsKey("out." + LaneKey(i)) || _lanes.ContainsKey("in." + LaneKey(i));
-            ctx.DrawRectangle(B(on ? Hi : A(UiTheme.Text, hot ? 34 : 18)), null, r, r.Height / 2, r.Height / 2);
-            var ink = on ? Sheet : UiTheme.Text;
-            TextIn(ctx, LaneLabels[i], P(12.5), UiSemibold, ink, r, TextAlignment.Center);
-            if (drawn) ctx.DrawEllipse(B(on ? Sheet : Hi), null, new Point(r.Right - P(7), r.Top + P(7)), P(2.5), P(2.5));
-        }
         if (_laneReset.Width > 0)
         {
             bool hot = _hover == "laneReset";
@@ -142,47 +160,77 @@ internal sealed partial class ManualMixView
         }
     }
 
-    /// <summary>La corsia scelta su un deck: linea, area e punti da trascinare (sopra le curve del preset).</summary>
-    private void DrawLane(DrawingContext ctx, bool outgoing)
+    /// <summary>Una corsia su un deck: linea nel suo colore, punti da trascinare (sopra le curve del preset).</summary>
+    private void DrawLane(DrawingContext ctx, bool outgoing, string lane)
     {
-        if (_editLane is not { } lane || !LanesAvailable) return;
-        var r = LaneOf(outgoing);
-        var pts = LanePointsFor(outgoing, lane);
-        if (pts.Count == 0) return;
-        double x0 = X(0), x1 = X(_fade);
-        var ink = outgoing ? TintA : TintB;
-        // Guida: la linea di mezzo del filtro (aperto) o il fondo.
-        double guideY = LaneBipolar ? LaneY(r, 0) : LaneY(r, 0);
-        ctx.DrawLine(new Pen(B(A(UiTheme.Text, 50)), Math.Max(1, K), DashStyle.Dash), new Point(x0, guideY), new Point(x1, guideY));
-        if (LaneBipolar)
+        var keep = _editLane; _editLane = lane;
+        try
         {
-            TextIn(ctx, "passa-alto", P(10.5), UiRegular, UiTheme.Muted, new Rect(x1 + P(6), LaneTop(r) - P(6), P(90), P(14)));
-            TextIn(ctx, "passa-basso", P(10.5), UiRegular, UiTheme.Muted, new Rect(x1 + P(6), LaneBottom(r) - P(8), P(90), P(14)));
+            var r = LaneOf(outgoing);
+            var pts = LanePointsFor(outgoing, lane);
+            if (pts.Count == 0) return;
+            double x0 = X(0), x1 = X(_fade);
+            var color = LaneColor(lane);
+            bool selected = keep == lane, touched = selected || HoverLaneIs(lane);
+            double guideY = LaneY(r, 0);
+            var line = new List<Point> { new(x0, LanePoint(outgoing, pts[0]).Y) };
+            line.AddRange(pts.Select(p => LanePoint(outgoing, p)));
+            line.Add(new Point(x1, LanePoint(outgoing, pts[^1]).Y));
+            if (lane == "bass" && touched)
+            {
+                // Lo zero dei bassi: sotto si tagliano, sopra si alzano (fino a +6 dB).
+                double zeroY = LaneY(r, 1);
+                ctx.DrawLine(new Pen(B(A(UiTheme.Text, 40)), Math.Max(1, K), DashStyle.Dash), new Point(x0, zeroY), new Point(x1, zeroY));
+                if (selected) TextIn(ctx, "+6 dB", P(10.5), UiRegular, UiTheme.Muted, new Rect(x1 + P(6), LaneTop(r) - P(6), P(90), P(14)));
+            }
+            if (lane == "filter")
+            {
+                ctx.DrawLine(new Pen(B(A(UiTheme.Text, 40)), Math.Max(1, K), DashStyle.Dash), new Point(x0, guideY), new Point(x1, guideY));
+                if (selected)
+                {
+                    TextIn(ctx, "passa-alto", P(10.5), UiRegular, UiTheme.Muted, new Rect(x1 + P(6), LaneTop(r) - P(6), P(90), P(14)));
+                    TextIn(ctx, "passa-basso", P(10.5), UiRegular, UiTheme.Muted, new Rect(x1 + P(6), LaneBottom(r) - P(8), P(90), P(14)));
+                }
+            }
+            var geo = Polyline(line);
+            bool flat = line.All(q => Math.Abs(q.Y - line[0].Y) < .5);
+            if (flat && !touched)
+            {
+                // Linea a riposo: piu' sottile ma intera e staccata dall'onda (tratteggiata e chiara spariva).
+                ctx.DrawGeometry(null, new Pen(B(A(Sheet, 130)), Math.Max(3, 4 * K), lineCap: PenLineCap.Round), geo);
+                ctx.DrawGeometry(null, new Pen(B(A(color, 205)), Math.Max(1.2, 1.5 * K), lineCap: PenLineCap.Round), geo);
+                return;
+            }
+            ctx.DrawGeometry(null, new Pen(B(A(Sheet, touched ? 150 : 90)), Math.Max(3.5, 5 * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geo);
+            ctx.DrawGeometry(null, new Pen(B(touched ? color : A(color, 216)), Math.Max(1.6, (touched ? 2.8 : 1.9) * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geo);
+            string key = LaneIndexOf(lane).ToString(CultureInfo.InvariantCulture);
+            if (!touched) return;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                var c = LanePoint(outgoing, pts[i]);
+                bool hot = _hover == $"pt{(outgoing ? 'A' : 'B')}{key}_{i}" || _lanePoint && _laneOut == outgoing && _laneIndex == i && selected;
+                double rad = hot ? P(7) : P(4.5);
+                ctx.DrawEllipse(B(color), new Pen(B(A(Sheet, 230)), Math.Max(1.4, 2 * K)), c, rad, rad);
+                if (hot) TextIn(ctx, LaneText(lane, pts[i].Y), P(11.5), UiSemibold, UiTheme.Text,
+                    new Rect(c.X - P(60), c.Y < r.Center.Y ? c.Y + P(10) : c.Y - P(26), P(120), P(16)), TextAlignment.Center);
+            }
         }
-        var line = new List<Point> { new(x0, LanePoint(outgoing, pts[0]).Y) };
-        line.AddRange(pts.Select(p => LanePoint(outgoing, p)));
-        line.Add(new Point(x1, LanePoint(outgoing, pts[^1]).Y));
-        var area = line.Concat(new[] { new Point(x1, guideY), new Point(x0, guideY) }).ToList();
-        // Area velata nel colore del brano; linea chiara con alone scuro: si legge sopra l'onda di qualunque colore.
-        ctx.DrawGeometry(B(A(Sheet, 120)), null, Polyline(area, closed: true));
-        var geo = Polyline(line);
-        ctx.DrawGeometry(null, new Pen(B(A(Sheet, 220)), Math.Max(5, 7 * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geo);
-        ctx.DrawGeometry(null, new Pen(B(Hi), Math.Max(2, 2.6 * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geo);
-        for (int i = 0; i < pts.Count; i++)
-        {
-            var c = LanePoint(outgoing, pts[i]);
-            bool hot = _hover == $"pt{(outgoing ? 'A' : 'B')}{i}" || _lanePoint && _laneOut == outgoing && _laneIndex == i;
-            double rad = hot ? P(7) : P(5);
-            ctx.DrawEllipse(B(ink), new Pen(B(Hi), Math.Max(1.6, 2.2 * K)), c, rad, rad);
-            if (hot) TextIn(ctx, LaneText(lane, pts[i].Y), P(11.5), UiSemibold, UiTheme.Text,
-                new Rect(c.X - P(60), c.Y < r.Center.Y ? c.Y + P(10) : c.Y - P(26), P(120), P(16)), TextAlignment.Center);
-        }
+        finally { _editLane = keep; }
     }
+
+    /// <summary>Vero se il puntatore e' su un punto o sulla linea di questa corsia.</summary>
+    private bool HoverLaneIs(string lane)
+    {
+        int at = _hover.StartsWith("pt", StringComparison.Ordinal) && _hover.Length > 4 ? 3 : _hover.StartsWith("add", StringComparison.Ordinal) && _hover.Length == 5 ? 4 : -1;
+        return at > 0 && _hover[at] - '0' == LaneIndexOf(lane);
+    }
+
+    private static int LaneIndexOf(string lane) => Array.IndexOf(TransitionCurves.LaneNames, lane);
 
     private static string LaneText(string lane, double v) => lane switch
     {
         "vol" => v <= 0.001 ? "muto" : (20 * Math.Log10(v)).ToString("0.0", CultureInfo.CurrentCulture) + " dB",
-        "bass" => v >= 0.999 ? "bassi pieni" : (TransitionCurves.BassKillDb * (1 - v)).ToString("0", CultureInfo.CurrentCulture) + " dB",
+        "bass" => Math.Abs(v - 1) < 0.001 ? "bassi pieni" : (v > 1 ? "+" : "") + (TransitionCurves.BassKillDb * (1 - v)).ToString("0.#", CultureInfo.CurrentCulture) + " dB",
         "echo" => (v * 100).ToString("0", CultureInfo.CurrentCulture) + " % eco",
         _ => Math.Abs(v) < 0.01 ? "aperto" : v > 0
             ? "passa-alto " + Hz(20 * Math.Pow(6000 / 20.0, v)) : "passa-basso " + Hz(20000 * Math.Pow(120 / 20000.0, -v)),
@@ -191,28 +239,51 @@ internal sealed partial class ManualMixView
 
     // ------------------------------------------------------------------ input
 
-    /// <summary>Colpo sulle corsie: chip, "Ripristina", punto ("ptA3"), curva da arricchire ("addA").</summary>
+    /// <summary>Colpo sulle corsie: "Ripristina", un punto ("ptA2_3" = brano A, corsia 2, punto 3) o la linea ("addB1").</summary>
     private string? LaneHit(Point p)
     {
         if (!LanesAvailable) return null;
-        for (int i = 0; i < 4; i++) if (_laneChips[i].Contains(p)) return "lane" + i;
         if (_laneReset.Width > 0 && _laneReset.Contains(p)) return "laneReset";
-        if (_editLane is not { } lane || _preview.Playing) return null;
-        foreach (bool outgoing in new[] { true, false })
+        if (_preview.Playing) return null;
+        var keep = _editLane;
+        try
         {
-            var r = LaneOf(outgoing);
-            if (!r.Contains(p)) continue;
-            var pts = LanePointsFor(outgoing, lane);
-            int best = -1; double bestD = P(10);
-            for (int i = 0; i < pts.Count; i++)
+            string? line = null; double lineD = P(9);
+            foreach (bool outgoing in new[] { true, false })
             {
-                var c = LanePoint(outgoing, pts[i]);
-                double d = Math.Sqrt((c.X - p.X) * (c.X - p.X) + (c.Y - p.Y) * (c.Y - p.Y));
-                if (d <= bestD) { bestD = d; best = i; }
+                var r = LaneOf(outgoing);
+                if (!r.Contains(p)) continue;
+                foreach (var lane in VisibleLanes().AsEnumerable().Reverse())
+                {
+                    _editLane = lane;
+                    var pts = LanePointsFor(outgoing, lane);
+                    string tag = $"{(outgoing ? 'A' : 'B')}{LaneIndexOf(lane)}";
+                    int best = -1; double bestD = P(10);
+                    for (int i = 0; i < pts.Count; i++)
+                    {
+                        var c = LanePoint(outgoing, pts[i]);
+                        double d = Math.Sqrt((c.X - p.X) * (c.X - p.X) + (c.Y - p.Y) * (c.Y - p.Y));
+                        if (d <= bestD) { bestD = d; best = i; }
+                    }
+                    if (best >= 0) return $"pt{tag}_{best}";
+                    if (p.X < X(0) - P(2) || p.X > X(_fade) + P(2) || pts.Count == 0) continue;
+                    // Distanza verticale dalla linea (interpolata fra i punti, piatta ai due estremi).
+                    double u = Math.Clamp(Tau(p.X) / Math.Max(0.01, _fade), 0, 1), y = LanePoint(outgoing, pts[0]).Y;
+                    if (u >= pts[^1].X) y = LanePoint(outgoing, pts[^1]).Y;
+                    else for (int i = 1; i < pts.Count; i++)
+                        if (u <= pts[i].X)
+                        {
+                            double t = (u - pts[i - 1].X) / Math.Max(1e-9, pts[i].X - pts[i - 1].X);
+                            y = LanePoint(outgoing, pts[i - 1]).Y + (LanePoint(outgoing, pts[i]).Y - LanePoint(outgoing, pts[i - 1]).Y) * t;
+                            break;
+                        }
+                    double dy = Math.Abs(y - p.Y);
+                    if (dy <= lineD) { lineD = dy; line = $"add{tag}"; }
+                }
+                if (line != null) return line;
             }
-            if (best >= 0) return $"pt{(outgoing ? 'A' : 'B')}{best}";
-            if (p.X >= X(0) - P(2) && p.X <= X(_fade) + P(2)) return outgoing ? "addA" : "addB";
         }
+        finally { _editLane = keep; }
         return null;
     }
 
@@ -222,6 +293,9 @@ internal sealed partial class ManualMixView
         if (!_auto) return;
         _auto = false;
         _vol = TransitionCurves.VolumeFade; _eq = TransitionCurves.EqBassMid; _filter = TransitionCurves.FilterNone; _fx = TransitionCurves.FxNone;
+        // Il loop scelto dall'automix resta quando si ritocca a mano.
+        if (_autoPlan?.Curves?.Out is { } outDeck && outDeck.LoopOn.ValueAt(0.5) > 0.5 && LoopChoices.Contains((int)Math.Round(outDeck.LoopBeats)))
+            _loopBeats = (int)Math.Round(outDeck.LoopBeats);
     }
 
     private List<(double X, double Y)> Materialize(bool outgoing, string lane)
@@ -234,33 +308,28 @@ internal sealed partial class ManualMixView
     /// <summary>Vero se il clic era sulle corsie (gestito qui).</summary>
     private bool LanePressed(string hit, Point pos, bool right, IPointer pointer)
     {
-        if (hit.StartsWith("lane", StringComparison.Ordinal) && hit.Length == 5 && char.IsDigit(hit[4]))
-        {
-            string lane = LaneKey(hit[4] - '0');
-            _editLane = _editLane == lane ? null : lane;
-            InvalidateVisual();
-            return true;
-        }
         if (hit == "laneReset")
         {
             StopPreview();
-            if (_editLane != null && (_lanes.ContainsKey("out." + _editLane) || _lanes.ContainsKey("in." + _editLane))) ClearLanes(_editLane);
-            else _lanes.Clear();
+            _lanes.Clear(); _editLane = null;
             _userChanged = true;
             InvalidateVisual();
             return true;
         }
-        if (_editLane is not { } edit) return false;
-        bool isPoint = hit.StartsWith("pt", StringComparison.Ordinal), isAdd = hit is "addA" or "addB";
+        bool isPoint = hit.StartsWith("pt", StringComparison.Ordinal) && hit.Length > 4, isAdd = hit.StartsWith("add", StringComparison.Ordinal) && hit.Length == 5;
         if (!isPoint && !isAdd) return false;
         StopPreview();
         LeaveAuto();
-        bool outgoing = isPoint ? hit[2] == 'A' : hit == "addA";
+        bool outgoing = isPoint ? hit[2] == 'A' : hit[3] == 'A';
+        int laneIndex = isPoint ? hit[3] - '0' : hit[4] - '0';
+        if (laneIndex < 0 || laneIndex >= TransitionCurves.LaneNames.Length) return false;
+        string edit = LaneKey(laneIndex);
+        _editLane = edit;
         var pts = Materialize(outgoing, edit);
         _userChanged = true;
         if (isPoint)
         {
-            int index = int.Parse(hit[3..], CultureInfo.InvariantCulture);
+            int index = int.Parse(hit[5..], CultureInfo.InvariantCulture);
             if (right)
             {
                 if (pts.Count > 2 && index < pts.Count) pts.RemoveAt(index);
@@ -319,17 +388,9 @@ internal sealed partial class ManualMixView
 
     private string? LaneTip(string hover)
     {
-        if (hover.StartsWith("lane", StringComparison.Ordinal) && hover.Length == 5 && char.IsDigit(hover[4]))
-            return (hover[4] - '0') switch
-            {
-                0 => "Disegna il volume dei due brani",
-                1 => "Disegna quando entrano e escono i bassi",
-                2 => "Disegna il filtro: sopra la linea il passa-alto, sotto il passa-basso",
-                _ => "Disegna quanto brano finisce nell'eco (a tempo)",
-            };
-        if (hover == "laneReset") return "Torna alle curve del preset (della corsia scelta, o di tutte)";
-        if (hover.StartsWith("pt", StringComparison.Ordinal)) return "Trascina il punto (Maiuscole: senza aggancio). Tasto destro: toglilo";
-        if (hover is "addA" or "addB") return "Clic per aggiungere un punto qui";
+        if (hover == "laneReset") return "Torna alle curve del preset";
+        if (hover.StartsWith("pt", StringComparison.Ordinal) && hover.Length > 4) return "Trascina il punto (Maiuscole: senza aggancio). Tasto destro: toglilo";
+        if (hover.StartsWith("add", StringComparison.Ordinal) && hover.Length == 5) return "Trascina la linea: aggiunge un punto. Gli stessi colori delle righe sotto";
         return null;
     }
 

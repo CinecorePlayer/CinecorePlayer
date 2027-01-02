@@ -18,6 +18,7 @@ third-parties/
 ├─ XySubFilter_3.1.0.752_x64/     XySubFilter.dll, ...
 ├─ libaacs/               libaacs.dll, libbdplus.dll, libgcrypt-20.dll, libgpg-error-0.dll, licenses/
 ├─ rubberband/            rubberband.dll, COPYING.txt
+├─ yamnet/                yamnet.onnx, LICENSE.txt, NOTICE.txt  (da huggingface.co/audiomagic/yamnet-onnx)
 └─ installers/            LAVFilters-0.80.exe, MPC-Audio-Decoder-x64.exe, MPC-Audio-Renderer-x64.exe  (solo per l'installer)
 ```
 

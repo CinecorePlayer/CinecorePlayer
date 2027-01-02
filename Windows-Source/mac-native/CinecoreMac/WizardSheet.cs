@@ -32,6 +32,14 @@ internal static class WizardSheet
         return new Rect(size.Width - 64 * u - 120 * u, 34 * u + 18, 120 * u, 36 * u);
     }
 
+    /// <summary>La X in alto a destra (come Impostazioni): quadrato allineato a destra e al centro della riga di Annulla.</summary>
+    public static Rect CloseX(Size size)
+    {
+        var c = Cancel(size);
+        double u = Scale(size), box = Math.Round(40 * u);
+        return new Rect(Math.Round(c.Right - box + 8 * u), Math.Round(c.Center.Y - box / 2), box, box);
+    }
+
     public static Color Back => UiTheme.Panel;
 
     /// <summary>
@@ -154,6 +162,9 @@ internal static class WizardSheet
         var ft = Text(label, 18 * u, Semibold, hover ? Ink(alpha) : Soft(alpha), r.Width, 1, TextAlignment.Center);
         ctx.DrawText(ft, new Point(r.X, r.Y + (r.Height - ft.Height) / 2));
     }
+
+    /// <summary>La X da sola nel suo riquadro (schede nello stile di Musica).</summary>
+    public static void DrawCloseX(DrawingContext ctx, Rect r, bool hover, double u) => DrawCancel(ctx, r, hover, u);
 
     /// <summary>
     /// Chiusura delle schede: la stessa X delle Impostazioni, allineata a destra nel rettangolo (prima era il testo

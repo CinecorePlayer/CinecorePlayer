@@ -1,4 +1,4 @@
-# italiano	inglese	spagnolo
+﻿# italiano	inglese	spagnolo
 Film	Movies	Películas
 Serie TV	TV Shows	Series
 Leggo il file…	Reading the file…	Leyendo el archivo…
@@ -128,7 +128,7 @@ Analisi audio non riuscita.	Audio analysis failed.	Error en el análisis de audi
 Analisi audio pronta, apri Sincronizzazione audio	Audio analysis ready, open Audio sync	Análisis de audio listo, abre Sincronización de audio
 Analisi audio: risultato incerto, apri Sincronizzazione audio	Audio analysis: uncertain result, open Audio sync	Análisis de audio: resultado dudoso, abre Sincronización de audio
 Analisi audio: velocità diversa, serve una copia convertita	Audio analysis: different speed, a converted copy is needed	Análisis de audio: velocidad distinta, se necesita una copia convertida
-Analisi automatica: solo per i file sul Mac. Il ritardo manuale funziona.	Automatic analysis: only for files on the Mac. Manual delay works.	Análisis automático: solo para archivos en el Mac. El retardo manual funciona.
+Analisi automatica: solo per i file sul computer. Il ritardo manuale funziona.	Automatic analysis: only for files on the computer. Manual delay works.	Análisis automático: solo para archivos en el ordenador. El retardo manual funciona.
 Analisi completata in {s}. Premi Applica.	Analysis completed in {s}. Press Apply.	Análisis completado en {s}. Pulsa Aplicar.
 Analisi del film {0}%	Analysing the film {0}%	Analizando la película {0}%
 Analisi fermata.	Analysis stopped.	Análisis detenido.
@@ -718,7 +718,7 @@ Luminanza media (Y)	Average luminance (Y)	Luminancia media (Y)
 Luminosità	Brightness	Brillo
 Luminosità nel film	Brightness in the film	Brillo en la película
 Luminoso	Bright	Luminoso
-L’analisi automatica richiede file sul Mac.	Automatic analysis needs files on the Mac.	El análisis automático necesita archivos en el Mac.
+L’analisi automatica richiede file sul computer.	Automatic analysis needs files on the computer.	El análisis automático necesita archivos en el ordenador.
 L’audio arriva {s} ms più tardi.	Audio arrives {s} ms later.	El audio llega {s} ms más tarde.
 L’audio arriva {s} ms prima.	Audio arrives {s} ms earlier.	El audio llega {s} ms antes.
 Maggio	May	Mayo
@@ -1948,3 +1948,534 @@ yt-dlp non disponibile: controlla la connessione a internet	yt-dlp not available
 YouTube rifiuta tutti i flussi di questo video	YouTube refuses every stream of this video	YouTube rechaza todos los flujos de este vídeo
 Valore non accettato.	Value not accepted.	Valor no aceptado.
 Anni {0}	{0}s	Años {0}
+Incrocio	Crossover	Cruce
+Calda	Warm blend	Cálida
+# [2026-11-24] mix manuale: stili allineati a Spotify, nuova impaginazione
+Volume	Volume	Volumen
+Effetti	Effects	Efectos
+Looping	Looping	Bucle
+Beatmatching	Beatmatching	Beatmatching
+volume	volume	volumen
+filtra	filter	filtro
+effetti	effects	efectos
+looping	looping	bucle
+beatmatching	beatmatching	beatmatching
+Loop di 1 battito	1-beat loop	Bucle de 1 tiempo
+Loop di {0} battiti	{0}-beat loop	Bucle de {0} tiempos
+Dimezzamento del loop	Loop halving	Bucle que se reduce a la mitad
+1 battuta	1 bar	1 compás
+{0} secondi	{0} seconds	{0} segundos
+Auto	Auto	Auto
+Non disponibile	Unavailable	No disponible
+Stile del passaggio: i passaggi pronti e le tecniche da DJ. Personalizzato quando ritocchi le voci o le linee	Transition style: ready-made transitions and DJ techniques. Custom when you adjust the settings or the lines	Estilo de la transición: transiciones listas y técnicas de DJ. Personalizado cuando retocas los ajustes o las líneas
+Durata del passaggio	Transition length	Duración de la transición
+Annulla (Ctrl+Z)	Undo (Ctrl+Z)	Deshacer (Ctrl+Z)
+Niente da annullare	Nothing to undo	Nada que deshacer
+Ripeti (Ctrl+Y)	Redo (Ctrl+Y)	Rehacer (Ctrl+Y)
+Niente da ripetere	Nothing to redo	Nada que rehacer
+Volume: come si incrociano i due brani (la linea bianca)	Volume: how the two songs cross (the white line)	Volumen: cómo se cruzan las dos canciones (la línea blanca)
+EQ: quando i bassi passano da un brano all'altro (la linea gialla)	EQ: when the bass moves from one song to the other (the yellow line)	EQ: cuándo pasan los graves de una canción a la otra (la línea amarilla)
+Filtra: passa-alto e passa-basso durante il passaggio (la linea rosa)	Filter: high-pass and low-pass during the transition (the pink line)	Filtro: paso alto y paso bajo durante la transición (la línea rosa)
+Effetti da DJ sul brano che esce: eco (la linea viola), riverbero, brake, spinback…	DJ effects on the outgoing song: echo (the purple line), reverb, brake, spinback…	Efectos de DJ en la canción que sale: eco (la línea morada), reverberación, brake, spinback…
+Looping: il brano che esce ripete i primi battiti del passaggio finché l'altro non è entrato; il dimezzamento lo accorcia verso la fine	Looping: the outgoing song repeats the first beats of the transition until the other one is in; halving shortens it toward the end	Bucle: la canción que sale repite los primeros tiempos de la transición hasta que entra la otra; la reducción lo acorta hacia el final
+Beatmatching: non disponibile, le battute sono incerte o i BPM troppo diversi	Beatmatching: unavailable, the beats are uncertain or the BPMs too different	Beatmatching: no disponible, los tiempos son inciertos o los BPM demasiado distintos
+Beatmatching: porta il brano che entra al tempo di quello che esce. Spento, ognuno resta al suo tempo	Beatmatching: brings the incoming song to the tempo of the outgoing one. Off, each keeps its own tempo	Beatmatching: lleva la canción que entra al tempo de la que sale. Apagado, cada una mantiene su tempo
+Eco a metà, taglio alla fine	Half-beat echo, cut	Eco de 1/2 tiempo, corte final
+Eco a metà, sfuma alla fine	Half-beat echo, fade	Eco de 1/2 tiempo, fundido final
+Eco a tre quarti, taglio	Three-quarter echo, cut	Eco de tres cuartos, corte
+Eco a tre quarti, sfuma	Three-quarter echo, fade	Eco de tres cuartos, fundido
+Ritardo a metà, taglio alla fine	Half-beat delay, cut	Retardo de 1/2 tiempo, corte
+Riverbero al centro	Reverb from the middle	Reverberación desde el centro
+Riverbero, taglio alla fine	Reverb, cut at the end	Reverberación, corte final
+Riverbero, sfuma alla fine	Reverb, fade at the end	Reverberación, fundido final
+Taglio centrale	Center cut	Corte central
+Taglio in entrata, sfuma in uscita	Cut in, fade out	Entra en seco, sale con fundido
+Sfuma in entrata, taglio in uscita	Fade in, cut out	Entra con fundido, sale en seco
+Veloce in entrata, lenta in uscita	Fast in, slow out	Entra rápido, sale lento
+Sfuma in entrata, veloce in uscita	Fade in, fast out	Entra con fundido, sale rápido
+Sfuma in entrata e in uscita	Fade in and out	Fundido al entrar y salir
+Scambio dei bassi centrale	Bass swap in the middle	Cambio de graves en el centro
+Scambio dei bassi finale	Bass swap at the end	Cambio de graves al final
+Dissolvenza a 3 bande	3-band fade	Fundido de 3 bandas
+Scambio dei bassi iniziale	Bass swap at the start	Cambio de graves al inicio
+Taglio dei bassi rapido	Quick bass cut	Corte de graves rápido
+Taglio dei bassi lungo	Long bass cut	Corte de graves largo
+Bassi in dissolvenza	Bass fade-out	Graves que se desvanecen
+Bassi sfumati a metà	Bass faded by the middle	Graves atenuados a la mitad
+Entra passa basso, esce passa alto	Low-pass in, high-pass out	Entra paso bajo, sale paso alto
+Passa alto in entrata e in uscita	High-pass in and out	Paso alto al entrar y salir
+Passa basso in entrata e in uscita	Low-pass in and out	Paso bajo al entrar y salir
+Passa alto in uscita	High-pass out	Paso alto de salida
+Passa basso in uscita	Low-pass out	Paso bajo de salida
+Passa alto in entrata	High-pass in	Paso alto de entrada
+Passa basso in entrata	Low-pass in	Paso bajo de entrada
+Entra passa alto, esce passa basso	High-pass in, low-pass out	Entra paso alto, sale paso bajo
+Passa alto a metà in uscita	Half high-pass out	Paso alto suave de salida
+Rumore in uscita alla fine	Noise out at the end	Ruido de salida al final
+Torna alle curve del preset	Back to the preset curves	Volver a las curvas del preset
+Trascina la linea: aggiunge un punto. Gli stessi colori delle righe sotto	Drag the line to add a point. Same colors as the settings below	Arrastra la línea para añadir un punto. Los mismos colores que los ajustes de abajo
+passa-alto	high-pass	paso alto
+passa-basso	low-pass	paso bajo
+passa-alto {s}	high-pass {s}	paso alto {s}
+passa-basso {s}	low-pass {s}	paso bajo {s}
+Auto {s}	Auto {s}	Auto {s}
+In alto scegli lo stile del passaggio (quelli pronti e le tecniche da DJ) e la durata; in fondo Volume, EQ, Filtra, Effetti e Looping lo regolano voce per voce. Ogni voce ha la sua linea colorata sulle onde: trascinala per ritoccarla, il tasto destro toglie un punto.	At the top, pick the transition style (ready-made ones and DJ techniques) and the length; at the bottom, Volume, EQ, Filter, Effects and Looping adjust it one setting at a time. Each setting has its own colored line on the waveforms: drag it to adjust, right-click removes a point.	Arriba eliges el estilo de la transición (los listos y las técnicas de DJ) y la duración; abajo, Volumen, EQ, Filtro, Efectos y Bucle lo ajustan uno por uno. Cada ajuste tiene su línea de color sobre las ondas: arrástrala para retocarla, el clic derecho quita un punto.
+Tempo	Tempo	Tempo
+eq	eq	eq
+stessa tonalità	same key	misma tonalidad
+si mescolano bene	mix well	se mezclan bien
+abbastanza vicine	fairly close	bastante cercanas
+tonalità lontane	distant keys	tonalidades lejanas
+loop sul brano che esce	loop on the outgoing track	bucle en la canción que sale
+sovrapposizione breve e morbida	short, soft overlap	superposición breve y suave
+riverbero in uscita	reverb out	reverberación de salida
+fusione con filtro	filtered blend	fusión con filtro
+loop roll e drop	loop roll and drop	loop roll y drop
+frenata	brake	frenada
+gate in uscita	gate out	gate de salida
+filtro che sale	rising filter	filtro ascendente
+con loop	with loop	con bucle
+mix a tempo	beat-matched mix	mezcla a tempo
+si ripete ×	repeats ×	se repite ×
+loop	loop	bucle
+tonalità incerta	uncertain key	tonalidad incierta
+loop sull'inizio del brano che entra	loop on the start of the incoming track	bucle al inicio de la canción que entra
+entrambi pieni, poi il primo esce	both at full volume, then the first leaves	ambas a tope, luego sale la primera
+uno sale mentre l'altro scende	one rises as the other falls	una sube mientras la otra baja
+incrocio a velocità costante	steady crossfade	cruce a velocidad constante
+lento all'inizio e alla fine	slow at the start and the end	lento al principio y al final
+cambio netto a metà	clean switch halfway	cambio seco a la mitad
+il nuovo parte quando l'altro finisce	the new track starts when the other ends	la nueva empieza cuando termina la otra
+il nuovo entra di colpo, il vecchio sfuma	the new track cuts in, the old one fades	la nueva entra de golpe, la anterior se desvanece
+il nuovo sale, il vecchio si ferma di colpo	the new track rises, the old one stops dead	la nueva sube, la anterior se corta de golpe
+il nuovo arriva subito, il vecchio resta a lungo	the new track arrives fast, the old one lingers	la nueva llega enseguida, la anterior se queda
+il nuovo sale piano, il vecchio va via presto	the new track rises slowly, the old one leaves early	la nueva sube despacio, la anterior se va pronto
+i bassi seguono il volume	the bass follows the volume	los graves siguen el volumen
+i bassi passano al nuovo a metà	the bass moves to the new track halfway	los graves pasan a la nueva a la mitad
+i bassi passano al nuovo alla fine	the bass moves to the new track at the end	los graves pasan a la nueva al final
+bassi, medi e alti si scambiano uno alla volta	lows, mids and highs swap one at a time	graves, medios y agudos se cambian uno a uno
+i bassi passano al nuovo subito	the bass moves to the new track straight away	los graves pasan a la nueva enseguida
+il vecchio perde i bassi in fretta	the old track loses its bass quickly	la anterior pierde los graves rápido
+il vecchio perde i bassi piano piano	the old track loses its bass gradually	la anterior pierde los graves poco a poco
+i bassi si incrociano dolcemente	the bass lines cross gently	los graves se cruzan suavemente
+i bassi del vecchio spariscono entro metà	the old track's bass is gone by halfway	los graves de la anterior desaparecen a la mitad
+suono pieno	full sound	sonido completo
+il nuovo entra ovattato, il vecchio si fa sottile	the new track comes in muffled, the old one thins out	la nueva entra apagada, la anterior se adelgaza
+entrambi sottili durante il passaggio	both thin during the transition	ambas finas durante la transición
+entrambi ovattati durante il passaggio	both muffled during the transition	ambas apagadas durante la transición
+il vecchio si fa sottile mentre esce	the old track thins out as it leaves	la anterior se adelgaza al salir
+il vecchio si fa ovattato mentre esce	the old track gets muffled as it leaves	la anterior se apaga al salir
+il nuovo entra sottile e si riempie	the new track comes in thin and fills out	la nueva entra fina y se llena
+il nuovo entra ovattato e si apre	the new track comes in muffled and opens up	la nueva entra apagada y se abre
+il nuovo entra sottile, il vecchio si chiude	the new track comes in thin, the old one closes down	la nueva entra fina, la anterior se cierra
+il vecchio si assottiglia a metà	the old track thins out halfway	la anterior se adelgaza a la mitad
+un fruscio che sale sul finale	a rising noise at the end	un ruido que sube al final
+nessun effetto	no effect	sin efecto
+il vecchio lascia una scia di eco	the old track leaves an echo trail	la anterior deja una estela de eco
+il vecchio si scioglie in un riverbero	the old track melts into reverb	la anterior se disuelve en reverberación
+il vecchio ripete una battuta	the old track repeats one bar	la anterior repite un compás
+ripetizioni sempre più fitte	ever faster repeats	repeticiones cada vez más rápidas
+il vecchio rallenta fino a fermarsi	the old track slows to a stop	la anterior frena hasta pararse
+il vecchio gira all'indietro, come un vinile	the old track spins back like vinyl	la anterior gira hacia atrás, como un vinilo
+il vecchio si spezza a ritmo	the old track chops in rhythm	la anterior se corta a ritmo
+un suono che sale verso il nuovo	a sound rising into the new track	un sonido que sube hacia la nueva
+la tensione sale, poi il nuovo esplode	tension builds, then the new track drops	la tensión sube y luego entra la nueva
+eco da metà, poi stop netto	echo from halfway, then a hard stop	eco desde la mitad, luego corte seco
+eco da metà che si spegne	echo from halfway that fades out	eco desde la mitad que se apaga
+eco sul finale, poi stop netto	echo near the end, then a hard stop	eco al final, luego corte seco
+eco sul finale che si spegne	echo near the end that fades out	eco al final que se apaga
+ripetizioni da metà, poi stop netto	repeats from halfway, then a hard stop	repeticiones desde la mitad, luego corte seco
+riverbero nel mezzo del passaggio	reverb in the middle of the transition	reverberación en mitad de la transición
+riverbero, poi stop netto	reverb, then a hard stop	reverberación, luego corte seco
+riverbero che si spegne	reverb that fades out	reverberación que se apaga
+il brano che esce suona normale	the outgoing track plays normally	la canción que sale suena normal
+il loop si accorcia sempre di più	the loop keeps getting shorter	el bucle se acorta cada vez más
+ripete un pezzo mentre entra l'altro	repeats a slice while the other comes in	repite un fragmento mientras entra la otra
+tempi troppo diversi	tempos too far apart	tempos demasiado distintos
+il nuovo va al tempo del vecchio	the new track follows the old one's tempo	la nueva sigue el tempo de la anterior
+ognuno al suo tempo	each at its own tempo	cada una a su tempo
+scelto dall'automix	chosen by Automix	elegido por Automix
+ripete un pezzo del vecchio mentre entra il nuovo	repeats a slice of the old track while the new one comes in	repite un fragmento de la anterior mientras entra la nueva
+ripete l'inizio del nuovo finché l'altro finisce	repeats the new track's opening until the other ends	repite el inicio de la nueva hasta que termina la otra
+il nuovo va a mezzo tempo del vecchio	the new track runs at half the old one's tempo	la nueva va a mitad de tempo de la anterior
+il nuovo va a doppio tempo del vecchio	the new track runs at double the old one's tempo	la nueva va al doble de tempo de la anterior
+Miglioramento del suono	Sound enhancement	Mejora del sonido
+Voce in primo piano	Voice clarity	Voz en primer plano
+Rinforza la voce al centro dell’immagine stereo, solo quando c’è voce (come i dialoghi chiari dei televisori).	Boosts the voice in the centre of the stereo image, only when someone is singing or speaking (like the clear dialogue mode on TVs).	Refuerza la voz en el centro de la imagen estéreo, solo cuando hay voz (como el modo de diálogos claros de los televisores).
+Volume costante	Constant volume	Volumen constante
+Modalità notte: i passaggi forti scendono, quelli deboli salgono. Il limiter tiene i picchi.	Night mode: loud passages come down, quiet ones come up. The limiter holds the peaks.	Modo nocturno: los pasajes fuertes bajan y los suaves suben. El limitador contiene los picos.
+Dinamici: più bassi quando mancano, meno quando ci sono già. Virtuali: armoniche per casse piccole e portatili.	Dynamic: more bass when it’s missing, less when it’s already there. Virtual: harmonics for small speakers and laptops.	Dinámicos: más graves cuando faltan, menos cuando ya los hay. Virtuales: armónicos para altavoces pequeños y portátiles.
+Ridà armoniche agli alti dei file compressi (MP3, streaming).	Restores high-frequency harmonics to compressed files (MP3, streaming).	Devuelve armónicos a los agudos de los archivos comprimidos (MP3, streaming).
+Spenti	Off	Desactivados
+Dinamici leggeri	Dynamic, light	Dinámicos suaves
+Dinamici medi	Dynamic, medium	Dinámicos medios
+Dinamici forti	Dynamic, strong	Dinámicos fuertes
+Virtuali (casse piccole)	Virtual (small speakers)	Virtuales (altavoces pequeños)
+Guarda insieme…	Watch together…	Ver juntos…
+Guarda insieme	Watch together	Ver juntos
+Guardate lo stesso film insieme, ognuno sul suo computer, anche da lontano. Serve che tutti e due abbiate il film: passano solo play, pausa e salti.	Watch the same movie together, each on your own computer, even far apart. You both need the movie: only play, pause and jumps are shared.	Ved la misma película juntos, cada uno en su ordenador, aunque estéis lejos. Los dos necesitáis la película: solo se comparten reproducir, pausa y saltos.
+Invita un amico	Invite a friend	Invitar a un amigo
+Ho ricevuto un invito	I got an invite	He recibido una invitación
+Preparo il collegamento	Getting the connection ready	Preparando la conexión
+Cerco il tuo indirizzo su Internet.	Looking up your Internet address.	Buscando tu dirección en Internet.
+Mi collego a {s}	Connecting to {s}	Conectando con {s}
+Di solito bastano pochi secondi. Se non succede niente, controllate che anche l'altro abbia la scheda aperta.	It usually takes a few seconds. If nothing happens, make sure the other person has this panel open too.	Suele tardar unos segundos. Si no pasa nada, comprobad que el otro también tenga este panel abierto.
+Manda l'invito al tuo amico	Send the invite to your friend	Envía la invitación a tu amigo
+L'ho già copiato: incollalo su WhatsApp o dove vuoi. Lui ti rimanderà un codice di risposta: incollalo qui sotto.	It's already copied: paste it into WhatsApp or anywhere you like. Your friend will send back a reply code: paste it below.	Ya está copiada: pégala en WhatsApp o donde quieras. Tu amigo te devolverá un código de respuesta: pégalo aquí abajo.
+Incolla l'invito	Paste the invite	Pega la invitación
+Il codice che ti ha mandato il tuo amico (comincia con CC1).	The code your friend sent you (it starts with CC1).	El código que te ha enviado tu amigo (empieza por CC1).
+Continua	Continue	Continuar
+Rimanda questo codice a {s}	Send this code back to {s}	Devuelve este código a {s}
+L'ho già copiato: mandalo come risposta. Appena lo incolla vi collegate	It's already copied: send it as your reply. As soon as it's pasted you'll be connected	Ya está copiado: envíalo como respuesta. En cuanto lo pegue os conectaréis
+Collegati con {s}	Connected with {s}	Conectados con {s}
+Play, pausa e salti valgono per tutti e due. Puoi chiudere questa scheda: il collegamento resta finché non scolleghi.	Play, pause and jumps apply to both of you. You can close this panel: the connection stays until you disconnect.	Reproducir, pausa y saltos valen para los dos. Puedes cerrar este panel: la conexión sigue hasta que desconectes.
+Collegamento chiuso	Connection closed	Conexión cerrada
+Collegamento non riuscito	Couldn't connect	No se pudo conectar
+Riprovate con codici nuovi.	Try again with new codes.	Volved a intentarlo con códigos nuevos.
+Copiato ✓  (clic per copiarlo di nuovo)	Copied ✓  (click to copy again)	Copiado ✓  (clic para copiarlo otra vez)
+Clic per copiare	Click to copy	Clic para copiar
+Codice di risposta	Reply code	Código de respuesta
+Collegamento interrotto, riprovo…	Connection lost, retrying…	Conexión interrumpida, reintentando…
+Ritardo della linea: {0} ms	Line delay: {0} ms	Retardo de la línea: {0} ms
+Attenzione: il film dell'altro dura {s}, il tuo {s}. Forse è un'altra versione: la sincronia può sbagliare.	Heads up: the other movie runs {s}, yours {s}. It may be a different cut: sync may be off.	Atención: la película del otro dura {s}, la tuya {s}. Puede que sea otra versión: la sincronía puede fallar.
+Non riesco a usare la rete: 	Can't use the network: 	No puedo usar la red:
+La tua rete cambia porta a ogni collegamento: il collegamento diretto potrebbe non riuscire	Your network changes port on every connection: a direct connection may not work	Tu red cambia de puerto en cada conexión: la conexión directa podría no funcionar
+Non riesco a vedere il tuo indirizzo su Internet: funzionerà solo se siete nella stessa rete o con IPv6	Can't see your Internet address: it will only work on the same network or over IPv6	No puedo ver tu dirección en Internet: solo funcionará en la misma red o con IPv6
+Non riesco a collegarmi all'altro computer. Controllate di aver incollato i codici giusti; se non basta, le vostre reti non permettono il collegamento diretto	Can't reach the other computer. Check you pasted the right codes; if that's not it, your networks don't allow a direct connection	No consigo conectar con el otro ordenador. Comprobad que habéis pegado los códigos correctos; si no es eso, vuestras redes no permiten la conexión directa
+Collegamento perso	Connection lost	Conexión perdida
+L'altro ha chiuso Guarda insieme	The other person closed Watch together	El otro ha cerrado Ver juntos
+Questo non è un codice di Guarda insieme	This isn't a Watch together code	Esto no es un código de Ver juntos
+Il codice è rovinato: copialo di nuovo per intero	The code is damaged: copy the whole thing again	El código está dañado: cópialo entero otra vez
+Il codice è incompleto: copialo di nuovo per intero	The code is incomplete: copy the whole thing again	El código está incompleto: cópialo entero otra vez
+Il codice viene da una versione diversa di Cinecore: aggiornate tutti e due	The code comes from a different version of Cinecore: both of you should update	El código viene de otra versión de Cinecore: actualizad los dos
+Questo è un invito, non una risposta: serve il codice che ti rimanda il tuo amico	This is an invite, not a reply: you need the code your friend sends back	Esto es una invitación, no una respuesta: necesitas el código que te devuelve tu amigo
+Questa risposta è per un altro invito: fallo rispondere a quello nuovo	This reply is for another invite: have them reply to the new one	Esta respuesta es para otra invitación: que responda a la nueva
+Questa è una risposta: qui serve l'invito che ti ha mandato il tuo amico	This is a reply: here you need the invite your friend sent you	Esto es una respuesta: aquí necesitas la invitación que te ha enviado tu amigo
+Guarda insieme: collegati con {s}	Watch together: connected with {s}	Ver juntos: conectados con {s}
+Guarda insieme: di nuovo collegati	Watch together: reconnected	Ver juntos: conectados de nuevo
+Guarda insieme: collegamento interrotto, riprovo…	Watch together: connection lost, retrying…	Ver juntos: conexión interrumpida, reintentando…
+Guarda insieme: scollegati	Watch together: disconnected	Ver juntos: desconectados
+{s} ha fatto ripartire	{s} pressed play	{s} ha reanudado
+{s} ha messo in pausa	{s} paused	{s} ha pausado
+{s} è andato a {s}	{s} jumped to {s}	{s} ha saltado a {s}
+Siete allineati	You're in sync	Estáis sincronizados
+il tuo amico	your friend	tu amigo
+TrueHD e Atmos (sperimentale)	TrueHD and Atmos (experimental)	TrueHD y Atmos (experimental)
+Dolby TrueHD e Atmos originali al ricevitore. Serve una porta HDMI diretta o un adattatore che passa l’audio HBR: con gli altri il film resta muto. Spento: decodificati in PCM 7.1 senza perdite.	Original Dolby TrueHD and Atmos to the receiver. Needs a direct HDMI port or an adapter that passes HBR audio: with others the movie stays silent. Off: decoded to lossless 7.1 PCM.	Dolby TrueHD y Atmos originales al receptor. Necesita un puerto HDMI directo o un adaptador que pase el audio HBR: con otros la película queda en silencio. Desactivado: se decodifican en PCM 7.1 sin pérdidas.
+PCM 7.1	PCM 7.1	PCM 7.1
+Schermo dei film	Movie screen	Pantalla de películas
+Il film si apre a schermo intero su questo schermo; alla chiusura la finestra torna dov’era.	The movie opens full screen on this display; when it closes the window goes back where it was.	La película se abre a pantalla completa en esta pantalla; al cerrarla la ventana vuelve a su sitio.
+Dove c’è la finestra	Where the window is	Donde esté la ventana
+{s} (non collegato)	{s} (not connected)	{s} (no conectada)
+Installato e pronto: madVR, MPC Video Renderer e LAV.	Installed and ready: madVR, MPC Video Renderer and LAV.	Instalado y listo: madVR, MPC Video Renderer y LAV.
+{0} voce cambiata	{0} setting changed	{0} opción cambiada
+{0} voce cambiata, usato da {1} automazione	{0} setting changed, used by {1} automation	{0} opción cambiada, usada por {1} automatización
+{0} voci cambiate, usato da {1} automazione	{0} settings changed, used by {1} automation	{0} opciones cambiadas, usadas por {1} automatización
+{0} voci cambiate, usato da {1} automazioni	{0} settings changed, used by {1} automations	{0} opciones cambiadas, usadas por {1} automatizaciones
+Motore madVR e MPC Video Renderer	madVR and MPC Video Renderer engine	Motor de madVR y MPC Video Renderer
+tempo nel passaggio	tempo in the transition	tempo en la transición
+di {0}:{1}	of {0}:{1}	de {0}:{1}
+Audio spaziale	Spatial audio	Audio espacial
+Non verificabile	Can't be checked	No verificable
+Nuova versione da ricompilare	New version to rebuild	Nueva versión por recompilar
+Sincronizzazione originale del file	File's original sync	Sincronización original del archivo
+Velocità diversa: un ritardo fisso non basta	Different speed: a fixed delay isn't enough	Velocidad distinta: un retardo fijo no basta
+Conversione della traccia alla velocità del video	Converting the track to the video's speed	Convirtiendo la pista a la velocidad del vídeo
+Lettura delle tracce…	Reading the tracks…	Leyendo las pistas…
+Confronto delle scene	Comparing scenes	Comparando escenas
+più veloce	faster	más rápida
+più lenta	slower	más lenta
+Ritardo variabile, misuro altri punti del film	Variable delay, measuring other points of the film	Retardo variable, midiendo otros puntos de la película
+Musica ed effetti confrontati su più scene	Music and effects compared across several scenes	Música y efectos comparados en varias escenas
+costante in tutte le scene	constant in every scene	constante en todas las escenas
+Velocità diversa	Different speed	Velocidad distinta
+Nessuna scena con abbastanza musica o effetti in comune: le tracce potrebbero avere montaggi diversi.	No scene with enough music or effects in common: the tracks may have different edits.	Ninguna escena con suficiente música o efectos en común: las pistas podrían tener montajes distintos.
+Troppo poche per fidarsi: verifica a orecchio.	Too few to trust: check by ear.	Demasiado pocas para fiarse: compruébalo de oído.
+Trascrizione locale di una scena, ricerca di parole e pause comuni…	Transcribing a scene locally, looking for shared words and pauses…	Transcribiendo una escena en local, buscando palabras y pausas en común…
+Trascrizione della traccia di riferimento…	Transcribing the reference track…	Transcribiendo la pista de referencia…
+Trascrizione della traccia da allineare…	Transcribing the track to align…	Transcribiendo la pista que hay que alinear…
+Trascrizione senza parole utilizzabili; regola il ritardo manualmente.	No usable words in the transcription; adjust the delay by hand.	Transcripción sin palabras utilizables; ajusta el retardo a mano.
+Allineamento della trascrizione	Aligning the transcription	Alineando la transcripción
+Nessun allineamento verificabile. Le prime parole da sole non dimostrano il sincronismo fra doppiaggi diversi.	No verifiable alignment. The first words alone don't prove sync between different dubs.	Ninguna alineación verificable. Las primeras palabras solas no demuestran la sincronía entre doblajes distintos.
+Analisi del film in pausa · {0}% · riprende nella scheda del film	Film analysis paused · {0}% · resumes in the film's sheet	Análisis de la película en pausa · {0}% · se reanuda en la ficha de la película
+Sincronizzo il testo con la voce	Syncing the lyrics to the vocals	Sincronizando la letra con la voz
+DLNA e server multimediali	DLNA and media servers	DLNA y servidores multimedia
+Accesso non riuscito	Sign-in failed	Inicio de sesión fallido
+Film, serie, musica e foto in un posto solo. Quattro passi veloci e sei pronto.	Films, series, music and photos in one place. Four quick steps and you're ready.	Películas, series, música y fotos en un solo lugar. Cuatro pasos rápidos y listo.
+Playlist non leggibile: 	Playlist can't be read: 	Lista no legible: 
+Già in 	Already in 	Ya en 
+La descrizione	The description	La descripción
+Carico le recensioni…	Loading reviews…	Cargando las reseñas…
+Prova a scegliere un'altra fonte.	Try choosing another source.	Prueba a elegir otra fuente.
+Nessuna recensione	No reviews	Ninguna reseña
+Ordina: 	Sort: 	Ordenar: 
+Non disponibile per questa versione: i film usano mpv.	Not available for this version: films use mpv.	No disponible para esta versión: las películas usan mpv.
+Creo il prefisso di Windows…	Creating the Windows prefix…	Creando el prefijo de Windows…
+uscita esclusiva non disponibile (la usa un altro programma)	exclusive output not available (another app is using it)	salida exclusiva no disponible (la usa otra app)
+il file scaricato non parte	the downloaded file doesn't start	el archivo descargado no arranca
+non trovato	not found	no encontrado
+aggiornato da Cinecore	updated by Cinecore	actualizado por Cinecore
+CD audio · 	Audio CD · 	CD de audio · 
+Cartella del disco (con BDMV o VIDEO_TS)	Disc folder (with BDMV or VIDEO_TS)	Carpeta del disco (con BDMV o VIDEO_TS)
+Nella cartella non c'è un disco (BDMV o VIDEO_TS)	There's no disc in the folder (BDMV or VIDEO_TS)	En la carpeta no hay un disco (BDMV o VIDEO_TS)
+Immagine: 	Picture: 	Imagen: 
+Risolvo il video…	Resolving the video…	Resolviendo el vídeo…
+madVR va a scatti	madVR is stuttering	madVR va a saltos
+ (da scaricare)	 (to download)	 (por descargar)
+Statistiche 	Statistics 	Estadísticas 
+Motore madVR / MPC-VR installato	madVR / MPC-VR engine installed	Motor de madVR / MPC-VR instalado
+Preparo l’immagine…	Preparing the picture…	Preparando la imagen…
+Scarico madVR e MPC Video Renderer in sottofondo (Impostazioni › Aggiornamenti)	Downloading madVR and MPC Video Renderer in the background (Settings › Updates)	Descargando madVR y MPC Video Renderer en segundo plano (Ajustes › Actualizaciones)
+La prossima volta che questi due brani si susseguono il passaggio sarà così.	Next time these two tracks play one after the other, the transition will be like this.	La próxima vez que estas dos canciones se sigan, la transición será así.
+Elimina modifiche	Discard changes	Descartar cambios
+di 	of 	de 
+Brano in ascolto non inviato: errore 	Now playing not sent: error 	Canción en curso no enviada: error 
+Ascolto non inviato: errore 	Scrobble not sent: error 	Escucha no enviada: error 
+Invio in attesa di connessione	Sending waits for a connection	Envío a la espera de conexión
+Porta non valida (0–65535). Vuota = automatica.	Invalid port (0–65535). Empty = automatic.	Puerto no válido (0–65535). Vacío = automático.
+ (non collegato)	 (not connected)	 (no conectado)
+Nessun risultato per «	No results for «	Ningún resultado para «
+Il tuo cinema, qui	Your cinema, here	Tu cine, aquí
+Prova un'altra parola o azzera i filtri.	Try another word or clear the filters.	Prueba otra palabra o borra los filtros.
+Nessun sottotitolo trovato	No subtitles found	No se encontraron subtítulos
+Controlla il titolo nella ricerca qui sopra (puoi aggiungere l'anno o S01E02) o prova un'altra lingua.	Check the title in the search above (you can add the year or S01E02) or try another language.	Revisa el título en la búsqueda de arriba (puedes añadir el año o S01E02) o prueba otro idioma.
+non udenti	hearing impaired	para sordos
+già in sincrono con l'audio	already in sync with the audio	ya sincronizado con el audio
+riallineato: velocità corretta e spostato di 	re-timed: speed fixed and shifted by 	realineado: velocidad corregida y desplazado 
+riallineato: spostato di 	re-timed: shifted by 	realineado: desplazado 
+allineamento sull'audio non sicuro: tempi lasciati com'erano	alignment to the audio uncertain: timings left as they were	alineación con el audio dudosa: tiempos sin cambios
+Trakt non raggiungibile	Trakt can't be reached	Trakt no disponible
+Trakt non consiglierà più “	Trakt will stop recommending “	Trakt dejará de recomendar “
+. L'aggiornamento si scarica, si controlla e Cinecore si riapre da solo.	. The update is downloaded, checked, and Cinecore reopens by itself.	. La actualización se descarga, se comprueba y Cinecore se vuelve a abrir solo.
+Bitrate attuale	Current bitrate	Bitrate actual
+Per anno…  ›	By year…  ›	Por año…  ›
+Per decennio…  ›	By decade…  ›	Por década…  ›
+Per genere…  ›	By genre…  ›	Por género…  ›
+Filtra per regista…  ›	Filter by director…  ›	Filtrar por director…  ›
+Recenti  ›	Recent  ›	Recientes  ›
+Sceglie Cinecore il passaggio adatto ai due brani, guardando tempo, tonalità e struttura (come l’automix).	Cinecore picks the right transition for the two tracks, looking at tempo, key and structure (like automix).	Cinecore elige la transición adecuada para las dos canciones, mirando tempo, tonalidad y estructura (como el automix).
+Il primo brano scende mentre il secondo sale; i bassi si danno il cambio a metà, così non si impastano.	The first track fades down as the second comes up; the bass swaps halfway so the two don't muddy.	La primera canción baja mientras la segunda sube; los graves se relevan a mitad para que no se empasten.
+Il secondo brano entra con un filtro che si apre e si richiude, una spinta crescente; i bassi passano alla fine.	The second track comes in through a filter that opens and closes again, a rising push; the bass moves over at the end.	La segunda canción entra con un filtro que se abre y se vuelve a cerrar, un empuje creciente; los graves pasan al final.
+Passaggio lungo e morbido: il primo brano perde i bassi (passa alto) mentre il secondo cresce piano.	Long, smooth transition: the first track loses its bass (high-pass) while the second slowly grows.	Transición larga y suave: la primera canción pierde los graves (paso alto) mientras la segunda crece despacio.
+I due brani suonano insieme e il primo si chiude con un passa basso, come se si allontanasse.	The two tracks play together and the first closes with a low-pass, as if moving away.	Las dos canciones suenan juntas y la primera se cierra con un paso bajo, como si se alejara.
+Mix a tre bande da DJ: bassi, medi e alti passano dal primo al secondo brano uno alla volta.	Three-band DJ mix: bass, mids and highs move from the first track to the second one at a time.	Mezcla de DJ a tres bandas: graves, medios y agudos pasan de la primera canción a la segunda de uno en uno.
+Taglio netto al centro del passaggio: si salta da un brano all’altro sul battere.	Clean cut in the middle of the transition: it jumps from one track to the other on the downbeat.	Corte limpio en el centro de la transición: se salta de una canción a la otra en el tiempo fuerte.
+Nessun mix: il secondo brano parte quando il primo è finito.	No mix: the second track starts when the first has ended.	Sin mezcla: la segunda canción empieza cuando termina la primera.
+Costruzione: il primo brano ripete e accelera una battuta in crescendo, poi esplode nel secondo.	Build-up: the first track repeats and speeds up a bar in a crescendo, then bursts into the second.	Construcción: la primera canción repite y acelera un compás en crescendo y luego estalla en la segunda.
+Loop roll: l’ultima battuta del primo brano si ripete sempre più fitta, poi entra il secondo.	Loop roll: the first track's last bar repeats faster and faster, then the second comes in.	Loop roll: el último compás de la primera canción se repite cada vez más rápido y luego entra la segunda.
+Eco: il primo brano si interrompe e lascia un’eco a tempo che si spegne; il secondo parte subito.	Echo: the first track stops and leaves an echo in time that dies away; the second starts right away.	Eco: la primera canción se corta y deja un eco a tempo que se apaga; la segunda empieza enseguida.
+Riverbero: il primo brano si dissolve in un riverbero lungo mentre il secondo entra.	Reverb: the first track dissolves into a long reverb as the second comes in.	Reverberación: la primera canción se disuelve en una reverberación larga mientras entra la segunda.
+Loop: una battuta del primo brano gira in loop mentre il secondo sale sotto.	Loop: a bar of the first track loops while the second rises underneath.	Loop: un compás de la primera canción gira en bucle mientras la segunda sube por debajo.
+Gate: il primo brano viene spezzettato a tempo mentre sfuma, il secondo prende il posto.	Gate: the first track is chopped in time as it fades, and the second takes its place.	Gate: la primera canción se corta a tempo mientras se desvanece y la segunda ocupa su lugar.
+Riser: un fruscio che sale fino all’ingresso del secondo brano, come un build-up.	Riser: a rising noise up to the second track's entry, like a build-up.	Riser: un ruido que sube hasta la entrada de la segunda canción, como un build-up.
+Brake: il primo brano rallenta fino a fermarsi, come un giradischi frenato, poi parte il secondo.	Brake: the first track slows to a stop, like a braked turntable, then the second starts.	Brake: la primera canción se frena hasta pararse, como un tocadiscos frenado, y luego empieza la segunda.
+Spinback: il primo brano gira all’indietro come un disco riavvolto a mano, poi parte il secondo.	Spinback: the first track spins backwards like a record rewound by hand, then the second starts.	Spinback: la primera canción gira hacia atrás como un disco rebobinado a mano y luego empieza la segunda.
+Volume: come si scambiano i volumi dei due brani durante il passaggio. Le frecce (o il clic destro) cambiano scelta.	Volume: how the two tracks' volumes swap during the transition. The arrows (or right-click) change the choice.	Volumen: cómo se intercambian los volúmenes de las dos canciones durante la transición. Las flechas (o el clic derecho) cambian la opción.
+EQ: come passano i bassi (e le altre bande) da un brano all’altro, perché non suonino due bassi insieme.	EQ: how the bass (and the other bands) moves from one track to the other, so two basslines don't play together.	EQ: cómo pasan los graves (y las demás bandas) de una canción a otra, para que no suenen dos graves a la vez.
+Filtro: un filtro che colora il passaggio, sul brano che esce o su quello che entra.	Filter: a filter that colours the transition, on the outgoing or the incoming track.	Filtro: un filtro que colorea la transición, en la canción que sale o en la que entra.
+Effetto: un effetto da DJ sul brano che esce (eco, loop, brake…).	Effect: a DJ effect on the outgoing track (echo, loop, brake…).	Efecto: un efecto de DJ en la canción que sale (eco, loop, brake…).
+i due brani restano pieni insieme per buona parte del passaggio	both tracks stay at full level together for most of the transition	las dos canciones siguen a pleno juntas durante buena parte de la transición
+nessuna sovrapposizione	no overlap	sin superposición
+a metà del passaggio si passa di colpo	it switches abruptly halfway through	a mitad de la transición se cambia de golpe
+uno scende mentre l’altro sale	one goes down as the other comes up	una baja mientras la otra sube
+il primo scende piano e il secondo sale piano	the first fades slowly and the second rises slowly	la primera baja despacio y la segunda sube despacio
+nessuna equalizzazione	no EQ	sin ecualización
+i bassi si danno il cambio a metà	the bass swaps halfway	los graves se relevan a mitad
+bassi, medi e alti passano uno alla volta	bass, mids and highs move over one at a time	graves, medios y agudos pasan de uno en uno
+il brano che entra tiene i bassi spenti fino alla fine	the incoming track keeps its bass off until the end	la canción que entra mantiene los graves apagados hasta el final
+nessun filtro	no filter	sin filtro
+toglie i bassi al brano che esce	takes the bass off the outgoing track	quita los graves a la canción que sale
+toglie gli alti al brano che esce, che sembra allontanarsi	takes the highs off the outgoing track, which seems to move away	quita los agudos a la canción que sale, que parece alejarse
+sul brano che entra si apre e si richiude	on the incoming track it opens and closes again	en la canción que entra se abre y se vuelve a cerrar
+una battuta del brano che esce gira in loop	a bar of the outgoing track loops	un compás de la canción que sale gira en bucle
+il brano che esce si perde in un riverbero	the outgoing track fades into a reverb	la canción que sale se pierde en una reverberación
+il brano che esce rallenta fino a fermarsi	the outgoing track slows to a stop	la canción que sale se frena hasta pararse
+l’ultima battuta si ripete sempre più fitta	the last bar repeats faster and faster	el último compás se repite cada vez más rápido
+il brano che esce gira all’indietro	the outgoing track spins backwards	la canción que sale gira hacia atrás
+un fruscio sale fino all’ingresso	a noise rises up to the entry	un ruido sube hasta la entrada
+una battuta accelera in crescendo	a bar speeds up in a crescendo	un compás acelera en crescendo
+il brano che esce lascia un’eco a tempo	the outgoing track leaves an echo in time	la canción que sale deja un eco a tempo
+il brano che esce viene spezzettato a tempo	the outgoing track is chopped in time	la canción que sale se corta a tempo
+Panoramica dei due brani interi (sopra quello che finisce, sotto quello che entra): clicca o trascina per scegliere dove si incontrano.	Overview of both whole tracks (the ending one above, the incoming one below): click or drag to choose where they meet.	Vista general de las dos canciones enteras (arriba la que termina, abajo la que entra): haz clic o arrastra para elegir dónde se encuentran.
+Il brano che finisce: trascinalo per scegliere da quale punto esce. Le battute si agganciano da sole.	The ending track: drag it to choose where it leaves. Bars snap into place by themselves.	La canción que termina: arrástrala para elegir desde qué punto sale. Los compases se ajustan solos.
+Il brano che entra: trascinalo per scegliere da quale punto parte.	The incoming track: drag it to choose where it starts.	La canción que entra: arrástrala para elegir desde qué punto empieza.
+Bordo del passaggio: tiralo per allungare o accorciare il mix (in battute).	Edge of the transition: pull it to lengthen or shorten the mix (in bars).	Borde de la transición: tira de él para alargar o acortar la mezcla (en compases).
+Ascolta il passaggio dall’inizio (Spazio).	Listen to the transition from the start (Space).	Escucha la transición desde el principio (Espacio).
+Ascolta il brano che finisce dal punto scelto.	Listen to the ending track from the chosen point.	Escucha la canción que termina desde el punto elegido.
+Ascolta il brano che entra dal punto scelto.	Listen to the incoming track from the chosen point.	Escucha la canción que entra desde el punto elegido.
+Velocità del brano che entra. Auto la aggancia al tempo del primo brano; trascina per sceglierla a mano, doppio clic torna ad Auto.	Speed of the incoming track. Auto locks it to the first track's tempo; drag to set it by hand, double-click goes back to Auto.	Velocidad de la canción que entra. Auto la ajusta al tempo de la primera canción; arrastra para elegirla a mano, doble clic vuelve a Auto.
+Velocità del brano che finisce, solo durante il passaggio: ci arriva in modo morbido dal punto del mix. Il brano che entra in Auto si aggancia al suo tempo. Doppio clic torna alla velocità originale.	Speed of the ending track, only during the transition: it eases into it from the mix point. The incoming track on Auto locks to its tempo. Double-click goes back to the original speed.	Velocidad de la canción que termina, solo durante la transición: llega a ella con suavidad desde el punto de la mezcla. La canción que entra en Auto se ajusta a su tempo. Doble clic vuelve a la velocidad original.
+Come si fa un mix: la guida.	How to make a mix: the guide.	Cómo se hace una mezcla: la guía.
+Quasi tutto passa da qui. Clic destro (o due dita sul trackpad) in un punto vuoto: apri file, dischi e link, e durante la riproduzione audio, sottotitoli, video, strumenti e dispositivi. Su un film, una serie o un brano: riproduci, metti in coda, aggiungi a una playlist, correggi titolo e copertina.	Almost everything goes through here. Right-click (or two fingers on the trackpad) on an empty spot: open files, discs and links, and during playback audio, subtitles, video, tools and devices. On a film, a series or a track: play, queue, add to a playlist, fix the title and artwork.	Casi todo pasa por aquí. Clic derecho (o dos dedos en el trackpad) en un punto vacío: abre archivos, discos y enlaces, y durante la reproducción audio, subtítulos, vídeo, herramientas y dispositivos. En una película, una serie o una canción: reproduce, añade a la cola, añade a una lista, corrige el título y la portada.
+Menu dei DVD	DVD menus	Menús de los DVD
+Come un lettore da tavolo: avvertenze, menu e contenuti speciali. Spento si va dritti al film.	Like a home player: warnings, menus and extras. Off, it goes straight to the film.	Como un reproductor de salón: avisos, menús y contenidos extra. Desactivado, va directo a la película.
+Come il film riempie lo schermo (tasto Z durante il film).	How the film fills the screen (Z key during the film).	Cómo la película llena la pantalla (tecla Z durante la película).
+Dolby e DTS originali all’ampli o alla soundbar. Spento: sempre PCM.	Original Dolby and DTS to the amp or soundbar. Off: always PCM.	Dolby y DTS originales al amplificador o a la barra de sonido. Desactivado: siempre PCM.
+Serve una porta HDMI diretta o un adattatore che passa l’audio HBR.	Needs a direct HDMI port or an adapter that passes HBR audio.	Hace falta un puerto HDMI directo o un adaptador que pase el audio HBR.
+Spento, la musica passa dal lettore di sistema (senza equalizzatore e automix).	Off, music goes through the system player (no equaliser or automix).	Desactivado, la música pasa por el reproductor del sistema (sin ecualizador ni automix).
+Alla frequenza del file, con l’uscita riservata alla musica.	At the file's sample rate, with the output reserved for music.	A la frecuencia del archivo, con la salida reservada para la música.
+Album dal vivo e concept senza silenzi fra un brano e l’altro.	Live and concept albums with no silence between tracks.	Álbumes en directo y conceptuales sin silencios entre canciones.
+Automix sceglie da solo dove e come passare al brano successivo.	Automix chooses by itself where and how to move to the next track.	El automix elige solo dónde y cómo pasar a la siguiente canción.
+Stile dell’automix	Automix style	Estilo del automix
+Il brano che entra prende il tempo di quello che esce.	The incoming track takes the tempo of the outgoing one.	La canción que entra toma el tempo de la que sale.
+Il brano successivo entra dal primo suono.	The next track comes in from its first sound.	La siguiente canción entra desde su primer sonido.
+Fra brani dello stesso album solo se il brano sfuma o finisce in silenzio.	Between tracks of the same album only if the track fades out or ends in silence.	Entre canciones del mismo álbum solo si la canción se desvanece o termina en silencio.
+Sulla musica (i film restano com’erano).	On music (films stay as they were).	En la música (las películas quedan como estaban).
+Curva dell’equalizzatore	Equaliser curve	Curva del ecualizador
+Livella il volume dei brani con i loro tag.	Evens out track volume using their tags.	Nivela el volumen de las canciones con sus etiquetas.
+Più bassi e alti a volume basso.	More bass and treble at low volume.	Más graves y agudos a volumen bajo.
+Compensa l’orecchio secondo il volume, come il Dynamic EQ dei ricevitori.	Compensates for the ear depending on volume, like receivers' Dynamic EQ.	Compensa el oído según el volumen, como el Dynamic EQ de los receptores.
+Mescola un poco i canali, come con le casse.	Blends the channels a little, as with speakers.	Mezcla un poco los canales, como con altavoces.
+Il player si apre senza finestra, dal prossimo avvio.	The player opens without a window, from the next launch.	El reproductor se abre sin ventana, a partir del próximo inicio.
+Se lo schermo non è a un multiplo dei fotogrammi (24 fps a 60 Hz) passa alla frequenza giusta e poi torna com’era.	If the display isn't at a multiple of the frame rate (24 fps at 60 Hz) it switches to the right refresh rate and then goes back.	Si la pantalla no está a un múltiplo de los fotogramas (24 fps a 60 Hz), cambia a la frecuencia adecuada y luego vuelve como estaba.
+La fonte interrogata per prima; le altre fanno da riserva.	The source asked first; the others are fallbacks.	La fuente consultada primero; las demás sirven de reserva.
+All’apertura la sala a tutto schermo invece della libreria.	The full-screen cinema at launch instead of the library.	Al abrir, la sala a pantalla completa en lugar de la biblioteca.
+Fonte di Spotlight	Spotlight source	Fuente de Spotlight
+Server di Spotlight	Spotlight server	Servidor de Spotlight
+Menu, testi e dati dei film (TMDb).	Menus, text and film data (TMDb).	Menús, textos y datos de las películas (TMDb).
+Dimensione di Home, Film, Serie TV… Automatica la ingrandisce sugli schermi piccoli.	Size of Home, Movies, TV Shows… Automatic enlarges it on small displays.	Tamaño de Inicio, Películas, Series… Automática la agranda en pantallas pequeñas.
+Audio dei film	Film audio	Audio de las películas
+MaxCLL {0} nit oltre lo schermo di mastering ({1} nit)	MaxCLL {0} nits above the mastering display ({1} nits)	MaxCLL {0} nits por encima de la pantalla de masterización ({1} nits)
+quello di prima	the previous one	el anterior
+Ora	Now	Ahora
+Attiva dissolvenza	Turn on crossfade	Activar fundido
+Disattiva dissolvenza	Turn off crossfade	Desactivar fundido
+Attiva gapless	Turn on gapless	Activar gapless
+Disattiva gapless	Turn off gapless	Desactivar gapless
+Attiva mix manuale	Turn on manual mix	Activar mezcla manual
+Disattiva mix manuale	Turn off manual mix	Desactivar mezcla manual
+Attiva mix	Turn on mix	Activar mezcla
+Disattiva mix	Turn off mix	Desactivar mezcla
+Mix manuale disattivato	Manual mix turned off	Mezcla manual desactivada
+Riattiva il mix salvato per questo passaggio	Turn the saved mix for this transition back on	Reactiva la mezcla guardada para esta transición
+Spegne il mix salvato: il passaggio torna a quello delle impostazioni. Si riattiva da qui o dal menu della musica	Turns off the saved mix: the transition goes back to the one in Settings. Turn it back on here or from the music menu	Desactiva la mezcla guardada: la transición vuelve a la de los ajustes. Se reactiva aquí o desde el menú de música
+Editor transizione…	Transition editor…	Editor de transición…
+Schermata in pausa	Pause screen	Pantalla de pausa
+Album	Albums	Álbumes
+Aggiunto ai preferiti	Added to favourites	Añadido a favoritos
+Tolto dai preferiti	Removed from favourites	Quitado de favoritos
+Aggiungi il brano ai preferiti	Add song to favourites	Añadir la canción a favoritos
+Rimuovi il brano dai preferiti	Remove song from favourites	Quitar la canción de favoritos
+Riprendi film	Resume movie	Reanudar película
+Questa cartella è già nei Film: in Video vanno i video personali	This folder is already in Movies: Videos is for your own videos	Esta carpeta ya está en Películas: en Vídeos van tus propios vídeos
+Questa cartella è già nelle Serie TV: in Video vanno i video personali	This folder is already in TV Series: Videos is for your own videos	Esta carpeta ya está en Series: en Vídeos van tus propios vídeos
+Disco protetto: manca libaacs per leggerlo	Protected disc: libaacs is missing	Disco protegido: falta libaacs para leerlo
+Disco protetto: installa MakeMKV oppure importa il tuo KEYDB.cfg (Impostazioni › Blu-ray protetti)	Protected disc: install MakeMKV or import your KEYDB.cfg (Settings › Protected Blu-rays)	Disco protegido: instala MakeMKV o importa tu KEYDB.cfg (Ajustes › Blu-ray protegidos)
+Disco protetto: MakeMKV è scaduto. Aprilo e inserisci una chiave valida, o aggiornalo	Protected disc: MakeMKV has expired. Open it and enter a valid key, or update it	Disco protegido: MakeMKV ha caducado. Ábrelo e introduce una clave válida, o actualízalo
+Disco protetto: MakeMKV non riesce ad aprirlo	Protected disc: MakeMKV can't open it	Disco protegido: MakeMKV no puede abrirlo
+Disco protetto: nel tuo KEYDB.cfg non c'è la chiave di questo disco	Protected disc: your KEYDB.cfg has no key for this disc	Disco protegido: tu KEYDB.cfg no tiene la clave de este disco
+MakeMKV rilevato	MakeMKV detected	MakeMKV detectado
+MakeMKV rilevato; KEYDB.cfg di riserva	MakeMKV detected; KEYDB.cfg as fallback	MakeMKV detectado; KEYDB.cfg de reserva
+Audio all’apertura	Audio when opening	Audio al abrir
+La traccia scelta da MPV, madVR e MPC-VR quando apri un film o un disco, se c’è in quella lingua.	The track MPV, madVR and MPC-VR pick when you open a movie or a disc, if there is one in that language.	La pista que eligen MPV, madVR y MPC-VR al abrir una película o un disco, si existe en ese idioma.
+Sottotitoli all’apertura	Subtitles when opening	Subtítulos al abrir
+Con una lingua scelta si accendono quando l’audio è in un’altra lingua. Altrimenti solo i forzati.	With a language chosen they turn on when the audio is in another language. Otherwise forced only.	Con un idioma elegido se activan cuando el audio está en otro idioma. Si no, solo los forzados.
+Lingua dell’app	App language	Idioma de la app
+Originale del disco	Disc original	Original del disco
+Solo forzati	Forced only	Solo forzados
+Lingue all’apertura	Languages when opening	Idiomas al abrir
+Menu del disco come un lettore da tavolo. I dischi con menu in Java (BD-J) vanno comunque dritti al film.	Disc menus like a standalone player. Discs with Java menus (BD-J) still go straight to the movie.	Menús del disco como un reproductor de sobremesa. Los discos con menús en Java (BD-J) van igualmente directos a la película.
+Menu dei Blu-ray	Blu-ray menus	Menús de Blu-ray
+Menu del Blu-ray	Blu-ray menu	Menú del Blu-ray
+Menu pop-up	Pop-up menu	Menú emergente
+Blu-ray	Blu-ray	Blu-ray
+Parade RGB	RGB parade	Desfile RGB
+rosso, verde e blu affiancati	red, green and blue side by side	rojo, verde y azul lado a lado
+Miniature di Jellyfin	Jellyfin thumbnails	Miniaturas de Jellyfin
+Anteprime rapide sulla barra dei film del server. Il server elabora di notte tutti i film delle librerie scelte: può lavorare per molte ore e le miniature occupano spazio. Da spente le cancella.	Fast previews on the timeline of server films. The server processes every film in the chosen libraries at night: it can work for many hours and the thumbnails take up space. When turned off it deletes them.	Vistas previas rápidas en la barra de las películas del servidor. El servidor procesa de noche todas las películas de las bibliotecas elegidas: puede trabajar muchas horas y las miniaturas ocupan espacio. Al desactivarlas, las borra.
+Attive	On	Activadas
+Disattivate	Off	Desactivadas
+Serve un amministratore	Administrator required	Se requiere un administrador
+Server non raggiungibile	Server unreachable	Servidor no accesible
+Traccia di	Track from	Pista de
+Il file scelto non ha tracce audio.	The chosen file has no audio tracks.	El archivo elegido no tiene pistas de audio.
+Scegli la traccia del file, poi trova il ritardo o regola a mano.	Choose the file's track, then find the delay or set it by hand.	Elige la pista del archivo, luego busca el retardo o ajústalo a mano.
+in questo punto	right now	en este punto
+in media	on average	de media
+Circa	About	Aproximadamente
+Fra	Between	Entre
+finora	so far	hasta ahora
+livello	level	nivel
+livelli completi	full range	rango completo
+interlacciato	interlaced	entrelazado
+Dolby Vision profilo	Dolby Vision profile	Dolby Vision perfil
+Masterizzato a	Mastered at	Masterizado a
+Esce in	Output as	Sale en
+Esce in bitstream, lo decodifica l’amplificatore	Bitstream output, decoded by the amplifier	Sale en bitstream, lo decodifica el amplificador
+L’uscita audio non risponde	The audio output is not responding	La salida de audio no responde
+Ritardo	Delay	Retraso
+Altre tracce	Other tracks	Otras pistas
+in tutto	in total	en total
+Nessun fotogramma perso	No dropped frames	Ningún fotograma perdido
+1 fotogramma perso	1 dropped frame	1 fotograma perdido
+fotogrammi persi	dropped frames	fotogramas perdidos
+Decodifica sul processore	Decoded on the processor	Decodificación en el procesador
+Decodifica sulla scheda video	Decoded on the graphics card	Decodificación en la tarjeta gráfica
+Al renderer in	To the renderer as	Al renderer en
+Scorta di	Buffered	Reserva de
+scarica a	downloading at	descarga a
+tracce audio	audio tracks	pistas de audio
+sottotitolo	subtitle	subtítulo
+sottotitoli	subtitles	subtítulos
+capitolo	chapter	capítulo
+capitoli	chapters	capítulos
+YouTube, video e audio separati	YouTube, separate video and audio	YouTube, vídeo y audio separados
+Pagina web	Web page	Página web
+HDR originale	Original HDR	HDR original
+HDR convertito in SDR	HDR converted to SDR	HDR convertido a SDR
+SDR con 3DLUT	SDR with 3DLUT	SDR con 3DLUT
+HDR automatico	Automatic HDR	HDR automático
+ritaglio	crop	recorte
+di	of	de
+Audio disattivato	Audio muted	Audio silenciado
+Sottotitoli disattivati	Subtitles off	Subtítulos desactivados
+L’uscita audio non risponde: il film va senza audio	The audio output is not responding: playing without sound	La salida de audio no responde: la película va sin sonido
+Eri arrivato a {s}. Riprendi da lì o guarda il film dall’inizio.	You had reached {s}. Resume from there or watch from the beginning.	Llegaste a {s}. Reanuda desde ahí o mira la película desde el principio.
+Dall’inizio	From the beginning	Desde el principio
+Canali RGB	RGB channels	Canales RGB
+i tre canali arrivano allo stesso picco	all three channels reach the same peak	los tres canales llegan al mismo pico
+il rosso arriva più in alto, a {0}	red goes highest, at {0}	el rojo llega más alto, en {0}
+il verde arriva più in alto, a {0}	green goes highest, at {0}	el verde llega más alto, en {0}
+il blu arriva più in alto, a {0}	blue goes highest, at {0}	el azul llega más alto, en {0}
+distribuzione	distribution	distribución
+al limite	at the limit	en el límite
+luminosità media	average brightness	luminosidad media
+punto più luminoso	brightest point	punto más luminoso
+Scena più luminosa	Brightest scene	Escena más luminosa
+Luminosità tipica	Typical brightness	Luminosidad típica
+MaxCLL dichiarato	Declared MaxCLL	MaxCLL declarado
+Picco, a {0}	Peak, at {0}	Pico, en {0}
+Picco	Peak	Pico
+Tipica	Typical	Típica
+Nero	Black	Negro
+Rosso	Red	Rojo
+Verde	Green	Verde
+Blu	Blue	Azul
+Al limite	At the limit	En el límite
+Analizzo il film	Analysing the film	Analizando la película
+Sotto 1 nit	Below 1 nit	Menos de 1 nit
+Da 1 a 10 nit	1 to 10 nits	De 1 a 10 nits
+Da 10 a 100 nit	10 to 100 nits	De 10 a 100 nits
+Da 100 a 1000 nit	100 to 1000 nits	De 100 a 1000 nits
+Oltre 1000 nit	Above 1000 nits	Más de 1000 nits
+quanta immagine c'è a ogni luminosità, dal nero a sinistra alle alte luci a destra	how much of the image sits at each brightness, from black on the left to highlights on the right	cuánta imagen hay en cada luminosidad, del negro a la izquierda a las altas luces a la derecha
+Con questo motore una traccia del film si sposta al massimo di 10 secondi: usa mpv	This engine can shift a track of the movie by 10 seconds at most: use mpv	Este motor puede desplazar una pista de la película 10 segundos como máximo: usa mpv
+Film in rete: la copia convertita si può fare solo da un file sul computer.	Network movie: the converted copy can only be made from a file on the computer.	Película en red: la copia convertida solo se puede hacer desde un archivo del ordenador.
+Riferimento	Reference	Referencia
+Da allineare	To align	Por alinear
+Trascina l’onda in basso finché i colpi combaciano.	Drag the lower wave until the beats line up.	Arrastra la onda inferior hasta que los golpes coincidan.
+Picco R	Peak R	Pico R
+Media R	Average R	Media R
+Al limite R	At limit R	Al límite R
+Picco G	Peak G	Pico G
+Media G	Average G	Media G
+Al limite G	At limit G	Al límite G
+Picco B	Peak B	Pico B
+Media B	Average B	Media B
+Al limite B	At limit B	Al límite B
+Mediana	Median	Mediana
+Minuto del picco	Peak time	Minuto del pico
+Minuto	Time	Minuto
+Oltre Rec.709	Beyond Rec.709	Más allá de Rec.709
+picco	peak	pico
+quantità di immagine a ogni luminosità	amount of picture at each brightness	cantidad de imagen en cada brillo

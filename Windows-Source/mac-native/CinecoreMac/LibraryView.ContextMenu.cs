@@ -31,7 +31,9 @@ internal sealed partial class LibraryView
         var hit = HitAt(at);
         if (hit?.Item is not { } item) { if (!SheetOpen) MainMenuRequested?.Invoke(at); return; }
         var entries = new List<MenuEntry>();
-        if (hit.Kind == "resume")
+        if (hit.Kind is "photo" or "poster" && _picked.Count > 0 && _picked.Contains(item.Path)) entries.AddRange(PickedMenu(at));
+        else if (hit.Kind == "photo") entries.AddRange(PhotoMenu(item, at));
+        else if (hit.Kind == "resume")
         {
             entries.Add(new MenuEntry("Rimuovi da questa riga", "trash", () =>
             {
@@ -47,10 +49,11 @@ internal sealed partial class LibraryView
                 () => PlayRequested?.Invoke(item, ResumeOf(item)?.Position)));
             if (resume != null)
                 entries.Add(new MenuEntry("Riproduci dall’inizio", "play", () => PlayRequested?.Invoke(item, null)));
-            entries.Add(new MenuEntry("Altre info", "info", () =>
-            {
-                if (item.Category == "TV Series") OpenSeries(item); else OpenDetail(item);
-            }));
+            if (item.Category != "Videos")
+                entries.Add(new MenuEntry("Altre info", "info", () =>
+                {
+                    if (item.Category == "TV Series") OpenSeries(item); else OpenDetail(item);
+                }));
             if (CanEditMetadata(item)) entries.Add(new MenuEntry("Correggi titolo e copertina…", "edit", () => MetadataEditRequested?.Invoke(item)));
             entries.Add(MenuEntry.Sep());
             entries.Add(AddToPlaylistMenu(new[] { item }));
@@ -58,11 +61,20 @@ internal sealed partial class LibraryView
                 entries.Add(new MenuEntry("Rimuovi dal diario", "trash", () => RemoveFromDiary(item)));
             entries.Add(new MenuEntry(Favorites.Contains(item.Path) ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti", "star", () =>
             {
-                Favorites.Toggle(item.Path); Reload();
+                ToggleFavourite(item.Path);
             }));
             if (!item.IsNetwork) entries.Add(new MenuEntry("Mostra nel Finder", "folder", () => RevealFile(item.Path)));
             // Anche i titoli dei server (DLNA, Jellyfin): prima "Nascondi" c'era solo per i file del computer.
-            entries.Add(new MenuEntry("Nascondi dalla libreria", "hide", () => HideItem(item, hit.Kind == "poster" && _category == "TV Series")));
+            bool series = hit.Kind == "poster" && _category == "TV Series";
+            bool file = !series && !item.IsNetwork && !item.Path.Contains("://", StringComparison.Ordinal) && System.IO.File.Exists(item.Path);
+            if (file)
+            {
+                entries.Add(OpenWithMenu(item.Path));
+                entries.Add(new MenuEntry("Copia percorso", "copy", () => CopyPaths(new[] { item.Path })));
+            }
+            entries.Add(new MenuEntry("Nascondi dalla libreria", "hide", () => HideItem(item, series)));
+            if (CanPick(hit)) entries.Add(new MenuEntry("Seleziona", null, () => TogglePick(item)));
+            if (file) entries.Add(new MenuEntry("Sposta nel Cestino", "trash", () => ConfirmTrash(new[] { item }, at)));
         }
         else if (hit.Kind is "album" or "music-resume" && Albums(_items.Where(i => i.Category == "Music")).FirstOrDefault(a => a.Key == hit.Key) is { } album)
         {
@@ -71,6 +83,7 @@ internal sealed partial class LibraryView
             entries.Add(new MenuEntry("Altre info", "info", () => OpenAlbum(album.Key)));
             entries.Add(MenuEntry.Sep());
             entries.Add(AddToPlaylistMenu(album.Tracks));
+            entries.Add(AlbumFavouriteEntry(album));
             if (AlbumHideEntry(album) is { } hide) entries.Add(hide);
         }
         else if (hit.Kind == "album-play" && _album != null && int.TryParse(hit.Key, out int track) && track >= 0 && track < _album.Tracks.Count)
@@ -191,6 +204,15 @@ internal sealed partial class LibraryView
     {
         var hit = _hits.FirstOrDefault(h => h.Kind == kind && h.Item != null);
         if (hit != null) ShowItemContextMenu(hit.Bounds.Center);
+    }
+
+    // Attiva l'ultima zona di questo tipo come un clic, senza muovere il puntatore dell'utente.
+    internal string TestActivateHit(string kind)
+    {
+        var hit = _hits.LastOrDefault(h => h.Kind == kind);
+        if (hit == null) return "nessuna zona " + kind;
+        Activate(hit);
+        return "attivata " + kind + " " + hit.Key;
     }
 
     internal string TestTextMenu(string label)

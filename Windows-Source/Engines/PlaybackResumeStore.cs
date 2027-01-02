@@ -429,11 +429,18 @@ namespace CinecorePlayer2025.Engines
             // Salva solo se siamo in una posizione realmente riprendibile:
             // né all'inizio né a fine file. Prima a EOF veniva salvata la posizione finale
             // e la coda rientrava sullo stesso elemento invece di avanzare pulita.
+            // [NOI, 2026-11-27] Finito anche dal 97% (prima 98,5%): fermato nei titoli di coda (Taxi Driver a 2'46" dalla
+            // fine) restava in "Continua a guardare". Chi conosce l'inizio dei titoli passa la durata come posizione.
             bool completedOrNearEnd = durationSeconds > 0 &&
-                (remaining <= 15.0 || positionSeconds >= durationSeconds * 0.985);
+                (remaining <= 15.0 || positionSeconds >= durationSeconds * 0.97);
             if (completedOrNearEnd)
             {
                 bool removed = env.Items.Remove(mediaPath);
+                // Anche le riprese dello stesso file salvate con un percorso che non esiste piu' (file spostato).
+                string name = Path.GetFileName(mediaPath);
+                foreach (var stale in env.Items.Keys.Where(k => k != mediaPath && Path.IsPathRooted(k) &&
+                             string.Equals(Path.GetFileName(k), name, StringComparison.OrdinalIgnoreCase) && !File.Exists(k)).ToList())
+                    removed |= env.Items.Remove(stale);
                 if (removed || completedOrNearEnd)
                     Dbg.Log($"Resume: cleared entry for '{mediaPath}'" + (completedOrNearEnd ? " (completed)" : string.Empty));
                 if (removed) SaveEnvelope(env);

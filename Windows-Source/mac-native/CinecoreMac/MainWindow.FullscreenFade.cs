@@ -44,6 +44,7 @@ public sealed partial class MainWindow
         IntPtr hwnd = WinNative.Handle(this);
         if (hwnd == IntPtr.Zero) { WindowState = IsFullscreen ? WindowState.Normal : WindowState.FullScreen; return; }
         if (_fsFading) return;
+        TrackWindowPlacement(); // la finestra com'e' adesso, prima che cominci il cambio (a schermo intero non fa nulla)
         _fsFading = true;
         // Il menu del tasto destro sparisce subito: la sua dissolvenza finiva nella foto e restava sopra lo zoom.
         if (_menu.IsOpen || _menu.HasGhost) { _menu.CloseNow(); await WaitFrames(2); }
@@ -94,12 +95,19 @@ public sealed partial class MainWindow
 
             // Sotto la foto: cambio di misura (una volta sola) e il video che lo segue.
             WindowState = entering ? WindowState.FullScreen : WindowState.Normal;
+            if (!entering) RestoreWindowedBounds();
             // Il player a schermo intero puo' passare davanti: la foto torna sopra prima del prossimo fotogramma.
             IntPtr hostHandle = WinNative.Handle(host);
             if (hostHandle != IntPtr.Zero) WinNative.SetWindowPos(hostHandle, new IntPtr(-1) /* HWND_TOPMOST */, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
             if (!entering)
             {
-                await WaitFrames(4); await WaitVideoSettled();
+                await WaitFrames(4);
+                RestoreWindowedBounds(); // Windows puo' rimettere la sua misura un attimo dopo
+                await WaitVideoSettled();
+                // Lo zoom finisce dove la finestra e' davvero.
+                var landed = WinNative.VisibleRect(hwnd); var area = WinNative.ClientScreenRect(hwnd);
+                if (landed.Width > 100) zoom.Retarget(new PixelRect(landed.Left, landed.Top, landed.Width, landed.Height));
+                if (area.Width > 100) zoom.RetargetVideo(new PixelRect(area.Left, area.Top, area.Width, area.Height));
                 // Anche uscendo: la finestra vera in un'immagine, che entra verso la fine del restringimento. Senza, la foto
                 // a schermo intero sfumava sopra la finestra con un'altra disposizione (scritte e riquadri doppi).
                 if (RenderSelf() is { } windowed) zoom.SetTarget(windowed, .8, .95);
@@ -129,6 +137,7 @@ public sealed partial class MainWindow
         {
             Console.Error.WriteLine("[schermo intero] transizione: " + ex.Message);
             if (IsFullscreen != entering) WindowState = entering ? WindowState.FullScreen : WindowState.Normal;
+            if (!entering) RestoreWindowedBounds();
         }
         finally
         {
@@ -232,18 +241,57 @@ public sealed partial class MainWindow
 
     private async Task Animate(FsZoomOverlay zoom, TopLevel host)
     {
+        // Sotto la foto la finestra cambia misura: finche' i fotogrammi non tornano regolari la foto sta ferma. Partendo
+        // subito, il primo tratto del volo cadeva in un buco di piu' di 100 ms e il riquadro saltava in avanti.
         var clock = Stopwatch.StartNew();
+        for (int steady = 0; steady < 4 && clock.ElapsedMilliseconds < 350;)
+        {
+            double before = clock.Elapsed.TotalMilliseconds;
+            zoom.InvalidateVisual();
+            await NextFrame(host);
+            steady = clock.Elapsed.TotalMilliseconds - before < 26 ? steady + 1 : 0;
+        }
+        double waited = clock.Elapsed.TotalMilliseconds, elapsed = 0, last = 0;
+        clock.Restart();
+        var frameLog = Environment.GetEnvironmentVariable("CINECORE_QA_FRAMES") == "1" ? new System.Collections.Generic.List<double>() : null;
         while (true)
         {
-            double t = Math.Min(1, clock.Elapsed.TotalMilliseconds / ZoomMs);
+            // Un intoppo rallenta il volo invece di farlo saltare.
+            double now = clock.Elapsed.TotalMilliseconds;
+            elapsed += Math.Min(now - last, 45); last = now;
+            double t = Math.Min(1, elapsed / ZoomMs);
             // Accelera e frena in modo morbido. Prima partiva di scatto (70% del movimento nei primi 100 ms): con lo
             // schermo a 24 Hz durante il film erano due o tre fotogrammi e sembrava un salto, non un'animazione.
+            if (frameLog != null) { frameLog.Add(clock.Elapsed.TotalMilliseconds); }
             zoom.Progress = t < .5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
             zoom.InvalidateVisual();
+            if (MorphDump is { } dir) DumpZoom(zoom, host, dir, t);
             if (t >= 1) break;
             await NextFrame(host);
         }
+        if (frameLog is { Count: > 1 }) Console.Error.WriteLine($"[volo] {frameLog.Count} fotogrammi in {ZoomMs} ms, atteso {waited:0} ms, passi lenti: {string.Join(" ", System.Linq.Enumerable.Where(System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(1, frameLog.Count - 1), k => frameLog[k] - frameLog[k - 1] > 14 ? $"{k}:{frameLog[k] - frameLog[k - 1]:0}" : ""), x => x != ""))}, passo peggiore {System.Linq.Enumerable.Max(System.Linq.Enumerable.Zip(frameLog, System.Linq.Enumerable.Skip(frameLog, 1), (x, y) => y - x)):0.0} ms");
         await NextFrame(host);
+    }
+
+    /// <summary>Solo per le prove: fotogrammi dell'animazione salvati in una cartella (CINECORE_MORPH_DUMP).</summary>
+    private static readonly string? MorphDump = Environment.GetEnvironmentVariable("CINECORE_MORPH_DUMP");
+    private static int _dumpIndex;
+    private static double _dumpLast = -1;
+
+    private static void DumpZoom(FsZoomOverlay zoom, TopLevel host, string dir, double t)
+    {
+        if (t - _dumpLast < .12 && t < 1) return;
+        _dumpLast = t >= 1 ? -1 : t;
+        try
+        {
+            double s = host.RenderScaling > 0 ? host.RenderScaling : 1;
+            var size = new PixelSize((int)(host.ClientSize.Width * s), (int)(host.ClientSize.Height * s));
+            using var bmp = new RenderTargetBitmap(size, new Vector(96 * s, 96 * s));
+            bmp.Render(zoom);
+            System.IO.Directory.CreateDirectory(dir);
+            bmp.Save(System.IO.Path.Combine(dir, $"morph_{_dumpIndex++:000}_{t:0.00}.png"));
+        }
+        catch { }
     }
 
     private async Task FadeOut(FsZoomOverlay zoom, TopLevel host, double ms)
@@ -317,7 +365,9 @@ public sealed partial class MainWindow
         for (double t = 0; t <= 1; t += .12) { veil.Opacity = t; await NextFrame(); }
         veil.Opacity = 1;
         WindowState = entering ? WindowState.FullScreen : WindowState.Normal;
+        if (!entering) RestoreWindowedBounds();
         await WaitFrames(6);
+        if (!entering) RestoreWindowedBounds();
         await WaitVideoSettled();
         for (double t = 1; t >= 0; t -= .08) { veil.Opacity = t; await NextFrame(); }
         veil.Opacity = 0; veil.IsVisible = false;
@@ -334,6 +384,17 @@ public sealed partial class MainWindow
         private bool _backdrop;
         private double _cornerFrom, _cornerTo;
         public double Progress;
+        /// <summary>
+        /// [NOI, 2026-11-24] Proporzioni tenute (mini player): la foto della finestra larga e la schermata stretta del
+        /// mini player si ritagliano al centro invece di schiacciarsi nel riquadro che cambia forma (prima sembrava
+        /// stirata e grezza).
+        /// </summary>
+        public bool KeepAspect;
+        /// <summary>La foto e' il solo film: intero e centrato su nero, come lo mostra il video vero a ogni misura.</summary>
+        public bool Film;
+        public double InsetFrom, InsetTo;
+        /// <summary>Sotto la schermata d'arrivo (il mini player e' trasparente: prima ci finiva un riquadro nero).</summary>
+        public IBrush TargetBackground = Brushes.Black;
 
         public void Start(Bitmap shot, PixelRect monitor, PixelRect source, PixelRect from, PixelRect to, bool backdrop, double cornerFrom, double cornerTo)
         {
@@ -347,6 +408,7 @@ public sealed partial class MainWindow
         private double _mixFrom, _mixTo = 1;
         /// <summary>Il riquadro d'arrivo, quando si sa solo dopo il cambio (PiP, mini player).</summary>
         public void Retarget(PixelRect to) { _to = to; InvalidateVisual(); }
+        public void RetargetVideo(PixelRect to) { _videoTo = to; InvalidateVisual(); }
         /// <summary>L'immagine d'arrivo e il tratto dell'animazione in cui prende il posto della foto.</summary>
         public void SetTarget(Bitmap target, double from, double to) { _target?.Dispose(); _target = target; _mixFrom = from; _mixTo = to; InvalidateVisual(); }
 
@@ -369,6 +431,15 @@ public sealed partial class MainWindow
             double k = Math.Min(area.Width / vw, area.Height / vh);
             var fit = new Rect(area.Center.X - vw * k / 2, area.Center.Y - vh * k / 2, vw * k, vh * k);
             ctx.DrawImage(video, new Rect(0, 0, vw, vh), fit);
+        }
+
+        /// <summary>Con KeepAspect, la parte centrale della sorgente con le proporzioni del riquadro.</summary>
+        private Rect Crop(Rect src, Rect dst)
+        {
+            if (!KeepAspect || dst.Width <= 0 || dst.Height <= 0 || src.Width <= 0 || src.Height <= 0) return src;
+            double k = Math.Max(dst.Width / src.Width, dst.Height / src.Height);
+            double w = dst.Width / k, h = dst.Height / k;
+            return new Rect(src.X + (src.Width - w) / 2, src.Y + (src.Height - h) / 2, w, h);
         }
 
         public override void Render(DrawingContext ctx)
@@ -399,21 +470,29 @@ public sealed partial class MainWindow
                     new BoxShadows(new BoxShadow { Blur = 28, OffsetY = 6, Color = Color.FromArgb(90, 0, 0, 0) }));
             using (ctx.PushClip(new RoundedRect(dst, radius)))
             {
-                if (mix < 1) ctx.DrawImage(shot, new Rect(_source.X, _source.Y, _source.Width, _source.Height), dst);
+                if (Film && mix < 1)
+                {
+                    ctx.FillRectangle(Brushes.Black, dst);
+                    double top0 = L(InsetFrom, InsetTo) / s, room = Math.Max(1, dst.Height - top0);
+                    double k = Math.Min(dst.Width / _source.Width, room / _source.Height), fw = _source.Width * k, fh = _source.Height * k;
+                    ctx.DrawImage(shot, new Rect(_source.X, _source.Y, _source.Width, _source.Height), new Rect(dst.Center.X - fw / 2, dst.Y + top0 + (room - fh) / 2, fw, fh));
+                }
+                else if (mix < 1) ctx.DrawImage(shot, Crop(new Rect(_source.X, _source.Y, _source.Width, _source.Height), dst), dst);
                 if (_target is { } target && mix > 0)
                 {
                     if (settled)
                     {
                         // Sotto l'interfaccia trasparente: nero e il fotogramma del video (prima solo nero).
                         if (_video != null) { ctx.DrawRectangle(Brushes.Black, null, dst); DrawVideo(ctx, dst); }
-                        ctx.DrawImage(target, new Rect(0, 0, target.PixelSize.Width, target.PixelSize.Height), dst);
+                        else ctx.DrawRectangle(TargetBackground, null, dst); // stesso fondo del volo: senza, all'arrivo c'era un lampo
+                        ctx.DrawImage(target, Crop(new Rect(0, 0, target.PixelSize.Width, target.PixelSize.Height), dst), dst);
                     }
                     else
                         using (ctx.PushOpacity(mix))
                         {
-                            ctx.DrawRectangle(Brushes.Black, null, dst);
+                            ctx.DrawRectangle(TargetBackground, null, dst);
                             DrawVideo(ctx, dst);
-                            ctx.DrawImage(target, new Rect(0, 0, target.PixelSize.Width, target.PixelSize.Height), dst);
+                            ctx.DrawImage(target, Crop(new Rect(0, 0, target.PixelSize.Width, target.PixelSize.Height), dst), dst);
                         }
                 }
             }
@@ -440,8 +519,17 @@ public sealed partial class MainWindow
 
         [DllImport("user32")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
 
+        /// <summary>Copia non modificabile: una WriteableBitmap si ricarica sulla scheda video a ogni disegno (15 MB a
+        /// fotogramma a 2560x1440) e il volo del riquadro perdeva fotogrammi.</summary>
+        public static Bitmap Fixed(WriteableBitmap source)
+        {
+            using (source)
+            using (var fb = source.Lock())
+                return new Bitmap(fb.Format, AlphaFormat.Opaque, fb.Address, fb.Size, fb.Dpi, fb.RowBytes);
+        }
+
         /// <summary>Il contenuto di una finestra (anche D3D) e, di quello, solo il pezzo <paramref name="crop"/>.</summary>
-        public static Bitmap? CaptureWindow(IntPtr hwnd, int width, int height, PixelRect crop)
+        public static Bitmap? CaptureWindow(IntPtr hwnd, int width, int height, PixelRect crop, bool raw = false)
         {
             if (width <= 0 || height <= 0) return null;
             IntPtr screen = GetDC(IntPtr.Zero), mem = IntPtr.Zero, dib = IntPtr.Zero, old = IntPtr.Zero;
@@ -466,7 +554,7 @@ public sealed partial class MainWindow
                         }
                     }
                 }
-                return bmp;
+                return raw ? bmp : Fixed(bmp);
             }
             catch { return null; }
             finally
@@ -542,7 +630,7 @@ public sealed partial class MainWindow
                         }
                     }
                 }
-                return bmp;
+                return Fixed(bmp);
             }
             catch { return null; }
             finally

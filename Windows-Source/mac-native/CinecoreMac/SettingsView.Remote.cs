@@ -119,14 +119,15 @@ internal sealed partial class SettingsView
         sections = RecordTab(tab).Select(section => (object)new
         {
             group = "",
-            title = L10n.T(section.Title),
+            id = section.Title, title = L10n.T(section.Title),
             settings = section.Items.Select(i => new
             {
                 key = i.Id,
                 label = L10n.T(i.Label),
                 description = L10n.T(i.Description),
                 kind = i.Kind,
-                action = i.Kind is "action" or "step" or "info" ? L10n.T(i.Text) : null,
+                // Scelta fuori dall'elenco (equalizzatore "Personalizzato"): si manda il testo, il telefono non ha una voce da mostrare.
+                action = i.Kind is "action" or "step" or "info" || i.Kind == "choice" && i.Value.Length == 0 ? L10n.T(i.Text) : null,
                 reload = true,
                 value = i.Value,
                 choices = i.Choices?.Select(c => new { value = c.Value, label = i.Kind == "colors" ? c.Label : L10n.T(c.Label) }).ToArray(),

@@ -164,7 +164,15 @@ internal sealed partial class LibraryView
         var items = tracks.ToList();
         string Folder(LibraryItem t) => t.IsNetwork ? "" : Path.GetDirectoryName(t.Path) ?? "";
         string FolderName(LibraryItem t) => Path.GetFileName(Folder(t));
-        foreach (var track in items.Where(t => !t.IsNetwork && UnknownTag(t.AlbumTitle) && GenericMusicFolder(FolderName(t))))
+        // [NOI, 2026-11-24] Una cartella con brani di artisti diversi ("Musica test mix": Coldplay, Woodkid) e' una raccolta
+        // di file sciolti, non un album: il suo nome non diventa il titolo dell'album dei brani senza tag (Woodkid
+        // "Run Boy Run" finiva nell'album "Musica test mix"). Vale come le cartelle generiche (Download, Musica...).
+        var mixedFolders = items.Where(t => !t.IsNetwork && !MusicArtworkService.IsLooseCollection(FolderName(t)))
+            .GroupBy(Folder, StringComparer.Ordinal)
+            .Where(g => g.Select(t => MusicTextIdentity.ArtistKey(AlbumArtist(t))).Where(k => k.Length > 0).Distinct().Skip(1).Any())
+            .Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        bool LooseFolder(LibraryItem t) => GenericMusicFolder(FolderName(t)) || mixedFolders.Contains(Folder(t));
+        foreach (var track in items.Where(t => !t.IsNetwork && UnknownTag(t.AlbumTitle) && LooseFolder(t)))
         {
             if (MacAlbumInfo.GetTrackAlbum(TrackArtist(track), TrackTitle(track), track.DurationMinutes * 60) is not { Album: { } title } found) continue;
             track.AlbumTitle = title;
@@ -191,7 +199,7 @@ internal sealed partial class LibraryView
             }, StringComparer.Ordinal);
 
         string Title(LibraryItem t) => !UnknownTag(t.AlbumTitle) ? t.AlbumTitle! : t.IsNetwork ? "Senza album"
-            : GenericMusicFolder(FolderName(t)) ? TrackTitle(t) : FolderName(t);
+            : LooseFolder(t) ? TrackTitle(t) : FolderName(t);
         return items.GroupBy(t =>
             {
                 string folder = Folder(t);
@@ -304,8 +312,9 @@ internal sealed partial class LibraryView
     // ----- scheda dell'album -----
     private void OpenAlbum(string key)
     {
+        BeginSheetTransition();
         _album = Albums(_items.Where(i => i.Category == "Music")).FirstOrDefault(a => a.Key == key);
-        _albumOpenedAt = DateTime.UtcNow; _albumScroll = 0; _albumSelected = 0; _albumRecPage = 0; _albumRowArmed = false;
+        _albumOpenedAt = DateTime.UtcNow.AddSeconds(-5); _albumScroll = 0; _albumSelected = 0; _albumRecPage = 0; _albumRowArmed = false;
         _frames.Start();
         InvalidateVisual();
     }
@@ -351,7 +360,7 @@ internal sealed partial class LibraryView
         // Brano nuovo con la vista a schermo intero aperta: testo, informazioni e sfondo del brano nuovo.
         if (_musicView == 4) LoadMusicLyricsIfNeeded();
         if (_musicView == 5) LoadMusicInfoIfNeeded();
-        if (MusicFullscreenOpen) RequestMusicBackground();
+        if (MusicFullscreenOpen || _miniPlayer) RequestMusicBackground();
         InvalidateVisual();
     }
 
@@ -363,6 +372,42 @@ internal sealed partial class LibraryView
     {
         string? next = !_repeat && _queueIndex + 1 < _queue.Count ? _queue[_queueIndex + 1] is var t && t.IsNetwork ? CinecorePlayer2025.Utilities.JellyfinClient.PlaybackUrl(t.Path) : _queue[_queueIndex + 1].Path : null;
         if (_audio.NextSource != next) _audio.NextSource = next;
+        PrewarmManualMix();
+        PrefetchQueueLyrics();
+    }
+
+    /// <summary>
+    /// [NOI, 2026-11-26] Testi sincronizzati dei prossimi brani in coda, solo da LRCLIB e senza riconoscimento vocale
+    /// (MusicLyricsService.PrefetchSyncedLyrics): l'Automix sa dove cantano prima di arrivarci.
+    /// </summary>
+    internal void TestPrefetchLyrics(string[] paths) => LyricsService.PrefetchSyncedLyrics(paths);
+
+    private void PrefetchQueueLyrics()
+    {
+        if (!MusicBarVisible) return;
+        var upcoming = _queue.Skip(_queueIndex + 1).Take(3).Where(t => !t.IsNetwork && !t.Path.Contains("://", StringComparison.Ordinal)).Select(t => t.Path).ToList();
+        if (upcoming.Count > 0) LyricsService.PrefetchSyncedLyrics(upcoming);
+    }
+
+    private string? _mixWarmFor;
+
+    /// <summary>
+    /// Mix manuale pronto in anticipo: analisi e forme d'onda del brano in corso e del successivo, in sottofondo a bassa
+    /// priorita' qualche secondo dopo l'inizio del brano. Aprire l'editor non aspetta piu' ~4 s.
+    /// </summary>
+    private void PrewarmManualMix()
+    {
+        if (!MusicBarVisible || _queueIndex + 1 >= _queue.Count) return;
+        var from = _queue[_queueIndex]; var to = _queue[_queueIndex + 1];
+        if (from.IsNetwork || to.IsNetwork || from.Path.Contains("://", StringComparison.Ordinal) || to.Path.Contains("://", StringComparison.Ordinal)) return;
+        string key = from.Path + "|" + to.Path;
+        if (_mixWarmFor == key) return;
+        _mixWarmFor = key;
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (_mixWarmFor != key) return;
+            _ = System.Threading.Tasks.Task.Run(() => ManualMixView.PrepareAsync(from.Path, to.Path));
+        }, TimeSpan.FromSeconds(6));
     }
 
     private void AudioTick()
@@ -372,14 +417,18 @@ internal sealed partial class LibraryView
         // Il motore e' passato da solo al brano successivo (gapless o dissolvenza): la coda lo segue.
         if (_queueIndex + 1 < _queue.Count && _audio.Source is { } heard && _audio.NextSource == heard && heard != CurrentSourcePath())
         {
+            // Il brano lasciato e' finito (con l'automix e la dissolvenza si passa prima della fine vera: senza questo
+            // restava a pochi secondi dalla fine e l'album non usciva mai da "Continua ad ascoltare").
+            MarkListened(_queue[_queueIndex], _lastDuration);
             _queueIndex++;
             if (_musicView == 4) LoadMusicLyricsIfNeeded();
             if (_musicView == 5) LoadMusicInfoIfNeeded();
-            if (MusicFullscreenOpen) RequestMusicBackground();
+            if (MusicFullscreenOpen || _miniPlayer) RequestMusicBackground();
             UpdateNextSource();
             InvalidateVisual();
         }
         double pos = _audio.Position, dur = _audio.Duration;
+        if (dur > 0) _lastDuration = dur;
         // Fine del brano: il successivo (se il motore non e' gia' passato da solo, senza pausa).
         bool ended = dur > 0 && pos >= dur - 0.3 && !_audio.IsPlaying;
         if (_audio.Failed) { _stuckTicks++; if (_stuckTicks > 4) { _stuckTicks = 0; NextTrack(); return; } }
@@ -551,6 +600,30 @@ internal sealed partial class LibraryView
         Console.Error.WriteLine("[survey] fine");
     }
 
+    /// <summary>Prove: <paramref name="count"/> brani a caso (seme fisso) ordinati per il mix; stampa la scaletta e i costi.</summary>
+    private async System.Threading.Tasks.Task AutomixOrderTestAsync(int count)
+    {
+        var paths = _items.Where(i => i.Category == "Music" && !i.IsNetwork && File.Exists(i.Path)).Select(i => i.Path).Distinct().ToList();
+        var rng = new Random(11);
+        var pick = paths.OrderBy(_ => rng.Next()).Take(count + 1).ToList();
+        var profiles = new List<CinecorePlayer2025.Audio.TrackMixProfile?>();
+        foreach (var p in pick) profiles.Add(await CinecorePlayer2025.Audio.AutomixAnalyzer.PrepareAsync(p).ConfigureAwait(false));
+        var prefs = new CinecorePlayer2025.Audio.AutomixPreferences("dj", "balanced", true, true, "off");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var order = CinecorePlayer2025.Audio.AutomixPlanner.OrderForMixing(profiles[0], profiles.Skip(1).ToList(), prefs, m => Console.Error.WriteLine("[order] " + m));
+        Console.Error.WriteLine($"[order] {watch.ElapsedMilliseconds} ms");
+        var seq = new List<int> { 0 }; seq.AddRange(order.Select(i => i + 1));
+        for (int k = 0; k < seq.Count; k++)
+        {
+            var pr = profiles[seq[k]];
+            string cost = k == 0 || pr == null || profiles[seq[k - 1]] == null ? "" : CinecorePlayer2025.Audio.AutomixPlanner.TransitionCost(profiles[seq[k - 1]]!, pr, prefs).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+            var plan = k == 0 || pr == null || profiles[seq[k - 1]] is not { } prev ? null
+                : CinecorePlayer2025.Audio.AutomixPlanner.Plan(prev, pr, Math.Min(prev.Duration, prev.End), Math.Max(0, Math.Min(prev.Duration, prev.End) - 70), prefs, pick[seq[k - 1]], pick[seq[k]]);
+            Console.Error.WriteLine(FormattableString.Invariant($"[order] {k,2} {cost,5} {Path.GetFileNameWithoutExtension(pick[seq[k]]),-50} bpm {pr?.Bpm:0} key {pr?.Camelot,-3} | {plan?.Kind} {plan?.Curves?.Name}"));
+        }
+        Console.Error.WriteLine("[order] fine");
+    }
+
     internal void TestOpenFirstAlbum(bool play)
     {
         var album = Albums(_items.Where(i => i.Category == "Music")).FirstOrDefault();
@@ -616,10 +689,19 @@ internal sealed partial class LibraryView
         if (what.StartsWith("crossfade:")) { CinecorePlayer2025.Audio.CinecoreAudioSettings.Current.CrossfadeSeconds = int.Parse(what[10..]); return; }
         if (what.StartsWith("fs:")) { ShowMusicFullscreen(int.Parse(what[3..])); return; }
         if (what == "fs-close") { CloseMusicFullscreen(); return; }
+        if (what.StartsWith("play-film:"))
+        {
+            // Come il clic su Riproduci di un film della libreria (MainWindow mette in pausa la musica e apre il film).
+            var film = LibraryStore.Items("Movies").FirstOrDefault(i => string.Equals(i.Path, what[10..], StringComparison.OrdinalIgnoreCase))
+                       ?? new LibraryItem { Path = what[10..], Title = System.IO.Path.GetFileNameWithoutExtension(what[10..]), Category = "Movies" };
+            PlayRequested?.Invoke(film, null);
+            return;
+        }
         if (what.StartsWith("fs-tab:")) { _fsTab = int.Parse(what[7..]); InvalidateVisual(); return; }
         if (what == "lyrics-sync") { RequestLyricSync(); Console.Error.WriteLine($"[qa] lyrics-sync per={_lyricSyncFor}"); return; }
         if (what == "order-mix") { OrderQueueForMixing(); return; }
         if (what.StartsWith("automix-survey:")) { _ = AutomixSurveyAsync(int.Parse(what[15..])); return; }
+        if (what.StartsWith("automix-order:")) { _ = AutomixOrderTestAsync(int.Parse(what[14..])); return; }
         if (what.StartsWith("mix-set:"))
         {
             // mix-set:uscita,ingresso,durata,volume,eq,filtro,effetto[,velocita'[,uscita]][@out.filter=x,y,x,y|in.vol=...]

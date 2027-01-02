@@ -60,7 +60,12 @@ internal sealed partial class SettingsView
 
     private void DrawSettingsBanner(DrawingContext ctx, Rect b)
     {
-        if (_banner is not { } source) return;
+        DrawBanner(ctx, b, _banner);
+    }
+
+    internal static void DrawBanner(DrawingContext ctx, Rect b, IImage? source)
+    {
+        if (source == null || b.Width <= 0 || b.Height <= 0) return;
         double h = Math.Max(1, b.Height * 0.62);
         var r = new Rect(b.X, b.Y, b.Width, h);
         Color back = UiTheme.Panel;

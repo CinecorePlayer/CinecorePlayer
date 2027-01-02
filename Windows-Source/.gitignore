@@ -18,3 +18,7 @@ mac-native/CinecoreMac/SecretVault.Keys.cs
 __pycache__/
 .DS_Store
 Thumbs.db
+
+# Banco d'ascolto: clip ritagliate dai film e dai brani (solo in locale) e voti
+Strumenti/ConfrontoAudio/clip/
+Strumenti/ConfrontoAudio/risultati.txt

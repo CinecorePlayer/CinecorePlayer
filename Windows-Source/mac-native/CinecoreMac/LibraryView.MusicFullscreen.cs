@@ -558,6 +558,23 @@ internal sealed partial class LibraryView
         StartFsFrames(); InvalidateVisual();
     }
 
+    /// <summary>Un servizio solo per tutta l'app: lo usano la schermata dei testi, la coda e l'Automix.</summary>
+    private static MusicLyricsService LyricsService
+    {
+        get
+        {
+            lock (LyricsServiceLock)
+            {
+                if (_lyricsService != null) return _lyricsService;
+                var service = new MusicLyricsService(new FasterWhisperLyricsRecognitionBackend());
+                // Testo arrivato per un brano in coda: l'Automix lo rimisura con la voce dalle righe.
+                service.SyncedLyricsPrefetched += path => CinecorePlayer2025.Audio.AutomixAnalyzer.Forget(path);
+                return _lyricsService = service;
+            }
+        }
+    }
+    private static readonly object LyricsServiceLock = new();
+
     /// <summary>Il testo del brano in corso: file .lrc accanto, archivio, poi LRCLIB e gli altri fornitori (MusicLyricsService).</summary>
     private void LoadMusicLyricsIfNeeded()
     {
@@ -591,8 +608,7 @@ internal sealed partial class LibraryView
         {
             try
             {
-                _lyricsService ??= new MusicLyricsService(new FasterWhisperLyricsRecognitionBackend());
-                var result = await _lyricsService.FindForMediaAsync(track.Path, cts.Token, provider => Apply(provider), synced => Apply(synced));
+                var result = await LyricsService.FindForMediaAsync(track.Path, cts.Token, provider => Apply(provider), synced => Apply(synced));
                 Apply(result);
             }
             catch (Exception ex) { Console.Error.WriteLine("testi: " + ex.Message); Apply(null); }
@@ -674,7 +690,7 @@ internal sealed partial class LibraryView
                 _fsPreviousBackground?.Dispose();
                 _fsPreviousBackground = fade ? _fsBackground : null;
                 if (!fade) _fsBackground?.Dispose();
-                _fsBackground = built;
+                _fsBackground = built; _fsBackgroundReady = job;
                 _fsBackgroundFade = fade ? NowMs : -1;
                 if (fade) StartFsFrames();
                 _barGlassAt = 0; // il vetro della barra prende i colori nuovi
@@ -684,7 +700,7 @@ internal sealed partial class LibraryView
     }
 
     /// <summary>La copertina ridotta a side x side, in RGB 0..1.</summary>
-    private static float[]? ReadSeed(string file, int side)
+    internal static float[]? ReadSeed(string file, int side)
     {
         using var fs = File.OpenRead(file);
         using var decoded = Bitmap.DecodeToWidth(fs, side, BitmapInterpolationMode.HighQuality);
@@ -713,7 +729,7 @@ internal sealed partial class LibraryView
     /// sfocata in virgola mobile, con la luce media portata verso 0,30 perche' il testo bianco si legga. Si disegna
     /// allargata con interpolazione: niente bande.
     /// </summary>
-    private static WriteableBitmap BuildMusicBackground(float[]? seed, int side, double aspect)
+    internal static WriteableBitmap BuildMusicBackground(float[]? seed, int side, double aspect)
     {
         int cw = 40, ch = Math.Max(4, (int)Math.Round(cw / Math.Max(.2, aspect)));
         var cells = new float[cw * ch * 3];
@@ -835,9 +851,20 @@ internal sealed partial class LibraryView
     private bool _miniPlayer;
 
     /// <summary>Mini player: la vista del brano occupa la finestra piccola; all'uscita torna la pagina di prima.</summary>
+    /// <summary>Sfondo e copertina del mini player pronti prima di mostrarlo (se no comparivano un attimo dopo: un lampo).</summary>
+    public async Task PrepareMiniAsync()
+    {
+        if (!MusicBarVisible) return;
+        RequestMusicBackground();
+        string art = _queue[_queueIndex].ArtPath ?? "";
+        for (int i = 0; i < 50 && (_fsBackground == null || _fsBackgroundFor != art || _fsBackgroundReady != _fsBackgroundJob || art.Length > 0 && Image(art, 400) == null); i++) await Task.Delay(10);
+    }
+    private int _fsBackgroundReady = -1;
+
     public void SetMiniPlayer(bool on)
     {
         _miniPlayer = on;
+        if (on) RequestMusicBackground();
         // Il mini player non e' piu' il brano a schermo intero rimpicciolito con la barra sotto (titolo e copertina
         // comparivano due volte): e' la barra stessa, a tutta finestra, su vetro.
         if (_musicView != 0 || _fsExitStart >= 0) { _musicView = 0; _fsExitStart = -1; _fsEntryStart = -1; _fsPageCache?.Dispose(); _fsPageCache = null; }

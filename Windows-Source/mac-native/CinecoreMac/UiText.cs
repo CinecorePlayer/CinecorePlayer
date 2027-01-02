@@ -111,6 +111,7 @@ internal static class UiText
     private static CachedText Build(string text, Typeface face, double size, Color color, double maxWidth, int lines,
         TextAlignment align, TextTrimming? trimming, double lineHeight, bool bounded)
     {
+        if (double.IsFinite(maxWidth)) maxWidth += .02; // largo esattamente quanto il testo: l'arrotondamento lo troncava
         var brush = Brush(color);
         var trim = bounded ? trimming ?? TextTrimming.CharacterEllipsis : null;
         if (double.IsNaN(lineHeight) && (!bounded || (lines == 1 && ReferenceEquals(trim, TextTrimming.CharacterEllipsis))))

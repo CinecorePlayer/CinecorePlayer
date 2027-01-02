@@ -39,7 +39,9 @@ public sealed partial class MainWindow
             if (screen == null) return;
             var area = screen.WorkingArea;
             double scale = OperatingSystem.IsMacOS() ? 1 : Math.Max(1, screen.Scaling);
-            w = Math.Min(w, area.Width / scale); h = Math.Min(h, area.Height / scale);
+            if (OperatingSystem.IsWindows())
+                (x, y, w, h) = WindowFit.Fit(x, y, w, h, area.X, area.Y, area.Width, area.Height, scale, WindowMinWidth, WindowMinHeight);
+            else { w = Math.Min(w, area.Width / scale); h = Math.Min(h, area.Height / scale); }
         }
         catch { return; }
         Width = w; Height = h;
@@ -55,7 +57,33 @@ public sealed partial class MainWindow
         if (_placementRestored && MacSettings.Get("windowMaximized", false) && !OperatingSystem.IsMacOS()) WindowState = WindowState.Maximized;
     }
 
-    private bool PlacementTracked => WindowState == WindowState.Normal && _beforeMini == null && !_extendedFs && !_closing && IsVisible;
+    private bool PlacementTracked => !InFullscreenTransition && WindowState == WindowState.Normal && _beforePip == null && _beforeMini == null && !_extendedFs && !_closing && IsVisible;
+
+    // Entrando e uscendo dallo schermo intero la finestra passa da misure che non sono le sue: mai ricordarle.
+#if CINECORE_WINDOWS
+    private bool InFullscreenTransition => _fsFading;
+
+    /// <summary>
+    /// Appena usciti dallo schermo intero: la finestra torna dov'era e com'era prima di entrare, sempre tutta dentro
+    /// l'area utile dello schermo. Prima ci si fidava di quella rimessa da Windows e poteva finire mezza fuori.
+    /// </summary>
+    private void RestoreWindowedBounds()
+    {
+        var screen = Screens.All.FirstOrDefault(s => _normalKnown && s.Bounds.Contains(new PixelPoint(
+                _normalPosition.X + (int)(_normalSize.Width * s.Scaling / 2), _normalPosition.Y + (int)(_normalSize.Height * s.Scaling / 2))))
+            ?? Screens.ScreenFromWindow(this) ?? Screens.Primary;
+        if (screen == null) return;
+        var a = screen.WorkingArea;
+        var (x, y, w, h) = WindowFit.Fit(_normalPosition.X, _normalPosition.Y, _normalKnown ? _normalSize.Width : 0, _normalKnown ? _normalSize.Height : 0,
+            a.X, a.Y, a.Width, a.Height, screen.Scaling, WindowMinWidth, WindowMinHeight);
+        if (Math.Abs(Width - w) >= 1) Width = w;
+        if (Math.Abs(Height - h) >= 1) Height = h;
+        if (Position.X != x || Position.Y != y) Position = new PixelPoint(x, y);
+        _normalPosition = new PixelPoint(x, y); _normalSize = new Size(w, h); _normalKnown = true;
+    }
+#else
+    private bool InFullscreenTransition => false;
+#endif
 
     /// <summary>Su ogni spostamento o cambio di misura: tiene l'ultima geometria della finestra normale.</summary>
     private void TrackWindowPlacement()

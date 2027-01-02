@@ -97,6 +97,9 @@ public sealed partial class MainWindow
 #endif
         if (_video.DvdNav is not { } nav) return null;
         MenuEntry Item(string text, int menu) => new(text, null, () => ShowDvdMenu(nav, menu));
+        // Blu-ray: menu principale e menu pop-up del disco (gli altri menu sono solo dei DVD).
+        if (nav.IsBluray)
+            return new MenuEntry("Menu del Blu-ray", "disc").With(Item("Menu principale", MacDvdNav.MenuRoot), Item("Menu pop-up", MacDvdNav.MenuTitle));
         return new MenuEntry("Menu del DVD", "disc").With(
             Item("Menu principale", MacDvdNav.MenuRoot),
             Item("Menu dei titoli", MacDvdNav.MenuTitle),
@@ -109,7 +112,7 @@ public sealed partial class MainWindow
 
     /// <summary>Un menu del disco. Se il film sta su madVR / MPC-VR, il navigatore si porta prima al punto del film
     /// (cosi' "Riprendi" del disco torna li') e i menu ripartono con MPV.</summary>
-    private void ShowDvdMenu(MacDvdNav nav, int menu)
+    private void ShowDvdMenu(IDiscNav nav, int menu)
     {
         if (_video.DvdFeatureOn != null && _file is { } file)
         {
@@ -133,7 +136,12 @@ public sealed partial class MainWindow
     /// (prima la schermata restava nera col nome del volume e Info/Cast vuoti).</summary>
     private void LookupDiscMetadata(string file)
     {
-        if (!MacDisc.TryResolve(file, out var disc) || _library.ItemFor(file) != null) return;
+        if (_library.ItemFor(file) != null) return;
+        // [NOI, 2026-11-24] Anche i video aperti da fuori (Esplora file, Apri con): titolo e sfondo da TMDb come in
+        // libreria, con la rete di sicurezza dei nomi; prima restava il nome pulito del file, anche quando era sbagliato.
+        bool loose = !IsStream(file) && LibraryStore.IsVideoPath(file) && File.Exists(file) && !MacDisc.TryResolve(file, out _);
+        if (loose) { LookupFileMetadata(file); return; }
+        if (!MacDisc.TryResolve(file, out var disc)) return;
         if (_discMetaFor == file)
         {
             if (_discMetaTitle != null) _hud.Title = _discMetaTitle;
@@ -175,6 +183,89 @@ public sealed partial class MainWindow
         });
     }
 
+    private void LookupFileMetadata(string file)
+    {
+        if (_discMetaFor == file)
+        {
+            if (_discMetaTitle != null && _titleOverride == null) _hud.Title = _discMetaTitle;
+            _loading.UpdateArt(_titleOverride == null ? _discMetaTitle : null, _discMetaBackdrop);
+            return;
+        }
+        _discMetaFor = file; _discMetaTitle = null; _discMetaBackdrop = null;
+        // [NOI, 2026-11-26] File gia' aperto un'altra volta: titolo e sfondo salvati subito, senza rete (prima si
+        // aspettava sempre TMDb e lo sfondo arrivava a film gia' partito).
+        try
+        {
+            string? cachedBackdrop = MovieMetadataService.GetCachedBackdropPath(file);
+            string? cachedTitle = MovieMetadataService.IsCachedTitleResolved(file) ? MovieMetadataService.GetBestKnownDisplayTitle(file) : null;
+            if (string.IsNullOrWhiteSpace(cachedTitle)) cachedTitle = null;
+            if (cachedBackdrop != null || cachedTitle != null) ApplyFileMetadata(file, cachedTitle, cachedBackdrop);
+        }
+        catch { }
+        if (!MovieMetadataService.HasCustomTmdbApiKey) return;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // Come PlayerForm.LoadingArt di Windows: lo sfondo per la schermata di caricamento parte subito, in parallelo a
+        // titolo (copertina con la rete di sicurezza dei nomi) e cast; prima era tutto in fila e arrivava dopo 10-12 s.
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(25));
+                var r = MovieMetadataService.ResolveTitleAndBackdrop(file, null, cts.Token);
+                string? backdrop = !string.IsNullOrWhiteSpace(r.localBackdropPath) && File.Exists(r.localBackdropPath) ? r.localBackdropPath : null;
+                Console.Error.WriteLine($"[file] sfondo di \"{Path.GetFileName(file)}\": {(backdrop != null ? "ok" : "-")} in {clock.ElapsedMilliseconds} ms");
+                if (backdrop != null) Dispatcher.UIThread.Post(() => ApplyFileMetadata(file, null, backdrop));
+            }
+            catch (Exception ex) { Console.Error.WriteLine("[file] sfondo TMDb non trovato: " + ex.Message); }
+        });
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30));
+                var poster = MovieMetadataService.ResolveTitleAndPoster(file, null, cts.Token);
+                string? title = MovieMetadataService.IsCachedTitleResolved(file) ? MovieMetadataService.GetBestKnownDisplayTitle(file) : null;
+                if (string.IsNullOrWhiteSpace(title)) title = null;
+                Console.Error.WriteLine($"[file] metadati di \"{Path.GetFileName(file)}\": {title ?? "-"} ({poster.year}) in {clock.ElapsedMilliseconds} ms");
+                if (title != null) Dispatcher.UIThread.Post(() => ApplyFileMetadata(file, title, null));
+                // Sfondo non trovato col nome del file: si riprova col titolo appena confermato.
+                if (_discMetaBackdrop == null && title != null)
+                {
+                    var r = MovieMetadataService.ResolveTitleAndBackdrop(file, null, cts.Token);
+                    if (!string.IsNullOrWhiteSpace(r.localBackdropPath) && File.Exists(r.localBackdropPath))
+                    {
+                        string backdrop = r.localBackdropPath;
+                        Dispatcher.UIThread.Post(() => ApplyFileMetadata(file, null, backdrop));
+                    }
+                }
+                // Cast (e trama, generi) per i tasti Cast e Info, come i film della libreria.
+                var rich = MovieMetadataService.ResolveRichMetadata(file, null, AppLanguage.TmdbLocale(L10n.Language), cts.Token, includeReviews: false);
+                var cast = rich.CastMembers.Select(c => (c.Name, c.Character, c.ProfilePath)).ToList();
+                Console.Error.WriteLine($"[file] cast di \"{Path.GetFileName(file)}\": {cast.Count} interpreti in {clock.ElapsedMilliseconds} ms");
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_castFor != file || cast.Count == 0) return;
+                    _castList = cast;
+                    _hud.CastAvailable = true;
+                    _hud.InvalidateVisual();
+                });
+            }
+            catch (Exception ex) { Console.Error.WriteLine("[file] metadati TMDb non trovati: " + ex.Message); }
+        });
+    }
+
+    /// <summary>Titolo e/o sfondo arrivati per un file aperto da fuori: HUD e schermata di caricamento.</summary>
+    private void ApplyFileMetadata(string file, string? title, string? backdrop)
+    {
+        if (_discMetaFor != file) return;
+        if (title != null) _discMetaTitle = title;
+        if (backdrop != null) _discMetaBackdrop = backdrop;
+        if (_file != file) return;
+        if (_discMetaTitle != null && _titleOverride == null) _hud.Title = _discMetaTitle;
+        _loading.UpdateArt(_titleOverride == null ? _discMetaTitle : null, _discMetaBackdrop);
+        _hud.InvalidateVisual();
+    }
+
     private void WireDvdHandOff()
     {
         // Menu con MPV, film col motore scelto (madVR / MPC-VR) e ritorno ai menu a fine film.
@@ -211,6 +302,8 @@ public sealed partial class MainWindow
     private void EjectDisc(string root)
     {
         if (_file is { } file && MacDisc.TryResolve(file, out var playing) && playing.Root == root) CloseFile();
+        // Il navigatore dei menu Blu-ray tiene aperti i file del disco: si chiude prima di espellere.
+        MacBlurayNav.CloseAll(root);
         _ = Task.Run(() => MacDisc.Eject(root));
         _osd.Show("Espello il disco…", 2000);
     }
@@ -237,9 +330,25 @@ public sealed partial class MainWindow
     private bool SaveDvdResume(string file, double pos, double dur)
     {
         if (!MacDisc.TryResolve(file, out var disc) || disc.Kind != DiscKind.Dvd) return false;
-        if (_video.DvdNav is not { } nav) return true;
-        int title = nav.Title;
         string id = DvdIdentity(disc);
+        int title;
+#if CINECORE_WINDOWS
+        // Windows coi menu: titolo e punto li sa il DVD Navigator. Nei menu o negli avvisi si tiene il punto di prima.
+        if (WinDvdMenus(disc) is { } win)
+        {
+            if (!win.InTitle) return true;
+            title = win.Title;
+        }
+        else
+#endif
+        if (_video.DvdNav is { } nav) title = nav.Title;
+        else
+        {
+            // Senza menu (dritto al film): il titolo e' quello scelto dal menu dell'app, "" il principale.
+            if (id.Length == 0 || dur < 1200) return true;
+            MacSettings.Set("dvdDirect:" + id, pos > 60 && pos < dur - 180 ? (MacDisc.ChosenTitle(disc) ?? "") + "|" + pos.ToString("0.0", CultureInfo.InvariantCulture) : "");
+            return true;
+        }
         if (id.Length == 0 || title <= 0 || dur < 1200) return true;
         string key = "dvdResume:" + id;
         if (pos > 60 && pos < dur - 180) MacSettings.Set(key, title.ToString(CultureInfo.InvariantCulture) + "|" + pos.ToString("0.0", CultureInfo.InvariantCulture));
@@ -250,15 +359,37 @@ public sealed partial class MainWindow
     /// <summary>Disco con un punto salvato: appena parte, la scheda "Riprendi / Dal menu" (una volta per apertura).</summary>
     private void OfferDvdResume()
     {
-        if (_file is not { } file || _dvdResumeOffered == file || _video.ActiveDvdNav is null) return;
+        if (_file is not { } file || _dvdResumeOffered == file) return;
         if (!MacDisc.TryResolve(file, out var disc) || disc.Kind != DiscKind.Dvd) return;
+        bool menus = _video.ActiveDvdNav is not null;
+#if CINECORE_WINDOWS
+        menus |= WinDvdMenus(disc) is not null;
+#endif
+        if (!menus)
+        {
+            if (_video.DvdNav is not null || _hud.Position > 30) return; // film avviato dai menu, o gia' ripreso
+            _dvdResumeOffered = file;
+            var direct = MacSettings.Get("dvdDirect:" + DvdIdentity(disc), "").Split('|');
+            if (direct.Length != 2 || direct[0] != (MacDisc.ChosenTitle(disc) ?? "") || !double.TryParse(direct[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double at)) return;
+            OfferDvdPoint(0, at, "Riprendi da lì o guarda il film dall’inizio.", "Dall’inizio");
+            return;
+        }
         _dvdResumeOffered = file;
         string saved = MacSettings.Get("dvdResume:" + DvdIdentity(disc), "");
         var parts = saved.Split('|');
         if (parts.Length != 2 || !int.TryParse(parts[0], out int title) || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)) return;
+        OfferDvdPoint(title, seconds, "Riprendi da lì o guarda il disco dal menu.", "Dal menu");
+    }
+
+#if CINECORE_WINDOWS
+    /// <summary>Il DVD in corso se e' aperto coi menu del disco (non dritto su un titolo).</summary>
+    private WinDvd? WinDvdMenus(MacDisc.Source disc) => MacDvdNav.Enabled && MacDisc.ChosenTitle(disc) == null ? _video.WinDvd : null;
+#endif
+
+    private void OfferDvdPoint(int title, double seconds, string question, string other)
+    {
         _dvdResumePending = (title, seconds);
-        _hud.ShowChoicePrompt("Riprendi il film", $"Eri arrivato a {Fmt(seconds)}. Riprendi da lì o guarda il disco dal menu.",
-            ("disc-resume", "Riprendi"), ("disc-menu", "Dal menu"));
+        _hud.ShowChoicePrompt("Riprendi il film", $"Eri arrivato a {Fmt(seconds)}. " + question, ("disc-resume", "Riprendi"), ("disc-menu", other));
         DispatcherTimer.RunOnce(() => { if (_hud.RendererPromptVisible && _dvdResumePending != null) { _hud.HideRendererPrompt(); _dvdResumePending = null; } }, TimeSpan.FromSeconds(30));
     }
 
@@ -266,7 +397,12 @@ public sealed partial class MainWindow
     {
         var pending = _dvdResumePending;
         _dvdResumePending = null;
-        if (key != "disc-resume" || pending is not { } p || _video.ActiveDvdNav is not { } nav) return;
+        if (key != "disc-resume" || pending is not { } p) return;
+        if (p.Title == 0) { SeekTo(p.Seconds); return; }
+#if CINECORE_WINDOWS
+        if (_video.WinDvd is { } win) { win.PlayTitleAt(p.Title, p.Seconds); return; }
+#endif
+        if (_video.ActiveDvdNav is not { } nav) return;
         if (!nav.PlayTitleAt(p.Title, p.Seconds)) _osd.Show("Non riesco a riprendere il disco", 2400);
     }
 }

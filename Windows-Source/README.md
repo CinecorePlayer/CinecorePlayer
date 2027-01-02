@@ -1,25 +1,69 @@
-# 🎬 Cinecore Player
-
-**A free home-cinema media player for Windows and macOS** — high-quality local playback with madVR, MPC Video Renderer or mpv, a TMDb-powered library, Jellyfin/Emby clients, a bit-perfect music engine with Automix, and a phone remote.
-
 <p align="center">
-  <img src="Screenshots/home.webp" alt="Home: rotating hero, Continue watching and Recently added"><br>
-  <sub>Home: rotating hero, Continue watching and Recently added</sub>
+  <img src="../Screenshots/banner.jpg" alt="Cinecore Player">
 </p>
 
-[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE)
-[![Windows](https://img.shields.io/badge/Windows-Beta%204.1%20(0.4.1)-0078D6?logo=windows&logoColor=white)](https://github.com/CinecorePlayer/CinecorePlayer/releases)
-[![macOS](https://img.shields.io/badge/macOS-Beta%201%20(0.1.0)-000000?logo=apple&logoColor=white)](https://github.com/CinecorePlayer/CinecorePlayer/releases)
-[![.NET 9.0](https://img.shields.io/badge/.NET-9.0-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
-[![Avalonia](https://img.shields.io/badge/UI-Avalonia-8B44AC)](https://avaloniaui.net/)
-[![Status](https://img.shields.io/badge/status-beta-orange)](#-known-limitations)
-[![Languages](https://img.shields.io/badge/languages-English%20%7C%20Italian%20%7C%20Spanish-4C9EEB)](#-system-integration)
-[![Downloads](https://img.shields.io/github/downloads-pre/CinecorePlayer/CinecorePlayer/total.svg)](https://github.com/CinecorePlayer/CinecorePlayer/releases)
-[![Stars](https://img.shields.io/github/stars/CinecorePlayer/CinecorePlayer?style=flat&logo=github)](https://github.com/CinecorePlayer/CinecorePlayer)
+<h1 align="center">Your films, your music, your screen.</h1>
 
-Built in C# / .NET 9 with one shared Avalonia interface on both systems. Free, no ads, no account, no telemetry. Source-available, non-commercial ([license](#-license)).
+<p align="center">
+  <b>A free home-cinema player for Windows and macOS.</b><br>
+  madVR, MPC Video Renderer or mpv · a TMDb library · Jellyfin, Emby and DLNA/Plex · a bit-perfect music engine with Automix · your phone as the remote
+</p>
+
+<p align="center">
+  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.4.2-Avalonia-Windows"><img src="https://img.shields.io/badge/Windows-Beta%204.2%20(0.4.2)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Beta 4.2"></a>
+  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.3-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.3%20(0.1.3)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.3"></a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue.svg" alt="License: PolyForm Noncommercial 1.0.0"></a>
+  <a href="#-known-limitations"><img src="https://img.shields.io/badge/status-beta-orange" alt="Status: beta"></a>
+  <a href="#-system-integration"><img src="https://img.shields.io/badge/languages-English%20%7C%20Italian%20%7C%20Spanish-4C9EEB" alt="Languages"></a>
+  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases"><img src="https://img.shields.io/github/downloads-pre/CinecorePlayer/CinecorePlayer/total.svg" alt="Downloads"></a>
+  <a href="https://github.com/CinecorePlayer/CinecorePlayer"><img src="https://img.shields.io/github/stars/CinecorePlayer/CinecorePlayer?style=flat&logo=github" alt="Stars"></a>
+</p>
+
+<p align="center">
+  <img src="../Screenshots/home.webp" alt="Home: rotating hero, Continue watching and Recently added">
+</p>
+
+| 🎥 **Reference picture** | 🎵 **A real music engine** | 🛋️ **Made for the sofa** |
+|---|---|---|
+| Pick madVR, MPC Video Renderer or mpv per film. Presets tune themselves to your GPU. Refresh rate, HDR and 3D are handled for you. | Exclusive or bit-perfect output, EQ, gapless, and an Automix that mixes on the beat, in key and without cutting voices. | Full-screen Spotlight, DVD menus, room lights that dim, and a phone remote with nothing to install. |
+
+**Free. No ads, no account, no telemetry.** Built in C# / .NET 9 with one Avalonia interface on both systems. Source-available, non-commercial ([license](#-license)).
 
 > **Status: beta.** Everything below works in everyday use, but it needs more testing on other GPUs, displays, audio devices and networks, and parts of the interface may still change.
+
+### 🆕 New on Windows: Beta 4.2
+
+- **Blu-ray menus** (HDMV), and protected Blu-rays through MakeMKV or your own `KEYDB.cfg` (experimental).
+- **Video Picture in Picture** with every engine.
+- **Audio sync** redesigned: two waves that move with the film, or an automatic search that handles different speeds and cuts.
+- **RGB channels** in the HDR/SDR analysis, live and over the whole film.
+- **Phone remote:** new queue, *Resume* in the library and live charts of the computer status.
+- **Photos:** new viewer and editor, with 12 drawing tools; `.heic` and `.tif` files.
+- **Watch together** (experimental): the same film in sync in two homes.
+
+### 🆕 New on the Mac: Beta 1.2 and hotfix 1.3
+
+- **Beta 1.3 hotfix:** the *Automatic* madVR preset calibrates itself on your Mac and no longer picks a level that stutters in Low Power Mode; search covers Movies, TV Series, Music and Videos, including directors and actors.
+- **[CineMT](https://github.com/CinecorePlayer/CineMT)**, Cinecore's own Direct3D engine for Metal, now runs madVR and MPC Video Renderer, and madVR *Ultra* needs **about half the GPU power** (table below).
+- **A far smaller Windows engine:** about 55 MB to download instead of 1.4 GB, about 0.6 GB on disk instead of 1.6 GB.
+- **3D with every engine, madVR included:** both eyes for a 3D TV or projector, or one eye in 2D. Full-SBS and Full-TAB files get the right shape by themselves.
+- **Blu-ray menus** (HDMV), like on a disc player.
+- **A new music mini player** on real glass, and a smarter **Automix** with an editor that explains every choice.
+
+#### ⚡ CineMT vs the previous engine
+
+| 4K film, 24 fps, madVR *Ultra* | Previous engine | CineMT | GPU power |
+|---|---|---|---|
+| HDR, full screen | 9.0 W | **4.1 W** | **−54%** |
+| HDR, window | 9.6 W | **5.3 W** | **−45%** |
+| SDR, window | 8.1 W | **3.8 W** | **−53%** |
+
+<sub>GPU power only, average of two runs each on a MacBook Air M4 at full power, same settings, no dropped frames with either engine. CPU use was also about 30–50% lower.</sub>
+
+**In Low Power Mode** on the same Mac, full screen, these play with no dropped frames: madVR *Medium* on 4K HDR, madVR *High* on 4K SDR, and MPC Video Renderer *High* on 4K HDR, all at 24 fps. Heavier settings still drop frames: see [Known limitations](#-known-limitations).
 
 ---
 
@@ -44,9 +88,9 @@ Built in C# / .NET 9 with one shared Avalonia interface on both systems. Free, n
 
 All builds are on the [Releases page](https://github.com/CinecorePlayer/CinecorePlayer/releases).
 
-### Windows — Beta 4.1 (0.4.1)
+### Windows — Beta 4.2 (0.4.2)
 
-Download `CinecorePlayer2026-Beta4.1-Windows-Setup.exe` from the release tagged `beta-v0.4.1-Avalonia-Windows` and run it. What's new is in the release notes.
+Download `CinecorePlayer2026-Beta4.2-Windows-Setup.exe` from the release tagged `beta-v0.4.2-Avalonia-Windows` and run it. What's new is in the release notes.
 
 - Includes the .NET runtime, libmpv, FFmpeg, yt-dlp, madVR, MPC Video Renderer, XySubFilter, libaacs and Rubber Band: nothing else to install first.
 - Optional components, selectable one by one: LAV Filters, MPC Audio Decoder, MPC Audio Renderer (with their original installers).
@@ -54,13 +98,13 @@ Download `CinecorePlayer2026-Beta4.1-Windows-Setup.exe` from the release tagged 
 - Administrator approval is needed for Program Files and filter registration. Some bundled third-party installers are unsigned.
 - Updates itself from GitHub, verifying the SHA-256 before installing (Beta 3 and later; older betas need one manual install).
 
-### macOS — Beta 1 (0.1.0)
+### macOS — Beta 1.3 (0.1.3), hotfix
 
-Download the DMG or `CinecorePlayer-Mac-0.1.0-arm64.zip` from the release tagged `beta-v0.1.0-Avalonia-MacOs` and move **Cinecore Player** to *Applications*.
+Download `CinecorePlayer2026-Mac-0.1.3-arm64.dmg` from the release tagged `beta-v0.1.3-Avalonia-MacOs` and move **Cinecore Player** to *Applications*. What's new is in the release notes. Each file has its SHA-256 in the release notes and in a `.sha256` file next to it; `CinecorePlayer-Mac-0.1.3-arm64.zip` is the same app, used by the built-in updater.
 
 - **Not notarized:** the first time, right-click › *Open*, or allow it in *System Settings › Privacy & Security*.
 - Everything for mpv, music, photos, streaming and discs is inside the app.
-- **madVR / MPC Video Renderer** need the optional **Windows engine** (Wine for ARM64 + the renderers and filters). The app offers it the first time you pick one of those renderers: about 1.4 GB to download, 6.8 GB installed, every file checked against a SHA-256 built into the app. Without it, everything plays with mpv.
+- **madVR / MPC Video Renderer:** CineMT and a reduced Wine for ARM64 are already inside the app. The renderers and their filters (madVR, MPC Video Renderer, LAV Filters, XySubFilter) are downloaded from their authors' sites, about 55 MB, every file checked against a SHA-256 built into the app. Without them, everything plays with mpv.
 - Updates itself from GitHub Releases, with SHA-256 check.
 
 ---
@@ -69,9 +113,9 @@ Download the DMG or `CinecorePlayer-Mac-0.1.0-arm64.zip` from the release tagged
 
 | | Windows | macOS |
 |---|---|---|
-| System | Windows 10 2004 or later / Windows 11, x64 | macOS 13 Ventura or later, **Apple Silicon** (M1+). Intel Macs not supported |
+| System | Windows 10 2004 or later / Windows 11, x64 | **macOS 15 Sequoia or later**, **Apple Silicon** (M1+). The app also opens on macOS 13 and 14, untested and with mpv only. Intel Macs not supported |
 | Runtime | Included | Included |
-| Disk | — | +6.8 GB for the optional Windows engine |
+| Disk | — | About 0.5 GB, plus 0.6 GB for the madVR / MPC-VR engine |
 | Metadata | Your own free TMDb key | Your own free TMDb key |
 | Protected Blu-rays | MakeMKV or your own `KEYDB.cfg` | MakeMKV or your own `KEYDB.cfg` |
 | Lyrics sync (optional) | Python + faster-whisper | Python + faster-whisper |
@@ -95,118 +139,99 @@ Advanced video features depend on the renderer, the GPU and the display.
 Each engine has its own settings pages inside Cinecore (madVR, including *Performance* with the DXVA and 3DLUT trade-offs, MPC-VR, LAV, XySubFilter, mpv), so you never need the original control panels.
 
 - **Renderer presets** (right-click › *Video › Presets*):
-  - **Automatic** (default): picks the renderer settings for each film from the GPU, the file's resolution, bitrate and codec, the frame rate, the window size and Low Power Mode, and shows in grey what it chose
+  - **Automatic** (default): picks the renderer settings for each film from the GPU, the file's resolution, bitrate and codec, the frame rate, the size on screen and Low Power Mode, and shows in grey what it chose. **macOS, madVR:** it is calibrated on your own Mac, with a short GPU test and then samples from the films you watch, and steps down by itself if frames are dropped
   - **Custom**: your own automations, e.g. *"film is 4K and the PC is on battery → madVR: High"*
   - Ready-made **Low, Medium, High, Ultra** and **DVD & low quality** for madVR, MPC-VR and mpv; picking one restarts the film from the same point and never touches your saved Settings
-- **0 dropped frames at start and after seeking** with all three engines; if madVR keeps dropping frames on a GPU that's too weak, the player offers to switch to mpv or MPC-VR — never on its own
+- **0 dropped frames at start and after seeking** with all three engines; if madVR keeps dropping frames on a GPU that's too weak, the player offers to switch to mpv or MPC-VR — the engine never changes on its own
 - **Formats:** MKV, MP4, M2TS, TS, MOV, AVI, WMV, WebM and everything LAV and mpv read; YouTube and other sites through yt-dlp, with a resolution limit from 144p to 8K
 - **Refresh-rate switching** before the film starts, with exact rational rates (23.976 stays 23.976), also on projectors and external displays; restored on exit
 - **HDR:** passthrough (EDR on Mac displays), HDR→SDR with shaders or a 3DLUT, madVR HDR profiles
-- **3D:** Side-by-Side / Top-Bottom detected automatically; keep both eyes for a 3D projector or show one
+- **3D:** Side-by-Side / Top-Bottom detected automatically; keep both eyes for a 3D projector or show one, or stretch the film across two screens, one eye each (`Shift+F`). **On macOS** with all three engines, and Full-SBS / Full-TAB files are brought to the right shape automatically (can be turned off)
 - **Image sizing:** constant height, constant area or custom; real aspect ratio measured live (IMAX scenes expand), crop to 4:3 … 2.76
-- **Discs:** DVD with real menus on every engine (also from the phone remote), Blu-ray / ISO main title, audio CDs; *Resume / Start over* like a disc player
-- **Controls:** timeline with frame previews and chapters, fast scan ×0.5–×4, frame step (`,` `.`), volume above 100% (+12 dB) with per-film memory
+- **Discs:** DVD with real menus on every engine (also from the phone remote), Blu-ray / ISO with the disc's own HDMV menus, audio CDs; *Resume / Start over* like a disc player; the inserted disc shows up in the library. **On macOS** you can also skip the DVD menus and go straight to the film
+- **Controls:** timeline with frame previews and chapters, *Go to* a precise time (macOS), full right-click menu, fast scan ×0.5–×4, frame step (`,` `.`), volume above 100% (+12 dB) with per-film memory
 - **Skip Intro / Next episode,** detected offline by comparing audio fingerprints across a season's episodes
 - **Stream quality switch** for YouTube, DLNA and Jellyfin, reloaded in place from the same point
-- **Info panel:** source, decoder, live video/audio bitrate (also YouTube and DLNA), dropped frames
-- **HDR analysis:** declared metadata (mastering, MaxCLL/MaxFALL, Dolby Vision, HDR10+), full-film measurement (peak/average nits, percentiles, Rec.709/P3/BT.2020 gamut), live scopes at 24 measurements/s on Windows (waveform, vectorscope, CIE 1931, false colour); export to HTML, PNG, CSV, JSON
+- **Cast during the film:** photos and characters, without leaving it
+- **Renderer statistics** on screen (`Ctrl+J`), for all three engines
+- **On macOS:** choose which screen films open on, and the languages for audio and subtitles used when any film or disc opens, with every engine
+- **Info panel:** plot and cast, source, decoder, live video/audio bitrate (also YouTube and DLNA), dropped frames
+- **HDR analysis:** declared metadata (mastering, MaxCLL/MaxFALL, Dolby Vision, HDR10+), full-film measurement (peak/average nits, percentiles, Rec.709/P3/BT.2020 gamut), live scopes at 24 measurements/s on Windows (waveform, vectorscope, CIE 1931, false colour, RGB parade); **on Windows** also the three RGB channels over the whole film; export to HTML, PNG, CSV, JSON
 
-<p align="center">
-  <img src="Screenshots/dvd-menu.webp" alt="A DVD playing with its own original menu (The LEGO Movie 2)"><br>
-  <sub>A DVD playing with its own original menu (The LEGO Movie 2)</sub>
-</p>
-
-<p align="center">
-  <img src="Screenshots/youtube.webp" alt="YouTube inside the player, with trailers and quality selection"><br>
-  <sub>YouTube inside the player, with trailers and quality selection</sub>
-</p>
-
-<p align="center">
-  <img src="Screenshots/hdr-analyzer.webp" alt="HDR analysis: live waveform of a Dolby Vision / HDR10 4K film, with peak, average, black level and dynamic range"><br>
-  <sub>HDR analysis: live waveform of a Dolby Vision / HDR10 4K film, with peak, average, black level and dynamic range</sub>
-</p>
+<table>
+<tr>
+<td width="50%" align="center"><img src="../Screenshots/dvd-menu.webp" alt="A DVD playing with its own original menu (The LEGO Movie 2)"><br><sub>A DVD playing with its own original menu (The LEGO Movie 2)</sub></td>
+<td width="50%" align="center"><img src="../Screenshots/youtube.webp" alt="YouTube inside the player, with trailers and quality selection"><br><sub>YouTube inside the player, with trailers and quality selection</sub></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="../Screenshots/hdr-analyzer.webp" alt="HDR analysis: live waveform of a Dolby Vision / HDR10 4K film, with peak, average, black level and dynamic range"><br><sub>HDR analysis: live waveform of a Dolby Vision / HDR10 4K film, with peak, average, black level and dynamic range</sub></td>
+</tr>
+</table>
 
 ### 🔊 Audio & subtitles
 
 - **Bitstream** chosen track by track (details per platform in [Windows vs macOS](#-windows-vs-macos)); output device or *Auto / Force PCM* can change mid-film without restarting the video. On Windows, **MPC Audio Renderer** is used when installed, with automatic bitstreaming
 - **Audio delay** on the fly (`Ctrl ±`), saved per film; fixed or **curved** delay for rips that drift
 - **Automatic alignment** of an external audio track (e.g. a dub from another source), with 24 / 23.976 / 25 fps speed conversion
+- **macOS spatial audio for headphones and Mac speakers:** 5.1 and 7.1 film tracks go through Apple's spatializer instead of being downmixed to stereo. Supported AirPods can use head tracking. Works with all three video engines; madVR and MPC-VR send audio through native mpv. DTS:X is rendered in 7.1.4, and TrueHD Atmos objects are positioned in 7.1.4. This applies to headphone and Mac-speaker playback; audio through an AV receiver is unchanged.
 - **Network AV receiver control:** Denon/Marantz, Yamaha MusicCast, Onkyo/Integra/Pioneer, NAD, Anthem, UPnP. Hard-coded safety rules: reads the volume before each change, max +3 dB per step, ceiling at −20 dB, a film can only *lower* the volume at start
-- **Subtitles:** internal and external, forced-only, full ASS/SSA through XySubFilter; search and download (OpenSubtitles, Subdl, YIFY, Addic7ed; 34 languages); **automatic re-timing** by listening to the film's audio
+- **Subtitles:** internal and external, forced-only, full ASS/SSA through XySubFilter; text style and position; search and download (OpenSubtitles, Subdl, YIFY, Addic7ed; 34 languages); **automatic re-timing** by listening to the film's audio
 
 ### 🎵 Music
 
 The **Cinecore Audio Engine**: FFmpeg decoding, double-precision DSP, output through WASAPI (Windows) or Core Audio (Mac), shared, **exclusive or bit-perfect**.
 
 - **DSP:** 10/31-band or parametric EQ with a graph editor, ReplayGain (track/album), crossfeed, stereo width, balance, mono, loudness compensation / dynamic AutoEQ, true-peak limiter
-- **Gapless** (also in exclusive mode) and **crossfade** (3/6/10 s, skipped between tracks of the same album)
-- **Automix:** beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch, then eased back. A **Crossfade only** style, and no club effects (echo, tape stop) on soundtracks, piano and music that isn't for dancing. *Sort queue for mix* by tempo, key and energy
-- **Manual mix editor:** both waveforms with beat markers, cue points, tempo and effects; **draw the volume, filter and effect curves by hand**; the incoming track follows the outgoing tempo so beats stay locked. A saved transition is reused every time those two tracks play in that order
+- **Gapless** (also in exclusive mode) and **crossfade** (3/6/10 s, skipped between tracks of the same album); on macOS also silence skipping between tracks
+- **Automix:** beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch, then eased back. A **Crossfade only** style, and no club effects (echo, tape stop) on soundtracks, piano and music that isn't for dancing. *Sort queue for mix* by tempo, key and energy. **On macOS (0.1.2)** half and double tempo are mixed in time, and when a tempo mix isn't safe it loops, overlaps softly or crossfades instead of cutting
+- **Manual mix editor:** both waveforms with beat markers, cue points, tempo and effects; **draw the volume, filter and effect curves by hand**; the incoming track follows the outgoing tempo so beats stay locked. A saved transition is reused every time those two tracks play in that order. **On macOS (0.1.2)** it shows the real Automix plan and explains every choice, with undo and redo
 - **Radio:** when the queue ends, it continues with similar tracks from *your* library — offline, no external service
 - **Lyrics:** LRCLIB, Genius, lyrics.ovh; unsynced lyrics aligned to the vocals with faster-whisper. If Genius asks for a check, *Tools › Genius: verify connection…* opens a window for it, and it stays valid across restarts
 - **Library:** rotating artist banner, Continue listening, artist photos and covers (Spotify, TIDAL, Deezer), `.wpl` playlists, audio CDs via MusicBrainz
-- **Meters:** spectrum, spectrogram, waveform, LUFS, stereo, levels and VU with PEAK/CLIP; true peak measured over the whole track, with steadier readouts
-- Full-screen track view, **mini player**, Last.fm and ListenBrainz scrobbling (queued offline)
+- **Meters:** spectrum, spectrogram, waveform, LUFS, stereo, levels and VU with PEAK/CLIP; true peak measured over the whole track, with steadier readouts. On macOS also dynamics, goniometer and phase correlation
+- Full-screen track view, editable queue with history and drag to reorder, **mini player** with artwork, controls and queue (on real glass on the Mac), Last.fm and ListenBrainz scrobbling (queued offline)
 
-<p align="center">
-  <img src="Screenshots/music.webp" alt="Music home: artist banner, Continue listening and albums"><br>
-  <sub>Music home: artist banner, Continue listening and albums</sub>
-</p>
-
-<p align="center">
-  <img src="Screenshots/album.webp" alt="Album page with track list and suggestions (Clair Obscur: Expedition 33 OST)"><br>
-  <sub>Album page with track list and suggestions (Clair Obscur: Expedition 33 OST)</sub>
-</p>
-
-<p align="center">
-  <img src="Screenshots/audio-engine.webp" alt="Cinecore Audio Engine settings: exclusive output, bit perfect and the 10-band equalizer"><br>
-  <sub>Cinecore Audio Engine settings: exclusive output, bit perfect and the 10-band equalizer</sub>
-</p>
-
-<p align="center">
-  <img src="Screenshots/music-meters.webp" alt="Full-screen track view with the live spectrum and loudness meters (LUFS, true peak, PLR)"><br>
-  <sub>Full-screen track view with the live spectrum and loudness meters (LUFS, true peak, PLR)</sub>
-</p>
+<table>
+<tr>
+<td width="50%" align="center"><img src="../Screenshots/music.webp" alt="Music home: artist banner, Continue listening and albums"><br><sub>Music home: artist banner, Continue listening and albums</sub></td>
+<td width="50%" align="center"><img src="../Screenshots/album.webp" alt="Album page with track list and suggestions (Clair Obscur: Expedition 33 OST)"><br><sub>Album page with track list and suggestions (Clair Obscur: Expedition 33 OST)</sub></td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="../Screenshots/audio-engine.webp" alt="Cinecore Audio Engine settings: exclusive output, bit perfect and the 10-band equalizer"><br><sub>Cinecore Audio Engine settings: exclusive output, bit perfect and the 10-band equalizer</sub></td>
+<td width="50%" align="center"><img src="../Screenshots/music-meters.webp" alt="Full-screen track view with the live spectrum and loudness meters (LUFS, true peak, PLR)"><br><sub>Full-screen track view with the live spectrum and loudness meters (LUFS, true peak, PLR)</sub></td>
+</tr>
+</table>
 
 ### 📚 Library & network
 
 - **Sections:** Home (rotating hero), Movies, TV Series, Music, Photos, Videos, Playlists, Network, Favourites, Diary; global search
 - **TMDb metadata** in the app's language (English, Italian, Spanish): posters, backdrops, plots, cast, episodes; changing language updates titles and plots without losing covers or manual fixes; manual *Fix title and cover*
+- **Continue watching,** your own **playlists** (video, music, photos or mixed), *Hide from library*, and a **Diary** of what you watched
+- **On macOS:** new files appear by themselves in folders on the Mac's own disks, Favourites are split into movies, series, albums, tracks, videos and photos, and a first-launch guide sets everything up
 - **Title pages:** overview, file technical details, reviews and ratings (TMDb, IMDb, Letterboxd, Metacritic), cast
 - **Filters and collections** by genre, year, decade, director, artist, folder; quick picks (Lossless, Atmos, Rated)
 - **Library report:** duplicates, low bitrate, inconsistent HDR metadata, broken files
-- **Spotlight:** full-screen discovery view, usable from the remote; **Cinema Mode** pre-film screen with optional demo clip
-- **Network sources:** native **Jellyfin** (incl. Quick Connect) and **Emby** clients with server-side transcoding and synced progress; DLNA/UPnP (Plex included); network and rclone drives handled gently
+- **Spotlight:** full-screen discovery view, usable from the remote; **Cinema Mode** pre-film screen with optional demo clip; on macOS also a pause screen with the film's artwork
+- **Network sources** found on the LAN by themselves or added by address: native **Jellyfin** (incl. Quick Connect) and **Emby** clients with server-side transcoding and synced progress; DLNA/UPnP (Plex included); network and rclone drives handled gently
 - **Trakt:** personal recommendations (*Mark as watched*, *Not interested*), history and ratings sync
 
-<p align="center">
-  <img src="Screenshots/movies.webp" alt="Movies: the full poster grid of the library"><br>
-  <sub>Movies: the full poster grid of the library</sub>
-</p>
-
-<p align="center">
-  <img src="Screenshots/spotlight.webp" alt="Spotlight: full-screen discovery view, usable from the remote"><br>
-  <sub>Spotlight: full-screen discovery view, usable from the remote</sub>
-</p>
-
-<p align="center">
-  <img src="Screenshots/title-page.webp" alt="Title page: plot, director, cast and recommendations (The Royal Tenenbaums)"><br>
-  <sub>Title page: plot, director, cast and recommendations (The Royal Tenenbaums)</sub>
-</p>
-
-<p align="center">
-  <img src="Screenshots/series.webp" alt="TV series page with seasons and episodes (Cyberpunk: Edgerunners)"><br>
-  <sub>TV series page with seasons and episodes (Cyberpunk: Edgerunners)</sub>
-</p>
-
-<p align="center">
-  <img src="Screenshots/network.webp" alt="Network: your Jellyfin / Emby / DLNA servers and the ones found on the LAN"><br>
-  <sub>Network: your Jellyfin / Emby / DLNA servers and the ones found on the LAN</sub>
-</p>
+<table>
+<tr>
+<td width="50%" align="center"><img src="../Screenshots/movies.webp" alt="Movies: the full poster grid of the library"><br><sub>Movies: the full poster grid of the library</sub></td>
+<td width="50%" align="center"><img src="../Screenshots/spotlight.webp" alt="Spotlight: full-screen discovery view, usable from the remote"><br><sub>Spotlight: full-screen discovery view, usable from the remote</sub></td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="../Screenshots/title-page.webp" alt="Title page: plot, director, cast and recommendations (The Royal Tenenbaums)"><br><sub>Title page: plot, director, cast and recommendations (The Royal Tenenbaums)</sub></td>
+<td width="50%" align="center"><img src="../Screenshots/series.webp" alt="TV series page with seasons and episodes (Cyberpunk: Edgerunners)"><br><sub>TV series page with seasons and episodes (Cyberpunk: Edgerunners)</sub></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="../Screenshots/network.webp" alt="Network: your Jellyfin / Emby / DLNA servers and the ones found on the LAN"><br><sub>Network: your Jellyfin / Emby / DLNA servers and the ones found on the LAN</sub></td>
+</tr>
+</table>
 
 ### 📱 Remote & home cinema
 
-- **Phone remote** served by the player as a web page — no app to install. Pair with a QR code and PIN
+- **Phone remote** served by the player as a web page — no app to install. Pair with a QR code and PIN, and save it to the phone's Home screen
 - Playback, scan, chapters, volume, D-pad (also DVD menus), keyboard, tracks, library, queue and playlists
 - **Trackpad mode** with inertial two-finger scrolling
 - **Player settings from the phone** — the same catalogue as the desktop settings
@@ -215,16 +240,16 @@ The **Cinecore Audio Engine**: FFmpeg decoding, double-precision DSP, output thr
 - **Home automations:** HTTP (GET/POST) or MQTT on start, pause, resume, stop and end credits (e.g. Home Assistant). Events follow the session, so lights don't flicker between songs
 
 <p align="center">
-  <img src="Screenshots/remote.webp" alt="The phone remote: D-pad, playback, tracks and volume — no app to install" width="280"><br>
+  <img src="../Screenshots/remote.webp" alt="The phone remote: D-pad, playback, tracks and volume — no app to install" width="280"><br>
   <sub>The phone remote: D-pad, playback, tracks and volume — no app to install</sub>
 </p>
 
 ### 🖼️ Photos
 
-Viewer with filmstrip, zoom, Info panel (camera, exposure, place in Maps) and slideshow; editor with adjustments, filters, crop and drawing — it always saves a copy, never changes the original. Share, copy, open with, print, set as desktop picture, move to Trash / Recycle Bin.
+Viewer with filmstrip, zoom, rotation, mirror, favourites, Info panel (camera, exposure, place in Maps) and slideshow; editor with adjustments, filters, crop and drawing — it always saves a copy, never changes the original. Share, copy, open with, print, set as desktop picture, move to Trash / Recycle Bin.
 
 <p align="center">
-  <img src="Screenshots/photos.webp" alt="Photo viewer with the filmstrip and glass controls"><br>
+  <img src="../Screenshots/photos.webp" alt="Photo viewer with the filmstrip and glass controls"><br>
   <sub>Photo viewer with the filmstrip and glass controls</sub>
 </p>
 
@@ -232,12 +257,15 @@ Viewer with filmstrip, zoom, Info panel (camera, exposure, place in Maps) and sl
 
 - Light, dark or system theme, accent colour (picker with typed or pasted hex code); **English, Italian, Spanish**, translated down to menus and track names
 - Media keys and system *Now Playing* / SMTC, Share sheet, *Open with* (files open straight away, without the startup screen), drag and drop, single instance
+- **Updates** of the app from GitHub and of third-party components, with a page showing the installed versions; optional start with the computer
 - **Power saving:** in Low Power Mode / Battery Saver the player offers a lighter renderer than madVR for the session (or *Don't show again*) — it never switches on its own; with a preset active, the presets handle it
 - **Light on resources:** about 2.4% CPU at idle on Windows; the interface only redraws what changes
-- **Shortcuts:** `Space` play/pause · `←` `→` ±10 s · `,` `.` frame step · `↑` `↓` volume · `F` fullscreen · `Z` sizing · `Ctrl ±` audio delay · `S` back to library · `Esc` back
+- **Shortcuts:** `Space` play/pause · `←` `→` ±10 s · `,` `.` frame step · `↑` `↓` volume · `F` fullscreen · `Shift+F` across two screens · `PgUp` `PgDn` chapters · `M` mute or DVD menu · `Z` sizing · `Ctrl ±` audio delay · `Ctrl+J` statistics · `O` open file · `S` back to library · `Esc` back
+
+**The complete list, with what differs between Windows and macOS, is in [`features.md`](FEATURES.md).**
 
 <p align="center">
-  <img src="Screenshots/settings.webp" alt="Settings: player, video engines and components in one place"><br>
+  <img src="../Screenshots/settings.webp" alt="Settings: player, video engines and components in one place"><br>
   <sub>Settings: player, video engines and components in one place</sub>
 </p>
 
@@ -245,17 +273,19 @@ Viewer with filmstrip, zoom, Info panel (camera, exposure, place in Maps) and sl
 
 ## ⚖️ Windows vs macOS
 
-Same interface and features; these are the differences.
+Same interface; these are the main differences. Smaller ones are marked in [`features.md`](FEATURES.md).
 
 | | Windows | macOS |
 |---|---|---|
 | mpv | Native, NVDEC on NVIDIA | Native, VideoToolbox decoding |
-| madVR / MPC-VR | Native (DirectShow) | Through the optional Wine ARM64 engine, presented on Metal at the display's vsync |
+| madVR / MPC-VR | Native (DirectShow) | On **CineMT** (Direct3D on Metal) and a reduced Wine for ARM64, presented at the display's vsync |
 | RTX Video Super Resolution / HDR | ✅ (MPC-VR, NVIDIA RTX) | ❌ |
+| Blu-ray menus | ✅ HDMV (BD-J not yet) | ✅ HDMV (BD-J not yet) |
 | Bitstream: Dolby Digital / DD+ (Atmos), DTS core | ✅ | ✅ |
 | Bitstream: TrueHD, DTS-HD MA, DTS:X | ✅ | TrueHD only with an HDMI adapter carrying HBR; DTS-HD MA / DTS:X decoded to multichannel PCM |
 | Music output | WASAPI shared / exclusive | Core Audio shared / exclusive (hog mode) |
-| Picture in Picture | Music mini player only | Music mini player only |
+| Picture in Picture | Video and music | Music mini player only |
+| Watch together | ✅ Experimental | ❌ |
 | Glass | Windows acrylic / DWM (also live in the music bar, Photos and menus) | **Liquid Glass** on macOS 26+, real blur on earlier versions |
 | Remote address | Also a `….local` name, no port needed | IP + port 9234 |
 
@@ -264,25 +294,29 @@ Same interface and features; these are the differences.
 ## ⚠️ Known limitations
 
 **Both platforms**
-- No Blu-ray menus; decryption of protected Blu-rays never tested on a real disc; UHD needs MakeMKV
+- Decryption of protected Blu-rays never tested on a commercial disc; UHD needs MakeMKV
 - HDR analysis is an estimate from sampled frames; Dolby Vision profile 5 can't be measured
 - Automix and audio alignment are new and can miss on difficult tracks; receiver control verified on a Marantz only
 - Jellyfin tested with 10.11, Emby with 4.10; DLNA depends on the server
 - Subtitles, ratings, metadata and lyrics depend on third-party services
 - Lyrics sync needs Python with faster-whisper installed separately
-- No video Picture in Picture (removed: it froze with madVR); the music mini player stays
 
 **Windows**
+- Blu-ray: BD-J (Java) menus are not supported. Menus, AACS and UHD were checked with test discs, not with commercial ones
+- madVR takes about 7-10 seconds to open a film
+- *Watch together* has not been tried between two different homes yet; some routers may block the connection
 - A 4K YouTube video still takes 20–25 s to open (about half is yt-dlp)
 - With madVR the screen can go black for a moment while the renderer initialises
 - The *Automatic* preset is tuned on a small set of measurements (RTX 3080): on very different GPUs it may be too cautious or too heavy. Use *Custom* or pick a preset by hand, and please share the `[preset] automatico: …` log lines
 
 **macOS**
-- Apple Silicon only; not notarized (ad-hoc signed)
+- No video Picture in Picture; the music mini player is there
+- The *Automatic* preset calibrates itself on each Mac, but has only been tried on an M4 MacBook Air. During the first films the level may be too cautious or too heavy; if it stays wrong, please share the `[preset] automatico: …` and `[calibrazione] …` log lines
+- Apple Silicon only; not notarized (ad-hoc signed). Tested on macOS 27; the libraries are built for macOS 15, but the earlier systems have not been tried
 - madVR / MPC-VR under Wine use more energy than mpv
-- In Low Power Mode, madVR's heaviest presets can't keep up on 4K 16:9 films; the player offers MPC-VR or mpv
-- madVR ignores 3D sources (mpv and MPC-VR handle them)
-- Blu-ray playback not yet tested on a real disc
+- In Low Power Mode, madVR *High* and *Ultra* drop frames on 4K 16:9 HDR films (about 3–4 and 12 per second on an M4 MacBook Air): *Automatic* picks *Medium* there. 4K at 60 fps is too heavy for madVR in this mode: use mpv
+- Blu-ray: BD-J (Java) menus are not supported, those discs start straight on the film. Menus, AACS and UHD were checked with test discs made for the purpose, not with commercial ones
+- YouTube: when a video starts with an advert, the player has to wait as long as the advert before YouTube lets it open
 - Live HDR scopes reach about 13–15 measurements/s instead of 24
 - The remote's trackpad needs the Accessibility permission, which macOS may ask for again after an update
 
@@ -298,8 +332,8 @@ Same interface and features; these are the differences.
 
 | Data | Windows | macOS |
 |---|---|---|
-| Settings, library, playlists | `%APPDATA%\Cinecore` | `~/Library/Application Support/Cinecore` |
-| Cache and logs | `%LOCALAPPDATA%\Cinecore` | same folder as above |
+| Settings, library, playlists | `%APPDATA%\Cinecore` | `~/Library/Application Support/Cinecore` (settings), `~/Library/Application Support/CinecorePlayer2025` (library, playlists, history) |
+| Cache and logs | `%LOCALAPPDATA%\Cinecore` | `~/Library/Application Support/Cinecore` (cache), `~/Library/Logs/Cinecore` (logs) |
 | Windows engine | — | `…/Cinecore/engine` |
 
 ---
@@ -309,7 +343,7 @@ Same interface and features; these are the differences.
 - **One codebase, two systems.** The app lives in `mac-native/CinecoreMac`; the Windows project compiles the same sources with `CINECORE_WINDOWS` and swaps a few `Platform/*.Win.cs` files (windows, audio output, secrets, refresh rate, media keys).
 - **Video in its own window, under the UI.** madVR and MPC-VR keep their own window and Direct3D; the transparent Avalonia window sits on top with HUD and menus, so opening a menu never makes the film stutter.
 - **VideoHost**, a separate process, builds the DirectShow graph (LAV → madVR / MPC-VR + XySubFilter) and takes text commands on stdin. A renderer crash never takes the player down — and it is the same program that runs under Wine on the Mac. On Windows a film starts with madVR in about 5.5 s, and renderer settings are written only when they change.
-- **On the Mac,** VideoHost runs in Wine 6.0 ARM64 with FEX; decoding goes through a VideoToolbox bridge (≈70% CPU vs 227% in software), madVR's D3D9 frames are carried to D3D11 and presented on Metal via DXMT, and patched winemac/wined3d lock presentation to the display link (3:2 cadence at 24 Hz with 0 drops).
+- **On the Mac,** VideoHost runs in a reduced Wine 11 for ARM64 with FEX: only the files the renderers need, inside the app. Decoding goes through a VideoToolbox bridge (≈70% CPU vs 227% in software), Direct3D 9 and 11 are translated to Metal by **[CineMT](https://github.com/CinecorePlayer/CineMT)**, and a patched winemac keeps the video window under the interface and in step with the display.
 - **Hand-drawn UI** on Avalonia/SkiaSharp, with an in-frame glass blur; pages redraw only when something changes (hover, playback, data); ReadyToRun compilation on Windows to avoid JIT stutter.
 
 ---
@@ -328,11 +362,19 @@ dotnet publish -c Release         # ReadyToRun; copies third-parties into the pa
 
 Installer: **Inno Setup**, then `installer/Build-Installer-Avalonia.ps1`. Version and file name come from `<Version>` and `<InformationalVersion>` in `CinecoreWin.csproj`.
 
-This repository contains the source of the **Windows version**. The shared app code lives in `mac-native/CinecoreMac` (also used by the Mac build); the Mac-only native code and packaging scripts are not published yet.
+**macOS (Apple Silicon)**
 
-**Third-party components** (mpv, FFmpeg, madVR, MPC Video Renderer, LAV, XySubFilter, yt-dlp, …) are not in the repository: they are binaries of other projects with their own licenses. See [`third-parties/README.md`](third-parties/README.md); the easiest way is to copy the `third-parties` folder from an installed copy.
+```bash
+cd MacOs-Source
+dotnet build mac-native/CinecoreMac/CinecoreMac.csproj -c Release
+bash mac/build-cinemt.sh          # CineMT, from its public release
+bash mac/build-native-app.sh      # .app with libmpv, FFmpeg and native libraries, ad-hoc signed
+bash mac/make-mac-release.sh      # DMG + update zip, .sha256 files, SHA-256 in the release notes
+```
 
-**Application keys** for Trakt and Last.fm are not in the repository either. The app builds and runs without them (those two integrations stay off); to enable them, register your own applications and add them in `mac-native/CinecoreMac/SecretVault.Keys.cs`.
+The Mac build also needs the Homebrew libraries listed in [`MacOs-Source/README.md`](MacOs-Source/README.md).
+
+The application keys for Trakt and Last.fm are not in the repository: add your own in `SecretVault.Keys.cs`.
 
 ---
 
@@ -345,7 +387,7 @@ Open an [Issue](https://github.com/CinecorePlayer/CinecorePlayer/issues). For pl
 - Audio output mode (shared, exclusive, bitstream) and device
 - File format and resolution
 - Exact steps to reproduce
-- The latest `app-*.log` (Windows: `%LOCALAPPDATA%\Cinecore\Logs`)
+- The latest `app-*.log` (Windows: `%LOCALAPPDATA%\Cinecore\Logs`; macOS: `~/Library/Logs/Cinecore`)
 
 Remove personal paths, tokens and credentials from logs before posting.
 
@@ -361,8 +403,9 @@ Please **don't** report vulnerabilities in public issues. Use the repository's *
 
 Cinecore Player's original code is released under the **[PolyForm Noncommercial 1.0.0](LICENSE)** license: you may use, study and modify it for non-commercial purposes; commercial use is not permitted. It is source-available, not OSI open source.
 
-Third-party components keep their own licenses: FFmpeg, libmpv and MPC Video Renderer (GPL); libaacs, libbdplus and Wine (LGPL); Lucide icons (ISC); Inter (SIL OFL). See [`THIRD-PARTY-CREDITS.md`](THIRD-PARTY-CREDITS.md).
+Third-party components keep their own licenses: FFmpeg, libmpv and MPC Video Renderer (GPL); libaacs, libbdplus, Wine and CineMT (LGPL); Lucide icons (ISC); Inter (SIL OFL). See [`THIRD-PARTY-CREDITS.md`](THIRD-PARTY-CREDITS.md).
 
 ---
 
 If you like Cinecore Player, a ⭐ on the repository helps others find it.
+

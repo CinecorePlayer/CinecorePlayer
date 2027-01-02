@@ -84,7 +84,8 @@ internal sealed partial class SettingsView
         var cts = _ampCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         try
         {
-            using var client = new AmplifierControl(device);
+            // Lo stesso client del volume: il ricevitore accetta una sola sessione e durante un film e' gia' aperta.
+            var client = MainWindow.AmplifierClient(device);
             var state = await client.ReadAsync(cts.Token).ConfigureAwait(false);
             string output = string.IsNullOrEmpty(device.AudioEndpointId)
                 ? " · scegli l’uscita audio collegata: altrimenti il volume del player non lo comanda."

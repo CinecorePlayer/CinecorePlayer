@@ -48,6 +48,7 @@ internal sealed partial class LibraryView
             foreach (string removed in before.Where(d => !now.Contains(d))) _ = RefreshVolumeAsync(removed, false);
         });
         _drivePoll.Start();
+        RefreshFolderWatchers();
         return;
 #endif
         _volumeChanged = (path, mounted) =>
@@ -63,9 +64,7 @@ internal sealed partial class LibraryView
     internal void StopObservingVolumes()
     {
         _volumeLifetime.Cancel();
-#if CINECORE_WINDOWS
-        _drivePoll?.Stop();
-#endif
+        StopFolderWatchers();
         if (_volumeObserver != IntPtr.Zero)
         {
             CinecoreStopObservingVolumes(_volumeObserver);
@@ -82,6 +81,7 @@ internal sealed partial class LibraryView
             .Where(c => LibraryStore.GetRoots(c).Any(root => LibraryStore.OnVolume(root, volume)))
             .OrderByDescending(c => c == _category).ToArray();
         if (categories.Length == 0) return;
+        RefreshFolderWatchers();
         try
         {
             foreach (string category in categories)

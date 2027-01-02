@@ -767,6 +767,18 @@ namespace CinecorePlayer2025.Utilities
                         ? parsed.NormalizedTitle
                         : (result.Title ?? filePath);
 
+                    // [NOI, 2026-11-24] Titolo gia' confermato da TMDb per questo file (anche dalla rete di sicurezza): si
+                    // cerca prima quello, cosi' scheda e copertina parlano dello stesso film.
+                    try
+                    {
+                        if (IsCachedTitleResolved(filePath) && GetCachedNormalizedTitle(filePath) is { Length: > 0 } confirmed &&
+                            !string.Equals(confirmed, searchTitle, StringComparison.OrdinalIgnoreCase) &&
+                            TryResolveMovieRichMetadata(confirmed, GetCachedYear(filePath) ?? parsed.Year, null, primaryLanguage, includeReviews, ct, out var known))
+                            return MergeRichFallbacks(known, result);
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { }
+
                     foreach (var titleVariant in BuildMovieSearchTitleVariants(searchTitle))
                     {
                         foreach (var lang in languages)
@@ -778,6 +790,11 @@ namespace CinecorePlayer2025.Utilities
                             }
                         }
                     }
+
+                    // Rete di sicurezza: pezzi del nome finche' un titolo di TMDb coincide.
+                    if (TryDirectMetadataMatch(filePath, ct, out string directTitle, out int? directYear) &&
+                        TryResolveMovieRichMetadata(directTitle, directYear, null, primaryLanguage, includeReviews, ct, out var direct))
+                        return MergeRichFallbacks(direct, result);
                 }
             }
             catch (OperationCanceledException)
@@ -1559,6 +1576,28 @@ namespace CinecorePlayer2025.Utilities
                         tmdbTitle = fallbackTmdbTitle;
                     if (fallbackTmdbYear.HasValue)
                         tmdbYear = fallbackTmdbYear;
+                }
+
+                // [NOI, 2026-11-24] Rete di sicurezza: niente trovato, o nome incerto e film trovato che col nome non
+                // c'entra -> pezzi del nome originale finche' un titolo di TMDb coincide (TryDirectMetadataMatch).
+                bool found = !string.IsNullOrWhiteSpace(posterPath) && File.Exists(posterPath);
+                bool doubtful = found && IsUncertainMovieName(filePath) &&
+                                !HasStrongTitleAffinity(title, tmdbTitle) && !HasStrongTitleAffinity(parsed.NormalizedTitle ?? title, tmdbTitle);
+                if ((!found || doubtful) &&
+                    TryDirectMetadataMatch(filePath, ct, out string directTitle, out int? directYear) &&
+                    !(found && string.Equals(CollapseTitleForComparisonString(directTitle), CollapseTitleForComparisonString(tmdbTitle ?? ""), StringComparison.OrdinalIgnoreCase)))
+                {
+                    string? directPoster = TryDownloadPoster(directTitle, directYear, null, ct, out string? directTmdbTitle, out int? directTmdbYear);
+                    title = directTitle;
+                    year = directYear ?? year;
+                    if (!string.IsNullOrWhiteSpace(directPoster) && File.Exists(directPoster))
+                    {
+                        _posterIndex.Update(filePath, title, year, directPoster, titleResolved: true);
+                        return (title, year, directPoster);
+                    }
+                    tmdbTitle = directTitle;
+                    tmdbYear = directYear;
+                    posterPath = null;
                 }
             }
 
@@ -2544,6 +2583,12 @@ namespace CinecorePlayer2025.Utilities
                         episodeTitle = episodeTitleNorm;
                 }
 
+                // [NOI, 2026-11-24] Nome coi punti (Breaking.Bad.S01E02.Cat.s.in.the.Bag): possessivi e sigle tornano.
+                if (rawName.IndexOf(' ') < 0 && rawName.Count(ch => ch == '.') >= 2)
+                {
+                    seriesTitle = MediaNameCleaner.RestoreDottedWords(seriesTitle);
+                    if (!string.IsNullOrWhiteSpace(episodeTitle)) episodeTitle = MediaNameCleaner.RestoreDottedWords(episodeTitle);
+                }
                 info.IsTvEpisode = true;
                 info.SeriesTitle = NormalizeTitleCasing(seriesTitle);
                 info.SeasonNumber = season;
@@ -2752,15 +2797,9 @@ namespace CinecorePlayer2025.Utilities
             if (title.IndexOf(' ') < 0 && title.Count(ch => ch == '-') >= 2)
                 title = title.Replace('-', ' ');
 
-            try
-            {
-                var ti = CultureInfo.CurrentCulture.TextInfo;
-                title = ti.ToTitleCase(title.ToLower());
-            }
-            catch
-            {
-                // tieni il titolo così com'è
-            }
+            // [NOI, 2026-11-24] Maiuscole rifatte solo per i nomi tutti minuscoli o tutti maiuscoli: ToTitleCase su tutto
+            // rovinava i titoli scritti bene ("The Lord Of The Rings", "Cat S In The Bag", "Wall-E").
+            title = MediaNameCleaner.SmartCase(title);
 
             title = Regex.Replace(title, @"(?<=\p{L})\s*'\s*(?=\p{L})", "'");
             title = Regex.Replace(title, @"\s+", " ").Trim();
@@ -2830,28 +2869,24 @@ namespace CinecorePlayer2025.Utilities
 
         private static string? TryExtractMovieTitleFromFolders(string path)
         {
+            // [NOI, 2026-11-24] La cartella si pulisce come il nome del file (prima una cartella con 1080p o BluRay nel
+            // nome veniva scartata, ed era il caso piu' comune: "The.Matrix.1999.1080p.BluRay\movie.mkv"). Si salgono al
+            // massimo quattro livelli, saltando BDMV, STREAM, VIDEO_TS, stagioni e cartelle generiche (Film, Download...).
             try
             {
                 var dir = new DirectoryInfo(Path.GetDirectoryName(path) ?? string.Empty);
-                while (dir != null)
+                for (int depth = 0; dir != null && depth < 4; depth++, dir = dir.Parent)
                 {
-                    string candidate = NormalizeEpisodeSourceString(dir.Name);
-                    if (!string.IsNullOrWhiteSpace(candidate) &&
-                        !IsDriveLikeFolderName(candidate) &&
-                        !Regex.IsMatch(candidate, @"(?i)^\s*(season|stagione|serie|series)\b") &&
-                        !Regex.IsMatch(candidate, @"(?i)^\s*s\d{1,2}\b") &&
-                        !ContainsReleaseNoise(candidate))
-                    {
-                        var (title, _) = ExtractMovieTitleAndYearFromPath(candidate);
-                        title = NormalizeTitleCasing(title);
-                        if (!string.IsNullOrWhiteSpace(title) &&
-                            !Regex.IsMatch(title, @"(?i)\b(sample|trailer|teaser|promo|clip)\b"))
-                        {
-                            return title;
-                        }
-                    }
-
-                    dir = dir.Parent;
+                    string name = dir.Name;
+                    if (string.IsNullOrWhiteSpace(name) || IsDriveLikeFolderName(name) || dir.Parent == null) continue;
+                    if (Regex.IsMatch(name, @"(?i)^(?:bdmv|stream|video_ts|audio_ts|playlist|clipinf|certificate|backup|sub(?:s|titles)?|extras?|featurettes?|bonus|samples?)$")) continue;
+                    if (Regex.IsMatch(name, @"(?i)^\s*(season|stagione|serie|series)\b") || Regex.IsMatch(name, @"(?i)^\s*s\d{1,2}\b")) continue;
+                    if (IsGenericLibraryFolderName(name)) continue;
+                    var (title, _) = MediaNameCleaner.CleanMovie(name);
+                    if (!string.IsNullOrWhiteSpace(title) && !MediaNameCleaner.IsPlaceholderName(title) &&
+                        !IsGenericLibraryFolderName(title) &&
+                        !Regex.IsMatch(title, @"(?i)\b(sample|trailer|teaser|promo|clip)\b"))
+                        return title;
                 }
             }
             catch { }
@@ -2938,65 +2973,24 @@ namespace CinecorePlayer2025.Utilities
             if (string.IsNullOrWhiteSpace(name))
                 return (name, null);
 
-            int? year = ExtractLikelyYear(name);
-
-            // Explicit release suffixes are not part of the film title (e.g. Hamnet_SYNC).
-            string s = Regex.Replace(name, @"(?i)(?:[._-]|\s{2,})(?:ita[._ -]*)?(?:sync|synced|fixed)(?:[._ -]*(?:final|v\d+))?$", string.Empty);
-            s = s.Replace('–', '-').Replace('—', '-');
-            s = Regex.Replace(s, @"\[[^\]]*\]", " ");
-            s = Regex.Replace(s, @"\([^\)]*\)", " ");
-            s = Regex.Replace(s, @"\{[^\}]*\}", " ");
-            s = s.Replace('.', ' ')
-                 .Replace('_', ' ')
-                 .Replace('+', ' ');
-            s = Regex.Replace(s, @"\s+", " ").Trim(' ', '-', '.', '_');
-
-            if (s.Length == 0)
-                return (NormalizeTitleCasing(name), year);
-
-            var noise = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "1080p", "720p", "2160p", "480p",
-                "4k", "uhd", "uhdr", "hdr",
-                "dvd", "remux", "bdremux", "bdrmux",
-                "bluray", "bdrip", "brrip", "webrip", "webdl", "web-dl",
-                "hdtv", "dvdrip", "hdrip", "microhd",
-                "x264", "x265", "h264", "h265", "hevc", "xvid",
-                "ac3", "dts", "dtsx", "truehd", "atmos",
-                "multi", "ita", "eng", "dual",
-                "sub", "subs", "subita", "subeng", "sub-eng", "sub-ita",
-                "uncut", "extended", "proper", "repack", "internal",
-                "hsbs", "sbs", "fullsbs", "full-sbs", "3d", "upscaled",
-                "sample", "trailer", "teaser", "promo", "clip", "official", "ufficiale"
-            };
-
-            var titleTokens = ExtractTitleTokensFromCandidateSource(s, year, noise);
-            if (titleTokens.Count == 0)
-            {
-                string secondary = Regex.Replace(s, @"(?<=\p{L}|\p{N})-(?=\p{L}|\p{N})", " ");
-                if (!string.Equals(secondary, s, StringComparison.Ordinal))
-                    titleTokens = ExtractTitleTokensFromCandidateSource(secondary, year, noise);
-            }
-
-            string title = titleTokens.Count > 0
-                ? string.Join(" ", titleTokens)
-                : s;
-
-            title = StripPromotionalSuffixes(title);
+            // [NOI, 2026-11-24] Pulizia nuova (MediaNameCleaner): anno fra parentesi, ultimo anno prima della release,
+            // sigle e possessivi coi punti, maiuscole rifatte solo per i nomi tutti minuscoli o maiuscoli.
+            var (title, year) = MediaNameCleaner.CleanMovie(name);
             if (string.IsNullOrWhiteSpace(title))
-                title = NormalizeTitleCasing(s);
-            else
-                title = NormalizeTitleCasing(title);
+                title = NormalizeTitleCasing(name);
 
             bool canUseFolderFallback =
                 path.IndexOf(Path.DirectorySeparatorChar) >= 0 ||
                 path.IndexOf(Path.AltDirectorySeparatorChar) >= 0;
 
-            if (canUseFolderFallback && ShouldPreferFolderMovieTitle(name, title))
+            if (canUseFolderFallback && (ShouldPreferFolderMovieTitle(name, title) || MediaNameCleaner.IsPlaceholderName(title)))
             {
                 var folderTitle = TryExtractMovieTitleFromFolders(path);
                 if (!string.IsNullOrWhiteSpace(folderTitle))
+                {
                     title = folderTitle;
+                    year ??= ExtractLikelyYear(Path.GetFileName(Path.GetDirectoryName(path) ?? string.Empty));
+                }
             }
 
             return (title, year);

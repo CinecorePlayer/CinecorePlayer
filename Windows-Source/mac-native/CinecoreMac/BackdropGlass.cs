@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using Avalonia;
 using Avalonia.Media;
@@ -148,12 +149,25 @@ internal sealed class BackdropGlassOp : ICustomDrawOperation
         var shape = new SKRoundRect(local, (float)_radius, (float)_radius);
         if (_alpha == 0) return;
         bool light = UiTheme.IsLight;
+        // Parte della finestra ridisegnata in questo fotogramma (prima del ritaglio sulla forma del vetro).
+        var dirty = canvas.DeviceClipBounds;
         canvas.Save();
         try
         {
             canvas.ClipRoundRect(shape, SKClipOperation.Intersect, true);
             var matrix = canvas.TotalMatrix;
             var device = SKRectI.Round(matrix.MapRect(local));
+#if CINECORE_WINDOWS
+            // Disegno in un'immagine (foto d'arrivo delle animazioni): gira sul filo dell'interfaccia, mentre le letture
+            // del vetro tenute da parte appartengono alla scheda video e al filo che disegna la finestra. Usarle da qui
+            // chiudeva il programma di colpo (uscita dal mini player): si mette la velatura del vetro e basta.
+            if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+            {
+                using var veil = new SKPaint { Color = new SKColor(_fallback.R, _fallback.G, _fallback.B, (byte)(_fallback.A * _alpha / 255)), IsAntialias = true };
+                canvas.DrawRect(local, veil);
+            }
+            else
+#endif
             if (_cache is { Image: { } cached } && _cache.Device == device && _alpha == 255)
             {
                 canvas.ResetMatrix();
@@ -162,7 +176,7 @@ internal sealed class BackdropGlassOp : ICustomDrawOperation
             }
             else
             {
-                bool live = DrawBackdrop(lease, canvas, local);
+                bool live = DrawBackdrop(lease, canvas, local, dirty);
                 if (!live)
                 {
                     using var fill = new SKPaint { Color = new SKColor(_fallback.R, _fallback.G, _fallback.B, (byte)(_fallback.A * _alpha / 255)), IsAntialias = true };
@@ -203,8 +217,27 @@ internal sealed class BackdropGlassOp : ICustomDrawOperation
     /// lui), rimpicciolita di 8 volte con una sfocatura che fa da filtro e specchiata in verticale: l'immagine che il
     /// vetro sfoca al posto di cio' che ha sotto. Null se sopra non c'e' abbastanza pagina.
     /// </summary>
-    private static SKImage? Reflection(ISkiaSharpApiLease lease, SKSurface surface, SKRect device, float scale)
+    // [NOI, 2026-11-24] Ultima lettura buona della pagina per ogni vetro (chiave: posizione e misura in pixel). Quando
+    // Avalonia ridisegna solo un pezzo della finestra (il mouse che passa su un pulsante) la zona che il vetro legge puo'
+    // essere fuori dal pezzo ridisegnato: li' la superficie ha ancora un fotogramma vecchio (con il doppio buffer, quello
+    // di due fotogrammi prima), e il vetro alternava colori giusti e sbagliati: "lampada stroboscopica" muovendo il mouse.
+    // Ora si legge solo cio' che e' stato ridisegnato in questo fotogramma; altrimenti si riusa l'ultima lettura buona.
+    private static readonly Dictionary<(SKRectI, bool), SKImage> _lastGood = new();
+
+    private static SKImage? Remember((SKRectI, bool) key, SKImage? fresh)
     {
+        if (fresh == null) return null;
+        if (_lastGood.TryGetValue(key, out var old)) old.Dispose();
+        if (_lastGood.Count > 12) { foreach (var v in _lastGood.Values) v.Dispose(); _lastGood.Clear(); }
+        _lastGood[key] = fresh;
+        return fresh;
+    }
+
+    private static SKImage? Reflection(ISkiaSharpApiLease lease, SKSurface surface, SKRect device, float scale, SKRectI limit)
+    {
+        var key = (SKRectI.Round(device), true);
+        // Fascia sopra non ridisegnata in questo fotogramma: l'ultima buona (o niente, la prima volta).
+        SKImage? Stale() => _lastGood.TryGetValue(key, out var kept) ? kept : null;
         // La pagina sopra sta fuori dal ritaglio quando si ridisegna solo la barra: i limiti sono quelli di tutta la
         // superficie (l'istantanea intera su GPU non copia nulla finche' non si scrive).
         SKRectI all;
@@ -214,6 +247,8 @@ internal sealed class BackdropGlassOp : ICustomDrawOperation
         var src = SKRectI.Round(new SKRect(device.Left, device.Top - above, device.Right, device.Top - 1.5f * device.Height));
         src.Intersect(all);
         if (src.Width < 8 || src.Height < 8) return null;
+        // Senza una lettura buona (vetro appena comparso o in movimento) si legge comunque, come prima.
+        if (!limit.Contains(src) && Stale() is { } kept) return kept;
         // Subset di un'immagine su GPU restituisce null in SkiaSharp 2.88: l'istantanea si prende gia' ritagliata.
         using var snap = surface.Snapshot(src);
         if (snap == null) return null;
@@ -232,10 +267,10 @@ internal sealed class BackdropGlassOp : ICustomDrawOperation
         using (var paint = new SKPaint { ImageFilter = soften, FilterQuality = SKFilterQuality.Low })
             c.DrawImage(snap, 0, 0, paint);
         c.Flush();
-        return small.Snapshot();
+        return Remember(key, small.Snapshot());
     }
 
-    private bool DrawBackdrop(ISkiaSharpApiLease lease, SKCanvas canvas, SKRect local)
+    private bool DrawBackdrop(ISkiaSharpApiLease lease, SKCanvas canvas, SKRect local, SKRectI dirty)
     {
         var surface = lease.SkSurface;
         var matrix = canvas.TotalMatrix;
@@ -250,14 +285,20 @@ internal sealed class BackdropGlassOp : ICustomDrawOperation
         var src = SKRectI.Round(new SKRect(device.Left - pad, device.Top - pad, device.Right + pad, device.Bottom + pad));
         src.Intersect(all);
         if (src.Width <= 2 || src.Height <= 2 || limit.IsEmpty) return false;
-        using var reflection = _reflect ? Reflection(lease, surface, device, scale) : null;
+        // Le immagini restano nella memoria delle letture buone: non si liberano qui.
+        var reflection = _reflect ? Reflection(lease, surface, device, scale, dirty) : null;
         if (reflection != null)
         {
             // Il riflesso copre il vetro e il margine della sfocatura (i bordi prendono gli stessi colori).
             var dest = new SKRect(device.Left - pad, device.Top - pad, device.Right + pad, device.Bottom + pad);
             src = SKRectI.Round(dest);
         }
-        using var image = reflection == null ? surface.Snapshot(src) : null;
+        SKImage? image = null;
+        if (reflection == null)
+        {
+            var key = (SKRectI.Round(device), false);
+            image = !dirty.Contains(src) && _lastGood.TryGetValue(key, out var kept) ? kept : Remember(key, surface.Snapshot(src));
+        }
         if (image == null && reflection == null) return false;
         using var blur = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
         using var saturate = SKColorFilter.CreateColorMatrix(_matrix);

@@ -106,7 +106,7 @@ namespace CinecorePlayer2025.Utilities
             var windows = prepared?.Windows as List<Window> ?? new List<Window>();
             bool reuseWindows = windows.Count > 0;
             string input = synchronizedAudio?.AudioPath ?? videoPath;
-            int ordinal = synchronizedAudio?.AudioPath != null ? 0 : synchronizedAudio?.TargetOrdinal ?? 0;
+            int ordinal = synchronizedAudio?.TargetOrdinal ?? 0;
             for (int i = 0; !reuseWindows && i < count; i++)
             {
                 ct.ThrowIfCancellationRequested();

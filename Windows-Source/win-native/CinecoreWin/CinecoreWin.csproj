@@ -9,8 +9,8 @@
     <Nullable>enable</Nullable>
     <AssemblyName>CinecorePlayer2026</AssemblyName>
     <Product>Cinecore Player 2026</Product>
-    <Version>0.4.1</Version>
-    <InformationalVersion>Beta 4.1</InformationalVersion>
+    <Version>0.4.2</Version>
+    <InformationalVersion>Beta 4.2</InformationalVersion>
     <RootNamespace>CinecoreMac</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
@@ -39,6 +39,7 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.0" />
     <!-- Windows: WASAPI (musica, uscite audio) come l'app Windows, segreti con DPAPI. -->
     <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3719.77" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="9.0.0" />
   </ItemGroup>
@@ -49,6 +50,7 @@
   <ItemGroup>
     <!-- Nomi delle tracce audio ripuliti come su Windows: lo stesso file. -->
     <Compile Include="..\..\Utilities\SubtitleNameNormalizer.cs" Link="Shared\SubtitleNameNormalizer.cs" />
+    <Compile Include="..\..\Utilities\MediaNameCleaner.cs" Link="Shared\MediaNameCleaner.cs" />
     <Compile Include="..\..\Utilities\AppDataPaths.cs" Link="Shared\AppDataPaths.cs" />
     <!-- Metadati di film e serie (TMDb), riconoscimento di titolo, anno ed episodi: gli stessi file di Windows. -->
     <Compile Include="..\..\Utilities\MovieMetadataService*.cs" Link="Shared\%(Filename)%(Extension)" />
@@ -58,6 +60,7 @@
     <Compile Include="..\..\Engines\PlaybackResumeStore.cs" Link="Shared\PlaybackResumeStore.cs" />
     <Compile Include="..\..\Utilities\HiddenLibraryStore.cs" Link="Shared\HiddenLibraryStore.cs" />
     <Compile Include="..\..\Utilities\MusicTextIdentity.cs" Link="Shared\MusicTextIdentity.cs" />
+    <Compile Include="..\..\Utilities\MusicArtistDirectory.cs" Link="Shared\MusicArtistDirectory.cs" />
     <Compile Include="..\..\Utilities\MusicLyricsService*.cs" Link="Shared\%(Filename)%(Extension)" />
     <Compile Include="..\..\Utilities\LyricsSynchronization.cs" Link="Shared\LyricsSynchronization.cs" />
     <Compile Include="..\..\Utilities\ProviderBackoff.cs" Link="Shared\ProviderBackoff.cs" />
@@ -100,13 +103,16 @@
     <Compile Include="..\..\Utilities\SubtitleAligner.cs" Link="Shared\SubtitleAligner.cs" />
     <Compile Include="..\..\Utilities\SubtitleSyncCheck.cs" Link="Shared\SubtitleSyncCheck.cs" />
     <Compile Include="..\..\Audio\CinecoreAudioDsp.cs" Link="Shared\Audio\CinecoreAudioDsp.cs" />
+    <Compile Include="..\..\Audio\CinecoreAudioEnhance.cs" Link="Shared\Audio\CinecoreAudioEnhance.cs" />
     <Compile Include="..\..\Audio\AutomixAnalyzer.cs" Link="Shared\Audio\AutomixAnalyzer.cs" />
     <Compile Include="..\..\Audio\AutomixAnalyzer.Beats.cs" Link="Shared\Audio\AutomixAnalyzer.Beats.cs" />
     <Compile Include="..\..\Audio\AutomixPlanner.cs" Link="Shared\Audio\AutomixPlanner.cs" />
     <Compile Include="..\..\Audio\AutomixPlanner.Cued.cs" Link="Shared\Audio\AutomixPlanner.Cued.cs" />
     <Compile Include="..\..\Audio\AutomixPlanner.DjTechniques.cs" Link="Shared\Audio\AutomixPlanner.DjTechniques.cs" />
+    <Compile Include="..\..\Audio\AutomixPlanner.SetOrder.cs" Link="Shared\Audio\AutomixPlanner.SetOrder.cs" />
     <Compile Include="..\..\Audio\AutomixRules.cs" Link="Shared\Audio\AutomixRules.cs" />
     <Compile Include="..\..\Audio\AutomixPhaseAligner.cs" Link="Shared\Audio\AutomixPhaseAligner.cs" />
+    <Compile Include="..\..\Audio\AutomixContacts.cs" Link="Shared\Audio\AutomixContacts.cs" />
     <Compile Include="..\..\Audio\ManualMixStore.cs" Link="Shared\Audio\ManualMixStore.cs" />
     <Compile Include="..\..\Audio\TransitionCurves.cs" Link="Shared\Audio\TransitionCurves.cs" />
     <Compile Include="..\..\Audio\TransitionCurves.DjTechniques.cs" Link="Shared\Audio\TransitionCurves.DjTechniques.cs" />
@@ -132,6 +138,7 @@
     <Content Include="..\..\Assets\Icons.Lucide\*.svg" Link="Assets\Icons.Lucide\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\Assets\Icons.Custom\*.svg" Link="Assets\Icons.Custom\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\Assets\hud_icons_new\**\*.svg" Link="Assets\hud_icons_new\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\remote-icon.png" Link="Assets\remote-icon.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\Assets\Network\*.jpg" Link="Assets\Network\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(ShellAssetsDir)*.ico;$(ShellAssetsDir)*.dll" Link="Assets\Shell\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\Assets\HeroPlaceholders\*.jpg" Link="Assets\HeroPlaceholders\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -146,6 +153,27 @@
   </ItemGroup>
   <Target Name="BuildVideoHost" AfterTargets="Build" Inputs="@(VideoHostSources)" Outputs="$(OutDir)VideoHost\VideoHost.exe">
     <Exec Command="dotnet build &quot;$(MSBuildProjectDirectory)\..\..\mac-native\VideoHost\VideoHost.csproj&quot; -c Release -o &quot;$(OutDir)VideoHost&quot; -nologo -v:q" />
+  </Target>
+  <!-- Blu-ray protetti: la libbluray (di LAV e di mpv) cerca libaacs.dll e libbdplus.dll solo nella cartella
+       dell'eseguibile che la usa, non nel PATH. Vanno accanto al player e accanto al VideoHost. -->
+  <Target Name="CopyAacsToOutput" AfterTargets="Build;BuildVideoHost">
+    <ItemGroup>
+      <AacsOutFiles Include="$(ThirdPartiesDir)libaacs\*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(AacsOutFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(AacsOutFiles)" DestinationFolder="$(OutDir)VideoHost" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyAacsToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <AacsPublishFiles Include="$(ThirdPartiesDir)libaacs\*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(AacsPublishFiles)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(AacsPublishFiles)" DestinationFolder="$(PublishDir)VideoHost" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- ONNX Runtime pubblica anche i .lib per il C++ (22 MB): all'app non servono. -->
+  <Target Name="DropNativeLibs" AfterTargets="Publish">
+    <ItemGroup><NativeLibs Include="$(PublishDir)onnxruntime*.lib" /></ItemGroup>
+    <Delete Files="@(NativeLibs)" />
   </Target>
   <Target Name="CopyHelpersToPublish" AfterTargets="Publish">
     <ItemGroup>

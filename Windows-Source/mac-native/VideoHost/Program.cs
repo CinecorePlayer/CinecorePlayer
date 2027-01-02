@@ -40,13 +40,51 @@ internal static class Program
         new System.Threading.Thread(() => { System.Threading.Thread.Sleep(milliseconds); TerminateProcess(GetCurrentProcess(), 0); })
             { IsBackground = true, Name = "uscita" }.Start();
 
+    /// <summary>
+    /// L'app che ci ha aperti non c'e' piu' (bloccata, terminata): si esce. La chiusura di stdin non basta, un altro
+    /// processo figlio puo' tenere aperto il canale e l'istanza preparata per il prossimo film restava li' per sempre.
+    /// </summary>
+    private static void FollowParent()
+    {
+        if (!int.TryParse(Environment.GetEnvironmentVariable("CINECORE_PARENT_PID"), out int pid)) return;
+        System.Diagnostics.Process parent;
+        try { parent = System.Diagnostics.Process.GetProcessById(pid); }
+        catch (ArgumentException) { TerminateProcess(GetCurrentProcess(), 0); return; }
+        new System.Threading.Thread(() =>
+        {
+            try { parent.WaitForExit(); } catch { return; }
+            System.Threading.Thread.Sleep(3500); // il tempo della chiusura normale (stdin chiuso o "quit")
+            TerminateProcess(GetCurrentProcess(), 0);
+        }) { IsBackground = true, Name = "app" }.Start();
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate IntPtr AacsOpen([MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr keyFile, out int error);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void AacsClose(IntPtr aacs);
+
+    /// <summary>"--mmbd-test libreria disco": 0 se la libmmbd di MakeMKV apre il disco (vedi MacDisc.MakeMkv.cs).</summary>
+    private static int TestMakeMkv(string library, string root)
+    {
+        try
+        {
+            IntPtr lib = NativeLibrary.Load(library);
+            IntPtr aacs = Marshal.GetDelegateForFunctionPointer<AacsOpen>(NativeLibrary.GetExport(lib, "aacs_open2"))(root, IntPtr.Zero, out int error);
+            if (aacs == IntPtr.Zero || error != 0) { Console.WriteLine("errore " + error); return 2; }
+            Marshal.GetDelegateForFunctionPointer<AacsClose>(NativeLibrary.GetExport(lib, "aacs_close"))(aacs);
+            return 0;
+        }
+        catch (Exception ex) { Console.WriteLine(ex.GetType().Name); return 3; }
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
+        FollowParent();
+        if (args is ["--mmbd-test", var testLibrary, var testRoot]) return TestMakeMkv(testLibrary, testRoot);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         string? file = null; string renderer = "madvr"; Rectangle rect = new(100, 100, 1280, 720); bool d3d11 = true; bool topLevel = false;
         int? audioDelayMs = null;
         double startSeconds = 0;
+        int inset = 0;
         var madVrSettings = new System.Collections.Generic.List<(string, string)>();
         bool standby = false;
         int Parse(string[] args)
@@ -62,6 +100,7 @@ internal static class Program
                     var p = args[++i].Split(',');
                     rect = new Rectangle(int.Parse(p[0]), int.Parse(p[1]), int.Parse(p[2]), int.Parse(p[3]));
                     break;
+                case "--inset": inset = Math.Max(0, int.Parse(args[++i], CultureInfo.InvariantCulture)); break;
                 case "--d3d9": d3d11 = false; break;
                 case "--toplevel": topLevel = true; break;
                 case "--madvr-set":
@@ -80,13 +119,20 @@ internal static class Program
                 // Windows, come il player Windows: --bitstream = passthrough negoziato da LAV Audio (MPC Audio Renderer se
                 // c'e'), --pcm = "Forza PCM" (LAV decodifica sempre, anche se nel registro il bitstream e' acceso).
                 case "--bitstream": VideoForm.Bitstream = true; break;
+                case "--keep-audio-open": VideoForm.KeepAudioOpen = true; break;
+                case "--release-audio-idle": VideoForm.KeepAudioOpen = false; break;
                 case "--pcm": VideoForm.ForcePcm = true; break;
                 // Bitstream automatico con MPC Audio Renderer: i codec che l'uscita accetta (nomi di mpv: ac3,eac3,dts,dts-hd,truehd).
                 case "--bitstream-codecs": VideoForm.BitstreamCodecs = args[++i].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries); break;
                 // DVD con il DVD Navigator di Windows (menu, protezione CSS), come il player Windows.
+                case "--dvd-title": VideoForm.DvdTitle = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
                 case "--dvd": VideoForm.DvdRoot = args[++i]; file ??= VideoForm.DvdRoot; break;
                 // Audio in un flusso a parte (YouTube e simili: video e audio separati), come SetExternalAudioUrl di Windows.
                 case "--audio-url": VideoForm.ExternalAudio = args[++i]; break;
+                // Traccia audio da scegliere prima che il film parta: il nome ricordato, oppure le lingue in ordine ("ita,it;eng,en").
+                case "--audio-name": VideoForm.StartAudioName = args[++i]; break;
+                case "--audio-langs": VideoForm.StartAudioLanguages = args[++i]; break;
+                case "--audio-track": int.TryParse(args[++i], out VideoForm.ExternalAudioTrack); break;
                 // Mac in risparmio energetico: GPU e core rallentati, madVR usa il profilo leggero anche a 24 fps.
                 case "--low-power": VideoForm.LowPower = true; break;
                 // Solo prove: opzione madVR per questa sessione, ripristinata alla chiusura (--madvr-set invece resta salvata).
@@ -141,7 +187,7 @@ internal static class Program
         }
         if (file == null) { Out.Line("error manca --file"); return 2; }
         if (!standby) InstallGraphics();
-        Application.Run(new VideoForm(file, renderer, rect, d3d11, audioDelayMs) { TopLevelVideo = topLevel, MadVrSettings = madVrSettings, StartSeconds = startSeconds });
+        Application.Run(new VideoForm(file, renderer, rect, d3d11, audioDelayMs, inset) { TopLevelVideo = topLevel, MadVrSettings = madVrSettings, StartSeconds = startSeconds });
         // Grafo gia' fermato e rilasciato. I thread di madVR possono ancora chiamare i nostri ganci (vtable, IAT):
         // lo spegnimento del runtime .NET li farebbe finire su codice smontato (0xC0000005 in chiusura). Si esce subito.
         Console.Out.Flush();
@@ -239,8 +285,9 @@ internal sealed class VideoForm : Form
         return r;
     }
 
-    public VideoForm(string file, string renderer, Rectangle rect, bool d3d11, int? audioDelayMs)
+    public VideoForm(string file, string renderer, Rectangle rect, bool d3d11, int? audioDelayMs, int inset)
     {
+        _inset = inset;
         _file = file; _renderer = renderer; _d3d11 = d3d11;
         _audioDelayMs = audioDelayMs;
         FormBorderStyle = FormBorderStyle.None;
@@ -355,6 +402,77 @@ internal sealed class VideoForm : Form
     private int _cueGeneration;
     private bool _cueing;
 
+    [ComImport, Guid("46070104-1318-4A82-8822-E99AB7CD15C1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IBufferInfo // LAV Splitter (include/IBufferInfo.h)
+    {
+        [PreserveSig] int GetCount();
+        [PreserveSig] int GetStatus(int index, out int samples, out int size);
+        [PreserveSig] int GetPriority();
+    }
+
+    private bool Network => _file.StartsWith("http", StringComparison.OrdinalIgnoreCase);
+    private bool _buffering;
+    private int _dryTicks, _reserve = 120;
+    private long _lastDryAt;
+
+    /// <summary>Fotogrammi pronti nella coda video di LAV, -1 se non si sa.</summary>
+    private int QueuedVideo() => _source is IBufferInfo info && info.GetCount() > 0 && info.GetStatus(0, out int samples, out _) >= 0 ? samples : -1;
+
+    private int _netTicks;
+    /// <summary>Secondi di film gia' scaricati, per la scheda Info (una volta ogni qualche giro).</summary>
+    private void ReportNetwork(int queued)
+    {
+        if (queued < 0 || ++_netTicks % 4 != 0 || _videoRenderer == null) return;
+        long frame = 0;
+        try { frame = FrameDuration(_videoRenderer); } catch { }
+        if (frame > 0) Out.Line(string.Create(CultureInfo.InvariantCulture, $"net {queued * frame / 1e7:0.0} 0"));
+    }
+
+    /// <summary>
+    /// Film di rete piu' veloce della rete: a coda vuota il video andava avanti a scatti e perdeva l'audio. Si ferma, rifa'
+    /// una scorta di qualche secondo e riparte ("playing cue": per l'app e' in riproduzione, l'audio aspetta l'immagine).
+    /// </summary>
+    private void WatchNetworkQueue(long position, long duration)
+    {
+        if (!Network || !_playing || _cueing || _control == null || duration > 0 && duration - position < 20 * 10_000_000L) { _dryTicks = 0; return; }
+        int queued = QueuedVideo();
+        ReportNetwork(queued);
+        if (queued is < 0 or > 2) { _dryTicks = 0; return; }
+        if (++_dryTicks < 2) return;
+        _dryTicks = 0;
+        long now = Environment.TickCount64;
+        _reserve = _lastDryAt > 0 && now - _lastDryAt < 60000 ? Math.Min(300, _reserve + 90) : 120;
+        _lastDryAt = now;
+        int generation = ++_cueGeneration;
+        _cueing = true;
+        _buffering = true;
+        int paused = _control.Pause();
+        Out.Line($"info attesa di rete: pausa hr=0x{paused:X8}");
+        Out.Line("buffering 1");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var timer = new System.Windows.Forms.Timer { Interval = 150 };
+        timer.Tick += (_, _) =>
+        {
+            bool current = generation == _cueGeneration && _control != null;
+            if (current && _control!.GetState(0, out FilterState state) >= 0 && state == FilterState.Running)
+            {
+                int again = _control.Pause();
+                Out.Line($"info attesa di rete: ancora in corso, pausa hr=0x{again:X8} dopo {clock.ElapsedMilliseconds} ms");
+            }
+            if (current && QueuedVideo() is >= 0 and var ready && ready < _reserve && clock.ElapsedMilliseconds < 30000) return;
+            timer.Stop(); timer.Dispose();
+            _buffering = false;
+            Out.Line("buffering 0");
+            if (!current) return;
+            _cueing = false;
+            if (_playing) _control!.Run();
+            _lastDryAt = Environment.TickCount64;
+            Out.Line($"info scorta rifatta in {clock.ElapsedMilliseconds} ms ({QueuedVideo()} fotogrammi)");
+        };
+        timer.Start();
+    }
+
+
     /// <summary>Dopo un salto in riproduzione: Run quando il grafo e' pronto (S_OK di GetState), al massimo dopo 3 s.</summary>
     private void StartCue()
     {
@@ -401,6 +519,9 @@ internal sealed class VideoForm : Form
     internal static bool Bitstream, ForcePcm;
     internal static string[]? BitstreamCodecs;
     internal static string? DvdRoot;
+    internal static string? StartAudioName, StartAudioLanguages;
+    /// <summary>Titolo del DVD su cui andare subito (0 = il disco dall'inizio, con avvertenze e menu).</summary>
+    internal static int DvdTitle;
     private DvdNavigatorMode? _dvd;
     private static readonly Guid CLSID_MpcAudioRenderer = new("601D2A2B-9CDE-40BD-8650-0485E3522727");
     private static readonly string[] LavBitstreamValues = { "Bitstreaming_ac3", "Bitstreaming_eac3", "Bitstreaming_truehd", "Bitstreaming_dts", "Bitstreaming_dtshd" };
@@ -443,13 +564,38 @@ internal sealed class VideoForm : Form
     }
 
     /// <summary>Renderer audio come il player Windows: con il bitstream MPC Audio Renderer (WASAPI esclusivo) se c'e'.</summary>
+    internal static bool? KeepAudioOpen;
+    private static IBaseFilter? CreateMpcAudio()
+    {
+        static IBaseFilter? CreateRenderer() =>
+            (IBaseFilter?)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_MpcAudioRenderer, true)!);
+        if (KeepAudioOpen is not bool keep) return CreateRenderer();
+        // Il filtro legge queste voci alla creazione. Ripristina anche le voci assenti.
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\MPC-BE Filters\MPC Audio Renderer");
+        var saved = new System.Collections.Generic.Dictionary<string, object?>();
+        try
+        {
+            foreach (var (name, value) in new[] { ("ReleaseDeviceIdle", keep ? 0 : 1), ("PauseKeepActive", keep ? 1 : 0) })
+            {
+                saved[name] = key.GetValue(name);
+                key.SetValue(name, value, Microsoft.Win32.RegistryValueKind.DWord);
+            }
+            return CreateRenderer();
+        }
+        finally
+        {
+            foreach (var (name, old) in saved)
+                if (old == null) key.DeleteValue(name, false); else key.SetValue(name, old);
+        }
+    }
+
     private static IBaseFilter? PreferredAudioRenderer()
     {
-        if (NativeHost.IsNative && Bitstream && string.IsNullOrWhiteSpace(AudioDevice))
+        if (NativeHost.IsNative && Bitstream && string.IsNullOrWhiteSpace(AudioDevice) && AudioEndpointProbe.DefaultOutputOpens())
         {
             try
             {
-                var mpc = (IBaseFilter?)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_MpcAudioRenderer, true)!);
+                var mpc = CreateMpcAudio();
                 if (mpc != null) { Out.Line("info audio: MPC Audio Renderer"); return mpc; }
             }
             catch (Exception ex) { Out.Line("info MPC Audio Renderer non disponibile: " + ex.GetBaseException().Message); }
@@ -467,6 +613,8 @@ internal sealed class VideoForm : Form
     };
     internal static bool NoAudio;
     internal static string? ExternalAudio;
+    /// <summary>Quale traccia audio del file esterno (ordinale fra le sue tracce audio).</summary>
+    internal static int ExternalAudioTrack;
     private IBaseFilter? _audioSource;
     private static IBaseFilter? AudioRendererByName(string? name)
     {
@@ -519,8 +667,16 @@ internal sealed class VideoForm : Form
             catch (Exception ex) { Out.Line($"info standby: filtro {clsid}: {ex.Message}"); }
         }
         try { var graph = new FilterGraph(); Marshal.ReleaseComObject(graph); } catch { }
+        // Stesso STA del grafo. Nessuna finestra, connessione o impostazione prima del film.
+        if (NativeHost.IsNative && renderer == "madvr")
+        {
+            try { _preparedMadVr = Create(CLSID_MadVR, renderer); }
+            catch (Exception ex) { Out.Line("info madVR: preparazione rinviata " + ex.Message); }
+        }
         Out.Line($"info standby: {loaded}/{clsids.Count} filtri caricati in {(System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:0} ms");
     }
+
+    private static IBaseFilter? _preparedMadVr;
 
     private static IBaseFilter Create(Guid clsid, string name)
     {
@@ -533,6 +689,28 @@ internal sealed class VideoForm : Form
         }
         var type = Type.GetTypeFromCLSID(clsid, true)!;
         return (IBaseFilter)(Activator.CreateInstance(type) ?? throw new InvalidOperationException(name + " non creato"));
+    }
+
+    /// <summary>
+    /// File esterno con piu' tracce audio: LAV Splitter ha un'uscita audio sola e la traccia si sceglie dai suoi flussi,
+    /// prima di collegarla. Un ordinale che non esiste piu' lascia la prima.
+    /// </summary>
+    private static void SelectExternalTrack(IBaseFilter splitter)
+    {
+        if (splitter is not IAMStreamSelect select || select.Count(out int count) != 0) return;
+        int ordinal = 0;
+        for (int i = 0; i < count; i++)
+        {
+            if (select.Info(i, out AMMediaType mt, out _, out _, out int group, out string name, out object o1, out object o2) != 0) continue;
+            if (mt != null) DsUtils.FreeAMMediaType(mt);
+            if (o1 != null) try { Marshal.ReleaseComObject(o1); } catch { }
+            if (o2 != null) try { Marshal.ReleaseComObject(o2); } catch { }
+            if (group != 1 || ordinal++ != ExternalAudioTrack) continue;
+            int hr = select.Enable(i, AMStreamSelectEnableFlags.Enable);
+            Out.Line($"info audio separato: traccia {ExternalAudioTrack + 1} ({name}) hr=0x{hr:X8}");
+            return;
+        }
+        Out.Line($"info audio separato: la traccia {ExternalAudioTrack + 1} non c'e', resta la prima");
     }
 
     private static bool IsAudioPin(IPin pin)
@@ -584,6 +762,7 @@ internal sealed class VideoForm : Form
                 DsError.ThrowExceptionForHR(_graph.AddFilter(audioSource, "LAV Splitter Source (audio)"));
                 DsError.ThrowExceptionForHR(((IFileSourceFilter)audioSource).Load(ExternalAudio, null));
                 _audioSource = audioSource;
+                if (ExternalAudioTrack > 0) SelectExternalTrack(audioSource);
                 Out.Line("info audio separato caricato");
             }
             catch (Exception ex)
@@ -606,14 +785,16 @@ internal sealed class VideoForm : Form
 
         bool nullMode = _renderer == "null";
         if (_renderer == "mpcvr" && !NativeHost.IsNative) ConfigureMpcVr();
-        _videoRenderer = Create(nullMode ? CLSID_NullRenderer : _renderer == "mpcvr" ? CLSID_MpcVR : CLSID_MadVR, _renderer);
+        _videoRenderer = _renderer == "madvr" && _preparedMadVr != null ? _preparedMadVr :
+            Create(nullMode ? CLSID_NullRenderer : _renderer == "mpcvr" ? CLSID_MpcVR : CLSID_MadVR, _renderer);
+        _preparedMadVr = null;
         if (_renderer == "madvr")
         {
             if (!NativeHost.IsNative) { MadVrImports.Install(); SafeTerminate.Install("madVR64.ax"); MadVrThreadPool.Install(); }
-            ConfigureMadVr(_videoRenderer);
             // Profilo leggero gia' prima della connessione (formato dichiarato dallo splitter): niente riconfigurazione
             // di madVR a video avviato, che costava una trentina di fotogrammi all'inizio.
             var (w0, d0) = _dvd != null ? (0, 0L) : SourceVideoFormat(source);
+            ConfigureMadVr(_videoRenderer, w0 > 0 && UseLightProfile(d0));
             if (d0 > 0 && w0 > 0) { ApplyLightProfile(_videoRenderer, d0, w0); _lightApplied = true; }
         }
         DsError.ThrowExceptionForHR(_graph.AddFilter(_videoRenderer, nullMode ? "Null Renderer" : _renderer == "mpcvr" ? "MPC Video Renderer" : "madVR"));
@@ -621,7 +802,12 @@ internal sealed class VideoForm : Form
         // Con l'audio suonato dall'app nessun renderer audio: le uscite audio restano scollegate (un renderer nullo
         // accetterebbe anche il video) e l'orologio del grafo e' quello di sistema.
         var audioRenderer = nullMode ? Create(CLSID_NullRenderer, "Null audio") : NoAudio ? null : (PreferredAudioRenderer() ?? Create(CLSID_DSoundRender, "DirectSound"));
-        if (audioRenderer != null) DsError.ThrowExceptionForHR(_graph.AddFilter(audioRenderer, nullMode ? "Null Audio" : "DirectSound Audio Renderer"));
+        if (audioRenderer != null)
+        {
+            if (audioRenderer.GetClassID(out var audioId) >= 0 && audioId == CLSID_MpcAudioRenderer)
+                _audioRendererName = "MPC Audio Renderer";
+            DsError.ThrowExceptionForHR(_graph.AddFilter(audioRenderer, nullMode ? "Null Audio" : _audioRendererName + (_audioRendererName == "DirectSound" ? " Audio Renderer" : "")));
+        }
         else Out.Line("info audio: suonato dall'app");
 
         // Sottotitoli come su Windows: con madVR e MPC-VR li disegna XySubFilter (ISubRenderConsumer del renderer).
@@ -735,9 +921,22 @@ internal sealed class VideoForm : Form
         DescribeGraph();
         if (_videoRenderer is IMadVRCommand command)
             Out.Line($"info madVR disableExclusiveMode hr=0x{command.SendCommandBool("disableExclusiveMode", true):X8}");
+        if (NativeHost.IsNative && _dvd == null && _renderer is ("madvr" or "mpcvr") &&
+            System.IO.Path.IsPathFullyQualified(_file) && !_file.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            try
+            {
+                _canPrimeOnPause = new System.IO.DriveInfo(System.IO.Path.GetPathRoot(_file)!).DriveType
+                    is System.IO.DriveType.Fixed or System.IO.DriveType.Removable;
+            }
+            catch { }
+        }
         if (_renderer == "null") DsError.ThrowExceptionForHR(((IMediaFilter)_graph).SetSyncSource(null));
-        if (StartSeconds > 0)
-            DsError.ThrowExceptionForHR(_seeking.SetPositions((long)(StartSeconds * 1e7), AMSeekingSeekingFlags.AbsolutePositioning, null, AMSeekingSeekingFlags.NoPositioning));
+        PreselectAudio();
+        // Il DVD Navigator non si sposta da IMediaSeeking: titolo e punto di partenza li chiede lui a disco avviato.
+        if (_dvd != null) { if (DvdTitle > 0) _dvd.StartAt(DvdTitle, StartSeconds); }
+        else if (StartSeconds > 0)
+            DsError.ThrowExceptionForHR(SeekGraph((long)(StartSeconds * 1e7)));
         // Prima in pausa: il renderer riceve i primi fotogrammi e riempie le code prima che l'orologio parta (con Run
         // diretto madVR perdeva 5-16 fotogrammi nel primo secondo). Al massimo 2 s (flussi di rete lenti), poi Run.
         if (_renderer is "madvr" or "mpcvr" && Environment.GetEnvironmentVariable("CINECORE_PREROLL") != "0")
@@ -764,6 +963,8 @@ internal sealed class VideoForm : Form
         probe.Start();
         ThreadCensus.Install();
         Out.Line("ready " + _renderer + (_renderer == "madvr" ? (_d3d11 ? " d3d11" : " d3d9") : ""));
+        RevealSoon();
+        ReportPosition();
         Out.Tid("main (WinForms)");
         if (Environment.GetEnvironmentVariable("CINECORE_DIAG_TIDS") == "1")
             try
@@ -807,6 +1008,39 @@ internal sealed class VideoForm : Form
         !string.IsNullOrWhiteSpace(name) && System.Text.RegularExpressions.Regex.IsMatch(name.Trim(),
             @"^(?:S:\s*)?(?:\[|\()?\s*(?:no subtitles?|subtitles? off|off|none|disabled|nessun[oi] sottotitol[oi]|sottotitoli disattivati|disattivati)\s*(?:\]|\))?$",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>La traccia audio ricordata (o nella lingua preferita), scelta col grafo ancora fermo.</summary>
+    private void PreselectAudio()
+    {
+        if (!NativeHost.IsNative || _dvd != null || _audioSource != null || _source is not IAMStreamSelect select) return;
+        if (StartAudioName == null && StartAudioLanguages == null) return;
+        try
+        {
+            if (select.Count(out int count) != 0) return;
+            var audio = new List<(int Index, bool On, string Name)>();
+            for (int i = 0; i < count; i++)
+            {
+                if (select.Info(i, out AMMediaType mt, out AMStreamSelectInfoFlags flags, out _, out int group, out string name, out object o1, out object o2) != 0) continue;
+                if (mt != null) DsUtils.FreeAMMediaType(mt);
+                if (o1 != null) try { Marshal.ReleaseComObject(o1); } catch { }
+                if (o2 != null) try { Marshal.ReleaseComObject(o2); } catch { }
+                if (group == 1) audio.Add((i, (flags & (AMStreamSelectInfoFlags.Enabled | AMStreamSelectInfoFlags.Exclusive)) != 0, name ?? ""));
+            }
+            int at = -1;
+            if (StartAudioName != null) at = audio.FindIndex(a => a.Name == StartAudioName);
+            else
+                foreach (string codes in StartAudioLanguages!.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var keys = codes.Split(',');
+                    at = audio.FindIndex(a => !a.Name.Contains("[sub]", StringComparison.Ordinal)
+                        && System.Text.RegularExpressions.Regex.Match(a.Name, @"\[([a-z]{2,3})\]") is { Success: true } m && keys.Contains(m.Groups[1].Value));
+                    if (at >= 0) break;
+                }
+            if (at < 0 || audio[at].On) return;
+            Out.Line($"info audio scelto prima dell'avvio: {audio[at].Index} hr=0x{select.Enable(audio[at].Index, AMStreamSelectEnableFlags.Enable):X8}");
+        }
+        catch (Exception ex) { Out.Line("info audio prima dell'avvio: " + ex.Message); }
+    }
 
     private void ReportTracks()
     {
@@ -902,7 +1136,7 @@ internal sealed class VideoForm : Form
             }
         }
         catch { }
-        parts.Add("adev=DirectSound");
+        parts.Add("adev=" + (NoAudio ? "off" : _audioRendererName));
         Out.Line("media " + string.Join(";", parts));
     }
 
@@ -1006,26 +1240,31 @@ internal sealed class VideoForm : Form
                 try
                 {
                     if (one[0].EnumMediaTypes(out IEnumMediaTypes types) != 0) continue;
-                    var mt = new AMMediaType[1];
-                    while (types.Next(1, mt, IntPtr.Zero) == 0)
+                    try
                     {
-                        try
+                        var mt = new AMMediaType[1];
+                        while (types.Next(1, mt, IntPtr.Zero) == 0)
                         {
-                            if (mt[0].majorType != MediaType.Video || mt[0].formatPtr == IntPtr.Zero) continue;
-                            if (mt[0].formatType == FormatType.VideoInfo2 && mt[0].formatSize >= Marshal.SizeOf<VideoInfoHeader2>())
+                            try
                             {
-                                var v = Marshal.PtrToStructure<VideoInfoHeader2>(mt[0].formatPtr)!;
-                                return (v.BmiHeader.Width, v.AvgTimePerFrame);
+                                if (mt[0].majorType != MediaType.Video || mt[0].formatPtr == IntPtr.Zero) continue;
+                                // LAV espone anche H.264 come MPEG2VIDEOINFO, che inizia con VIDEOINFOHEADER2.
+                                if ((mt[0].formatType == FormatType.VideoInfo2 || mt[0].formatType == FormatType.Mpeg2Video)
+                                    && mt[0].formatSize >= Marshal.SizeOf<VideoInfoHeader2>())
+                                {
+                                    var v = Marshal.PtrToStructure<VideoInfoHeader2>(mt[0].formatPtr)!;
+                                    return (v.BmiHeader.Width, v.AvgTimePerFrame);
+                                }
+                                if (mt[0].formatType == FormatType.VideoInfo && mt[0].formatSize >= Marshal.SizeOf<VideoInfoHeader>())
+                                {
+                                    var v = Marshal.PtrToStructure<VideoInfoHeader>(mt[0].formatPtr)!;
+                                    return (v.BmiHeader.Width, v.AvgTimePerFrame);
+                                }
                             }
-                            if (mt[0].formatType == FormatType.VideoInfo && mt[0].formatSize >= Marshal.SizeOf<VideoInfoHeader>())
-                            {
-                                var v = Marshal.PtrToStructure<VideoInfoHeader>(mt[0].formatPtr)!;
-                                return (v.BmiHeader.Width, v.AvgTimePerFrame);
-                            }
+                            finally { DsUtils.FreeAMMediaType(mt[0]); }
                         }
-                        finally { DsUtils.FreeAMMediaType(mt[0]); }
                     }
-                    Marshal.ReleaseComObject(types);
+                    finally { Marshal.ReleaseComObject(types); }
                 }
                 finally { Marshal.ReleaseComObject(one[0]); }
             }
@@ -1034,20 +1273,20 @@ internal sealed class VideoForm : Form
         return (0, 0);
     }
 
+    private static bool UseLightProfile(long frameDuration) =>
+        frameDuration > 0 && (frameDuration < 250_000 || LowPower) &&
+        Environment.GetEnvironmentVariable("CINECORE_MADVR_LIGHT") != "0";
+
     private void ApplyLightProfile(IBaseFilter renderer, long frameDuration, int width)
     {
-        if (Environment.GetEnvironmentVariable("CINECORE_MADVR_LIGHT") == "0" || renderer is not IMadVRSettings s) return;
+        if (!UseLightProfile(frameDuration) || renderer is not IMadVRSettings s) return;
         // Risparmio energetico (11/11, MacBook Air M4, Interstellar 4K HDR a 24 fps): con Jinc per ridurre il 4K alla
         // finestra madVR impiegava ~35 ms a fotogramma su 41,7 e perdeva 5-10 fotogrammi/s; con Bicubic150 0-0,5/s.
         // Solo cadenze alte (oltre 40 fps) o risparmio energetico con il profilo leggero scelto dall'utente. Fino al
         // 12/11/2026 scattava anche per i video piccoli (ingrandimento di almeno 2x): Bicubic al posto di NGU proprio
         // dove l'upscaling conta di piu' (segnalato dall'utente: qualita' peggiore che su Windows).
-        bool force = frameDuration < 250_000 || LowPower;
-        if (!force) return;
         foreach (var (key, value) in LightProfile)
         {
-            if (!force && MadVrSettings.Any(setting => setting.Key.Equals(key, StringComparison.OrdinalIgnoreCase)))
-                continue;
             string? old = value is "true" or "false" ? (s.SettingsGetBoolean(key, out bool b) ? (b ? "true" : "false") : null) : ReadString(s, key);
             if (old == null || old == value) continue;
             bool ok = value is "true" or "false" ? s.SettingsSetBoolean(key, value == "true") : s.SettingsSetString(key, value);
@@ -1078,26 +1317,41 @@ internal sealed class VideoForm : Form
         catch (Exception ex) { Out.Line("info madVR: file di ripristino non scritto: " + ex.Message); }
     }
 
-    private static void ApplyPendingRestore(IMadVRSettings s)
+    private void ApplyPendingRestore(IMadVRSettings s)
     {
         try
         {
             if (!System.IO.File.Exists(RestoreFile)) return;
-            int n = 0;
+            // [NOI, 2026-11-24] Le voci che questo film reimposta comunque non si rimettono: l'originale resta nel file e
+            // nell'elenco del ripristino, e se il valore temporaneo e' gia' quello giusto non si scrive niente. Prima ogni
+            // processo rimetteva gli originali e poi riscriveva il preset (~0,5 s a voce, 6-7 s in tutto): aprire un film
+            // da Esplora file a programma chiuso superava i 15 s di limite e tornava alla libreria.
+            var reapplied = MadVrTry.Select(t => t.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            int n = 0, kept = 0;
             foreach (string line in System.IO.File.ReadAllLines(RestoreFile))
             {
                 var kv = line.Split('\t', 2);
                 if (kv.Length != 2) continue;
+                if (reapplied.Contains(kv[0]))
+                {
+                    if (!_restoreSettings.Any(r => r.Key.Equals(kv[0], StringComparison.OrdinalIgnoreCase))) _restoreSettings.Add((kv[0], kv[1]));
+                    kept++;
+                    continue;
+                }
                 SetTyped(s, kv[0], kv[1]); n++;
             }
-            System.IO.File.Delete(RestoreFile);
-            Out.Line($"info madVR: rimesse {n} impostazioni originali lasciate da una sessione precedente");
+            if (kept == 0) System.IO.File.Delete(RestoreFile);
+            else System.IO.File.WriteAllLines(RestoreFile, _restoreSettings.Select(r => r.Key + "\t" + r.Value));
+            Out.Line($"info madVR: rimesse {n} impostazioni originali lasciate da una sessione precedente, {kept} tenute da parte (le reimposta questo film)");
         }
         catch (Exception ex) { Out.Line("info madVR: ripristino in sospeso fallito: " + ex.Message); }
     }
 
     private static void SetTyped(IMadVRSettings s, string key, string value)
     {
+        // Il file di recupero sopravvive anche a una chiusura regolare.
+        // Evita il salvataggio su disco se madVR ha già il valore originale.
+        if (string.Equals(ReadSetting(s, key, value), value, StringComparison.OrdinalIgnoreCase)) return;
         if (value is "true" or "false") s.SettingsSetBoolean(key, value == "true");
         else if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n)) s.SettingsSetInteger(key, n);
         else s.SettingsSetString(key, value);
@@ -1106,6 +1360,17 @@ internal sealed class VideoForm : Form
     private void RestoreSettings()
     {
         if (_restoreSettings.Count == 0 || _videoRenderer is not IMadVRSettings s) return;
+        // [NOI, 2026-11-24] Un altro VideoHost aperto (il processo pronto per il film dopo): il ripristino lo fa l'ultimo,
+        // altrimenti il prossimo film riscrive tutto da capo. Il file resta comunque per l'avvio successivo.
+        try
+        {
+            using var me = System.Diagnostics.Process.GetCurrentProcess();
+            var others = System.Diagnostics.Process.GetProcessesByName(me.ProcessName);
+            int alive = others.Count(p => p.Id != me.Id && !p.HasExited);
+            foreach (var p in others) p.Dispose();
+            if (alive > 0) { Out.Line("info madVR: ripristino lasciato all'ultimo processo"); _restoreSettings.Clear(); return; }
+        }
+        catch { }
         foreach (var (key, old) in _restoreSettings) SetTyped(s, key, old);
         // Il file resta: se madVR non fa in tempo a salvare, l'avvio successivo li rimette comunque.
         Out.Line($"info madVR: ripristinate {_restoreSettings.Count} impostazioni originali");
@@ -1127,6 +1392,74 @@ internal sealed class VideoForm : Form
             return 0;
         }
         finally { DsUtils.FreeAMMediaType(format); Marshal.ReleaseComObject(pin); }
+    }
+
+    // ------------------------------------------------------------------ ritardo della traccia audio esterna
+    // Il ritardo di LAV sposta solo gli orari dei campioni gia' letti: oltre qualche secondo l'audio resta in coda (o
+    // arriva tutto in ritardo) e non si sente nulla. Un file audio a parte si puo' invece leggere da un altro punto:
+    // per sentire al tempo t cio' che la traccia ha a t - ritardo, il suo lettore salta li' da solo.
+    private int _offsetMs;            // ritardo voluto dall'app
+    private long _segmentStart;       // tempo del film a cui corrisponde l'ora zero del grafo
+    private long _audioStart;         // punto della traccia esterna che suona all'ora zero (o dopo, con il ritardo di LAV)
+    private int _seekedOffsetMs;      // ritardo gia' compreso nel punto di lettura
+    private const int SmallOffsetMs = 500;
+
+    private int SeekGraph(long t)
+    {
+        if (_seeking == null) return 0;
+        int hr = _seeking.SetPositions(t, AMSeekingSeekingFlags.AbsolutePositioning, null, AMSeekingSeekingFlags.NoPositioning);
+        _segmentStart = _audioStart = t; _seekedOffsetMs = 0;
+        if (_audioSource != null && Math.Abs(_offsetMs) > SmallOffsetMs) SeekExternalAudio(t);
+        return hr;
+    }
+
+    private void SetAudioOffset(int offset)
+    {
+        if (_audioSource == null)
+        {
+            _offsetMs = Math.Clamp(offset, -10000, 10000);
+            ApplyAudioDelay(_lavAudio as ILavAudioSettings, _automaticAudioDelayMs + _offsetMs);
+            return;
+        }
+        _offsetMs = offset;
+        if (Math.Abs(offset - _seekedOffsetMs) <= SmallOffsetMs || _seeking == null) ApplyExternalDelay();
+        else if (_seeking.GetCurrentPosition(out long now) >= 0) SeekExternalAudio(now);
+    }
+
+    /// <summary>Solo la traccia esterna salta al punto giusto: l'immagine non si ferma.</summary>
+    private void SeekExternalAudio(long filmTime)
+    {
+        if (ExternalAudioSeeking() is not { } seeking) { Out.Line("info audio esterno: il lettore non si sposta"); return; }
+        long at = filmTime - _offsetMs * 10000L;
+        if (seeking.GetDuration(out long length) >= 0 && length > 0) at = Math.Min(at, length);
+        _audioStart = Math.Max(0, at); _seekedOffsetMs = _offsetMs;
+        ApplyExternalDelay();
+        int hr = seeking.SetPositions(_audioStart, AMSeekingSeekingFlags.AbsolutePositioning, null, AMSeekingSeekingFlags.NoPositioning);
+        Out.Line($"info audio esterno letto da {_audioStart / 1e7:0.000} s per il film a {filmTime / 1e7:0.000} s, ritardo {_offsetMs} ms, hr=0x{hr:X8}");
+    }
+
+    private void ApplyExternalDelay() => ApplyAudioDelay(_lavAudio as ILavAudioSettings,
+        (int)Math.Clamp(_automaticAudioDelayMs + _offsetMs + (_audioStart - _segmentStart) / 10000, int.MinValue / 2, int.MaxValue / 2));
+
+    private IMediaSeeking? ExternalAudioSeeking()
+    {
+        if (_audioSource == null || _audioSource.EnumPins(out IEnumPins pins) < 0) return null;
+        try
+        {
+            var one = new IPin[1];
+            while (pins.Next(1, one, IntPtr.Zero) == 0)
+            {
+                bool output = one[0].QueryDirection(out PinDirection direction) >= 0 && direction == PinDirection.Output;
+                if (output && one[0].ConnectedTo(out IPin other) >= 0 && other != null)
+                {
+                    Marshal.ReleaseComObject(other);
+                    if (one[0] is IMediaSeeking seeking) return seeking;
+                }
+                Marshal.ReleaseComObject(one[0]);
+            }
+        }
+        finally { Marshal.ReleaseComObject(pins); }
+        return null;
     }
 
     private static void ApplyAudioDelay(ILavAudioSettings? settings, int? delayMs)
@@ -1169,7 +1502,7 @@ internal sealed class VideoForm : Form
         catch (Exception ex) { Out.Line("info MPC-VR: impostazioni non scritte: " + ex.Message); }
     }
 
-    private void ConfigureMadVr(IBaseFilter filter)
+    private void ConfigureMadVr(IBaseFilter filter, bool light)
     {
         if (filter is not IMadVRSettings s) { Out.Line("info madVR senza IMadVRSettings"); return; }
         ApplyPendingRestore(s);
@@ -1197,6 +1530,8 @@ internal sealed class VideoForm : Form
         }
         foreach (var (name, value) in MadVrTry)
         {
+            // Il profilo leggero sostituisce queste voci subito dopo: evita due salvataggi per chiave.
+            if (light && LightProfile.Any(entry => entry.Key.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
             bool isBool = value is "true" or "false";
             string? old = isBool ? (s.SettingsGetBoolean(name, out bool b) ? (b ? "true" : "false") : null)
                 : int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _) ? (s.SettingsGetInteger(name, out int oi) ? oi.ToString(CultureInfo.InvariantCulture) : null)
@@ -1212,7 +1547,7 @@ internal sealed class VideoForm : Form
         // Ogni scrittura costa a madVR ~400 ms (salva le impostazioni): con una decina di voci l'avvio del film
         // aspettava ~4,5 s. Se il valore e' gia' quello giusto (quasi sempre, dalla seconda volta) non si scrive.
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        string? before = Current(s, value);
+        string? before = ReadSetting(s, name, value);
         if (before != null && string.Equals(before, value, StringComparison.OrdinalIgnoreCase))
         {
             Out.Line($"info madVR {name}={value} gia' impostato ({clock.ElapsedMilliseconds} ms)");
@@ -1225,14 +1560,14 @@ internal sealed class VideoForm : Form
             : s.SettingsGetBoolean(name, out bool bv) ? bv.ToString() : ReadString(s, name) ?? "?";
         Out.Line($"info madVR {name}={value} {(ok ? "ok" : "non accettato")} (letto: {now}, {clock.ElapsedMilliseconds} ms)");
 
-        // Il valore attuale nello stesso formato di quello voluto (booleano, numero o testo); null se illeggibile.
-        string? Current(IMadVRSettings st, string wanted)
-        {
-            if (wanted is "true" or "false") return st.SettingsGetBoolean(name, out bool b) ? (b ? "true" : "false") : null;
-            if (int.TryParse(wanted, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
-                return st.SettingsGetInteger(name, out int i) ? i.ToString(CultureInfo.InvariantCulture) : null;
-            return ReadString(st, name);
-        }
+    }
+
+    private static string? ReadSetting(IMadVRSettings st, string name, string wanted)
+    {
+        if (wanted is "true" or "false") return st.SettingsGetBoolean(name, out bool b) ? (b ? "true" : "false") : null;
+        if (int.TryParse(wanted, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+            return st.SettingsGetInteger(name, out int i) ? i.ToString(CultureInfo.InvariantCulture) : null;
+        return ReadString(st, name);
     }
 
     private static string? ReadString(IMadVRSettings s, string name)
@@ -1306,6 +1641,33 @@ internal sealed class VideoForm : Form
     {
         base.OnHandleCreated(e);
         ApplyCorners();
+        if (NativeHost.IsNative && !_revealed) Cloak(true);
+    }
+
+    // Windows: mentre si costruisce il grafo questa finestra non ascolta comandi, quindi spostando il player restava
+    // indietro un riquadro nero. Nasce nascosta da DWM (esiste ed e' "visibile" per i renderer, ma non si vede) e
+    // compare con il primo "rect", che l'app manda sempre appena riceve "ready".
+    private bool _revealed;
+
+    private void Cloak(bool on)
+    {
+        int value = on ? 1 : 0;
+        try { DwmSetWindowAttribute(Handle, 13 /* DWMWA_CLOAK */, ref value, 4); } catch { }
+    }
+
+    private void Reveal()
+    {
+        if (_revealed) return;
+        _revealed = true;
+        if (NativeHost.IsNative) Cloak(false);
+    }
+
+    /// <summary>Chi usa il VideoHost senza mandare "rect" (prove a mano) vede comunque il video poco dopo "ready".</summary>
+    private void RevealSoon()
+    {
+        var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        timer.Tick += (_, _) => { timer.Dispose(); Reveal(); };
+        timer.Start();
     }
     private int _inset;
 
@@ -1367,8 +1729,10 @@ internal sealed class VideoForm : Form
                 if (_playing || _seeking == null) return;
                 try
                 {
-                    _seeking.GetCurrentPosition(out long now);
-                    _seeking.SetPositions(now, AMSeekingSeekingFlags.AbsolutePositioning, null, AMSeekingSeekingFlags.NoPositioning);
+                    if (_seeking.GetCurrentPosition(out long now) < 0 || now < 0) return;
+                    int hr = SeekGraph(now);
+                    if (Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null)
+                        Out.Line($"info pausa segmento {now / 1e7:0.000} hr=0x{hr:X8}");
                 }
                 catch { }
             };
@@ -1376,7 +1740,7 @@ internal sealed class VideoForm : Form
         _repaint.Stop(); _repaint.Start();
     }
 
-    private bool _madVrStats, _statsHiddenForPause, _stretch;
+    private bool _madVrStats, _statsHiddenForPause, _statsHiddenForPip, _stretch;
 
     private void MadVrKey(string key)
     {
@@ -1555,6 +1919,9 @@ internal sealed class VideoForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        // Passando a uno schermo con un'altra scala WinForms rimetteva una misura sua sopra quella appena ricevuta: il
+        // video restava grande come sullo schermo di prima. Posizione e misura le decide solo il player ("rect").
+        if (m.Msg == 0x02E0 /* WM_DPICHANGED */ && NativeHost.IsNative) { m.Result = IntPtr.Zero; return; }
         base.WndProc(ref m);
         // I messaggi del proprietario che MPC VR vuole conoscere (ridisegno, spostamenti, cambio di schermo).
         if (_window != null && m.Msg is 0x0005 or 0x000F or 0x0003 or 0x007E or 0x0047)
@@ -1562,6 +1929,34 @@ internal sealed class VideoForm : Form
     }
 
     protected override void OnResize(EventArgs e) { base.OnResize(e); FitVideo(); }
+
+    private long _resumeAt, _resumePos;
+    private bool _canPrimeOnPause;
+    private string _audioRendererName = "DirectSound";
+
+    private void CheckResume(long position, long duration)
+    {
+        if (_resumeAt == 0) return;
+        if (!_playing || _cueing || Math.Abs(position - _resumePos) > 500_000)
+        {
+            _resumeAt = 0;
+            return;
+        }
+        if (Environment.TickCount64 - _resumeAt < 900) return;
+        _resumeAt = 0;
+        // Solo una volta e solo su file locali: dopo un cambio HDMI il renderer
+        // può ridisegnare l'ultimo frame mentre l'orologio DirectShow resta fermo.
+        if (_control == null || _seeking == null || duration - position < 20_000_000 ||
+            !_canPrimeOnPause) return;
+        int hr = _control.Pause();
+        if (hr < 0) return;
+        try
+        {
+            hr = SeekGraph(position);
+            Out.Line($"info ripresa ferma: riarmo grafo sul posto hr=0x{hr:X8}");
+        }
+        finally { StartCue(); }
+    }
 
     private void ReportPosition()
     {
@@ -1588,12 +1983,15 @@ internal sealed class VideoForm : Form
             long cur, dur;
             if (_dvd != null)
             {
+                _dvd.TryStartAt();
                 _dvd.ReportState();
                 cur = (long)(_dvd.Position(_playing) * 1e7); dur = (long)(_dvd.Duration() * 1e7);
             }
             else { _seeking.GetCurrentPosition(out cur); _seeking.GetDuration(out dur); }
+            if (!ended) CheckResume(cur, dur);
             Out.Line(string.Create(CultureInfo.InvariantCulture, $"pos {cur / 1e7:0.000} {dur / 1e7:0.000} {(_playing ? (_cueing ? "playing cue" : "playing") : "paused")}"));
             if (ended) Out.Line("ended");
+            else if (_dvd == null) WatchNetworkQueue(cur, dur);
         }
         catch { }
     }
@@ -1619,22 +2017,39 @@ internal sealed class VideoForm : Form
             switch (p[0])
             {
                 case "play":
+                    // Attesa di rete in corso: riparte da sola a scorta fatta, un "play" qui la annullava.
+                    if (_buffering) { _playing = true; break; }
                     _cueGeneration++; _cueing = false;
-                    _control?.Run(); _playing = true;
+                    long resumeTick = Environment.TickCount64;
+                    if (!_playing && NativeHost.IsNative && _dvd == null && _seeking != null &&
+                        _seeking.GetCurrentPosition(out _resumePos) >= 0) _resumeAt = resumeTick;
+                    DsError.ThrowExceptionForHR(_control!.Run());
+                    _playing = true;
+                    ReportPosition();
+                    if (Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null)
+                        Out.Line($"info ripresa grafo {Environment.TickCount64 - resumeTick} ms");
                     if (_statsHiddenForPause) { _statsHiddenForPause = false; MadVrKey("ctrl+j"); }
                     break;
                 case "pause":
                     // Con le statistiche accese madVR in pausa ridisegna di continuo e il ponte consegna nero: si nascondono
                     // finche' dura la pausa e tornano alla ripresa.
                     if (_madVrStats && _videoRenderer is IMadVRCommand) { MadVrKey("ctrl+j"); _statsHiddenForPause = true; }
-                    _cueGeneration++; _cueing = false;
-                    _control?.Pause(); _playing = false;
+                    _cueGeneration++; _cueing = _buffering = false;
+                    _resumeAt = 0;
+                    DsError.ThrowExceptionForHR(_control!.Pause());
+                    _playing = false;
+                    ReportPosition();
+                    // Ricrea il segmento mentre il video è già fermo. Con alcuni clock
+                    // audio il Run diretto attendeva tutta la posizione già riprodotta.
+                    if (_canPrimeOnPause) RepaintPausedSoon();
                     break;
                 case "dvd":
                     _dvd?.Command(p);
                     break;
                 case "inset":
-                    _inset = Math.Max(0, int.Parse(p[1], CultureInfo.InvariantCulture));
+                    int nextInset = Math.Max(0, int.Parse(p[1], CultureInfo.InvariantCulture));
+                    if (nextInset == _inset) break;
+                    _inset = nextInset;
                     FitVideo();
                     break;
                 case "corners":
@@ -1646,12 +2061,13 @@ internal sealed class VideoForm : Form
                     _dvd.Seek(double.Parse(p[1], CultureInfo.InvariantCulture));
                     break;
                 case "seek":
+                    _resumeAt = 0; _repaint?.Stop();
                     long t = (long)(double.Parse(p[1], CultureInfo.InvariantCulture) * 1e7);
                     // In riproduzione: salto in pausa e ripartenza quando il renderer ha il primo fotogramma (con i flussi
                     // di rete madVR perdeva ~60 fotogrammi nei 4 s dopo un salto, i dati arrivavano a orologio gia' ripartito).
                     bool cue = _playing && _control != null && _renderer is ("madvr" or "mpcvr") && Environment.GetEnvironmentVariable("CINECORE_SEEK_CUE") != "0";
                     if (cue) _control!.Pause();
-                    _seeking?.SetPositions(t, AMSeekingSeekingFlags.AbsolutePositioning, null, AMSeekingSeekingFlags.NoPositioning);
+                    SeekGraph(t);
                     if (cue) StartCue();
                     break;
                 case "rect":
@@ -1660,9 +2076,10 @@ internal sealed class VideoForm : Form
                     {
                         // Dopo un cambio di Space riporta il video dietro l'HUD senza attivare il processo Wine.
                         const uint showWithoutActivation = 0x0040 | 0x0010;
-                        if (SetWindowPos(Handle, IntPtr.Zero /* HWND_TOP */, rect.X, rect.Y, rect.Width, rect.Height, showWithoutActivation)) break;
+                        if (SetWindowPos(Handle, IntPtr.Zero /* HWND_TOP */, rect.X, rect.Y, rect.Width, rect.Height, showWithoutActivation)) { Reveal(); break; }
                     }
                     Bounds = rect;
+                    Reveal();
                     break;
                 case "stack":
                     if (p.Length >= 2 && int.TryParse(p[1], out int owner) && owner > 0)
@@ -1676,8 +2093,7 @@ internal sealed class VideoForm : Form
                     _audio?.put_Volume(v == 0 ? -10000 : (int)(2000 * Math.Log10(v / 100.0)));
                     break;
                 case "audio-offset":
-                    int offset = Math.Clamp(int.Parse(p[1], CultureInfo.InvariantCulture), -10000, 10000);
-                    ApplyAudioDelay(_lavAudio as ILavAudioSettings, _automaticAudioDelayMs + offset);
+                    SetAudioOffset(int.Parse(p[1], CultureInfo.InvariantCulture));
                     break;
                 case "subtitle":
                     if (_xySub is not IDirectVobSub external) { Out.Line("error sottotitoli: XySubFilter non disponibile"); break; }
@@ -1686,6 +2102,31 @@ internal sealed class VideoForm : Form
                     DsError.ThrowExceptionForHR(external.put_HideSubtitles(false));
                     _externalSubLoaded = true; _subsHidden = false;
                     Out.Line("info sottotitoli esterni caricati");
+                    break;
+                case "pipstats":
+                    // PiP: le statistiche si tolgono entrando (coprivano tutto il riquadro) e tornano uscendo.
+                    bool pipHide = p.Length > 1 && p[1] == "1";
+                    if (_videoRenderer is not IMadVRCommand && _videoRenderer is IExFilterConfig pipMpcvr)
+                    {
+                        bool on = pipMpcvr.Flt_GetBool("statsEnable", out bool pipNow) == 0 && pipNow;
+                        if (pipHide && on) { _statsHiddenForPip = true; pipMpcvr.Flt_SetBool("statsEnable", false); }
+                        else if (!pipHide && _statsHiddenForPip) { _statsHiddenForPip = false; pipMpcvr.Flt_SetBool("statsEnable", true); }
+                    }
+                    else if (_videoRenderer is IMadVRCommand)
+                    {
+                        if (pipHide && _madVrStats)
+                        {
+                            _statsHiddenForPip = true;
+                            if (!_statsHiddenForPause) MadVrKey("ctrl+j");
+                            _madVrStats = _statsHiddenForPause = false;
+                        }
+                        else if (!pipHide && _statsHiddenForPip)
+                        {
+                            _statsHiddenForPip = false; _madVrStats = true;
+                            if (_playing) MadVrKey("ctrl+j"); else _statsHiddenForPause = true;
+                        }
+                    }
+                    Out.Line($"info pipstats nascoste={_statsHiddenForPip}");
                     break;
                 case "key":
                     // key ctrl+j | key shift+alt+f1 ... : tasto inoltrato a madVR come fa il player (IMadVRCommand keyPress).
@@ -1728,8 +2169,9 @@ internal sealed class VideoForm : Form
                     FitVideo();
                     // In pausa madVR non ridisegna da solo: lo stesso punto riletto rifa' il fotogramma fermo.
                     if (!_playing && _seeking != null && _seeking.GetCurrentPosition(out long here) == 0)
-                        _seeking.SetPositions(here, AMSeekingSeekingFlags.AbsolutePositioning, null, AMSeekingSeekingFlags.NoPositioning);
+                        SeekGraph(here);
                     break;
+                case "qa-hang": if (Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null) System.Threading.Thread.Sleep(60000); break; // prova del processo bloccato
                 case "tracks": ReportTracks(); break;
                 case "subsoff":
                     // DisableSubtitlesIfPossible: XySubFilter nasconde e LAV passa alla sua voce "No subtitles".
@@ -1758,6 +2200,24 @@ internal sealed class VideoForm : Form
                     bool isSub = p.Length > 2 && p[2] == "sub";
                     if (isSub && EnabledSubtitleStream() is { } cur && cur.Index == int.Parse(p[1]))
                         Out.Line($"info select {p[1]} gia' attiva: solo riaccesa");
+                    else if (!isSub && _source is IAMStreamSelect audioSel && NativeHost.IsNative && _dvd == null && _control != null && _seeking != null)
+                    {
+                        // [2026-12-26] Fra PCM e bitstream (inglese FLAC -> italiano E-AC3) l'uscita audio cambia formato: a film
+                        // in corso il cambio riusciva ma non si sentiva finche' non si faceva un salto. Si riparte da fermi
+                        // nello stesso punto, come all'apertura del film.
+                        // [2027-01-02] Anche in PCM: LAV ricollega l'audio, e farlo col grafo in moto puo' incastrare il processo.
+                        _seeking.GetCurrentPosition(out long at);
+                        _cueGeneration++; _cueing = false;
+                        _control.Stop();
+                        int hr = audioSel.Enable(int.Parse(p[1]), AMStreamSelectEnableFlags.Enable);
+                        SeekGraph(at);
+                        _control.Pause();
+                        if (_playing) StartCue();
+                        Out.Line($"info select {p[1]} hr=0x{hr:X8} (audio riavviato a {at / 1e7:0.0} s)");
+                        var report = new System.Windows.Forms.Timer { Interval = 1500 };
+                        report.Tick += (_, _) => { report.Stop(); report.Dispose(); try { ReportMedia(); } catch { } };
+                        report.Start();
+                    }
                     else if (_source is IAMStreamSelect sel)
                         Out.Line($"info select {p[1]} hr=0x{sel.Enable(int.Parse(p[1]), AMStreamSelectEnableFlags.Enable):X8}");
                     if (isSub) _subsHidden = false;

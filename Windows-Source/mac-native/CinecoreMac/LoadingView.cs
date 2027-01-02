@@ -27,12 +27,12 @@ internal sealed class LoadingView : Control
     private bool _finishing;
     private readonly Stopwatch _clock = new();
     private double _fadeStartMs = -1;
-    private readonly DispatcherTimer _frames;
+    private readonly FrameTimer _frames;
 
     public LoadingView()
     {
         IsVisible = false; IsHitTestVisible = false;
-        _frames = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => Step());
+        _frames = new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => Step());
         _frames.Stop(); // parte con Show
         LibraryView.ImageReady += () => { if (IsVisible) InvalidateVisual(); };
     }
@@ -98,9 +98,9 @@ internal sealed class LoadingView : Control
         double now = _clock.Elapsed.TotalMilliseconds;
         // La barra insegue la fase raggiunta con un passo costante (scorre in modo uniforme); in attesa avanza appena,
         // senza mai superare la fase successiva.
-        double speed = _finishing ? .045 : .012;
+        double speed = (_finishing ? .045 : .012) * _frames.Steps;
         if (_shown < _target) _shown = Math.Min(_target, _shown + speed);
-        else if (!_finishing && _shown < _target + .06) _shown += .0004;
+        else if (!_finishing && _shown < _target + .06) _shown += .0004 * _frames.Steps;
         if (_spinner && _finishing && _fadeStartMs < 0) _fadeStartMs = now;
         if (_finishing && _shown >= .999 && _fadeStartMs < 0) _fadeStartMs = now;
         if (_fadeStartMs >= 0 && now - _fadeStartMs > 220) { Hide(); return; }

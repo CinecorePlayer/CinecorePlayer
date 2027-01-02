@@ -28,7 +28,7 @@ namespace CinecoreMac;
 /// </summary>
 internal static class RenderAuto
 {
-    internal sealed record Choice(RenderPresets.Preset Preset, string Reason);
+    internal sealed record Choice(RenderPresets.Preset Preset, string Reason, double Cost = 0);
 
     // ---------------------------------------------------------------- qualita' della sorgente
 
@@ -97,7 +97,7 @@ internal static class RenderAuto
     {
         double srcW = c.Width > 0 ? c.Width : 3840, srcH = c.Height > 0 ? c.Height : 2160;
         double ratio = Math.Min(outW / srcW, outH / srcH);
-        double outMp = outW * outH / 1e6, srcMp = srcW * srcH / 1e6;
+        double srcMp = srcW * srcH / 1e6, outMp = srcMp * ratio * ratio; // solo l'area del film, senza bande nere
         double fps = c.Fps > 0 ? Math.Clamp(c.Fps / 24.0, 1, 2.6) : 1;
         var quality = Quality(probe);
         double basis = BasePerOutputMp * outMp;
@@ -110,12 +110,19 @@ internal static class RenderAuto
             double[] levelCost = { 0.30, 0.60, 0.90, 1.30 };
             string[] ids = { "madvr-low", "madvr-medium", "madvr-high", "madvr-ultra" };
             double pixels = 0.6 * (srcMp / 8.29) + 0.4 * (outMp / 4.08);
+            if (c.Hdr == true) pixels *= 1.2; // conversione dei toni prima della riduzione
             double capacity = budget / 500.0;
             int pick = 0;
             for (int i = levelCost.Length - 1; i >= 0; i--) if (levelCost[i] * pixels * fps <= capacity) { pick = i; break; }
+#if CINECORE_WINDOWS
+            // Riduzione UHD: SSIM 2D e SuperChromaRes insieme saturano la GPU anche
+            // su RTX 3080 quando il compositor deve aggiornare l'HUD ad alta frequenza.
+            // Solo il profilo automatico, senza toccare i preset espliciti.
+            if (srcW >= 3840 && ratio < .8 && VideoHostClient.DisplayHz >= 90) pick = Math.Min(pick, 2);
+#endif
             var level = RenderPresets.BuiltIn().First(p => p.Id == ids[pick]);
             detail = $"riduzione, costo {levelCost[pick] * pixels * fps * 500:0} su {budget:0}";
-            return new Choice(Clone(level, "auto-madvr", level.Name), detail);
+            return new Choice(Clone(level, "auto-madvr", level.Name), detail, levelCost[pick] * pixels * fps * 500);
         }
 
         var values = new Dictionary<string, string>
@@ -181,7 +188,7 @@ internal static class RenderAuto
         // Nome tradotto pezzo per pezzo (compare nel menu e nell'avviso a schermo).
         string name = upscale + (parts.Count > 0 ? " + " + string.Join(", ", parts.Select(L10n.T)) : "");
         detail = $"ingrandimento x{ratio:0.00}, sorgente {QualityLabel(quality)} ({EffectiveBitsPerPixel(probe):0.00} bpp), costo {cost:0} su {budget:0}";
-        return new Choice(new RenderPresets.Preset { Id = "auto-madvr", Name = name, Renderer = "madvr", Automatic = false, Values = values }, detail);
+        return new Choice(new RenderPresets.Preset { Id = "auto-madvr", Name = name, Renderer = "madvr", Automatic = false, Values = values }, detail, cost);
     }
 
     private static string QualityLabel(SourceQuality q) => q switch { SourceQuality.VeryPoor => "molto povera", SourceQuality.Poor => "povera", _ => "buona" };
@@ -208,6 +215,43 @@ internal static class RenderAuto
         return new Choice(Clone(preset, "auto-" + renderer, name), $"sorgente {QualityLabel(quality)}, carico stimato {load:0} su {budget:0}");
     }
 
+    // ---------------------------------------------------------------- quanto ha dimostrato di reggere
+
+    // Il budget parte da una stima sul modello della scheda. Se col livello scelto madVR perde fotogrammi, il limite
+    // scende subito per questa sessione; quando succede con due film diversi si ricorda (uno solo puo' essere un'altra app).
+    private static readonly Dictionary<bool, double> SessionLimit = new();
+    private static string LimitKey(bool lowPower) => lowPower ? "autoLimitLow" : "autoLimit";
+
+    private static double Limit(bool lowPower)
+    {
+        double limit = SessionLimit.GetValueOrDefault(lowPower, double.MaxValue);
+        var saved = SavedFailures(lowPower);
+        return saved.Count >= 2 ? Math.Min(limit, saved.Values.OrderBy(v => v).ElementAt(1)) : limit;
+    }
+
+    // "scheda|impronta=limite;impronta=limite": cambiata la scheda video si riparte.
+    private static Dictionary<string, double> SavedFailures(bool lowPower)
+    {
+        var parts = MacSettings.Get(LimitKey(lowPower), "").Split('|');
+        var saved = new Dictionary<string, double>();
+        if (parts.Length != 2 || parts[0] != MacHardware.Chip) return saved;
+        foreach (string entry in parts[1].Split(';', StringSplitOptions.RemoveEmptyEntries))
+            if (entry.Split('=') is [var film, var value] && double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double limit)) saved[film] = limit;
+        return saved;
+    }
+
+    public static void SetSessionLimit(bool lowPower, double limit) => SessionLimit[lowPower] = limit;
+
+    /// <summary>Il livello da <paramref name="cost"/> non ha retto con questo film (si salva solo un'impronta del nome).</summary>
+    public static void RememberFailure(bool lowPower, string film, double cost)
+    {
+        var saved = SavedFailures(lowPower);
+        string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(film)))[..10];
+        saved[key] = Math.Min(saved.GetValueOrDefault(key, double.MaxValue), cost * 0.97);
+        MacSettings.Set(LimitKey(lowPower), MacHardware.Chip + "|" + string.Join(";", saved.TakeLast(8)
+            .Select(s => s.Key + "=" + s.Value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture))));
+    }
+
     // ---------------------------------------------------------------- ingresso
 
     public static Choice? Choose(string renderer, RenderPresets.Context c, ProbeData? probe, double outWidth, double outHeight)
@@ -215,6 +259,7 @@ internal static class RenderAuto
         double outW = Math.Max(640, outWidth), outH = Math.Max(360, outHeight);
         int thermal = MacPower.ThermalState;
         double budget = Budget(c.LowPower, c.OnBattery, thermal);
+        if (renderer == "madvr") budget = Math.Min(budget, Limit(c.LowPower));
         string detail = "";
         var choice = renderer == "madvr" ? MadVr(c, probe, outW, outH, budget, out detail) : Light(renderer, c, probe, outW, outH, budget);
         if (choice == null) return null;

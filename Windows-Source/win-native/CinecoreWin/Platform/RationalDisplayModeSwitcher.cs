@@ -33,7 +33,9 @@ namespace CinecorePlayer2025.Utilities
         {
             if (!double.IsFinite(hz) || !double.IsFinite(fps) || hz <= 0 || fps <= 0) return false;
             double multiple = Math.Round(hz / fps);
-            return multiple >= 1 && Math.Abs(hz / multiple - fps) < .002;
+            // Allow driver clock rounding (119.989 Hz for 60 fps), well below the
+            // ~1000 ppm separating integer and 1000/1001 video rates.
+            return multiple >= 1 && Math.Abs(hz / multiple - fps) < Math.Max(.002, fps * .0001);
         }
 
         internal static IEnumerable<(uint Numerator, uint Denominator)> GetCandidates(double fps, double currentHz)

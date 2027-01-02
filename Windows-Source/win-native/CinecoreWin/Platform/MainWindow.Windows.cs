@@ -49,18 +49,21 @@ public sealed partial class MainWindow
     private long _insetSession = -1;
 
     /// <summary>Altezza della barra del titolo di Windows sopra il video (0 a schermo intero): il video si disegna sotto.</summary>
+    private int VideoInset()
+    {
+        IntPtr hwnd = WinNative.Handle(this);
+        if (hwnd == IntPtr.Zero || WindowState == WindowState.FullScreen) return 0;
+        return Math.Max(0, WinNative.ClientScreenRect(hwnd).Top - WinNative.VisibleRect(hwnd).Top);
+    }
+
+    private int _sentInsetHeight;
     private void SyncVideoInset()
     {
-        if (!_video.IsRunning || !_videoReady) return;
-        IntPtr hwnd = WinNative.Handle(this);
-        if (hwnd == IntPtr.Zero) return;
-        int inset = 0;
-        if (WindowState != WindowState.FullScreen)
-        {
-            var frame = WinNative.VisibleRect(hwnd);
-            var client = WinNative.ClientScreenRect(hwnd);
-            inset = Math.Max(0, client.Top - frame.Top);
-        }
+        if (!_video.IsRunning || !_videoReady || WindowState == WindowState.Minimized) return;
+        int inset = VideoInset();
+        // mpv usa un rapporto: anche un cambio della sola altezza modifica il margine.
+        int height = Engine == "mpv" && inset > 0 ? _lastRect.Height : 0;
+        if (height != _sentInsetHeight) { _sentInsetHeight = height; _sentInset = -1; }
         if (inset == _sentInset && _insetSession == _video.SessionId) return;
         _sentInset = inset; _insetSession = _video.SessionId;
         _video.Send("inset " + inset.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -159,6 +162,8 @@ public sealed partial class MainWindow
         }
         catch { }
         MacWindowChrome.FollowTheme(this);
+        // Testo con i bordi in scala di grigi come sul Mac: il ClearType metteva frange colorate che sembravano bassa risoluzione.
+        Avalonia.Media.RenderOptions.SetTextRenderingMode(this, Avalonia.Media.TextRenderingMode.Antialias);
         MacAudioDevices.Prewarm();
         if (Environment.GetEnvironmentVariable("CINECORE_QA_STALL") == "1") WatchFrames();
         if (Environment.GetEnvironmentVariable("CINECORE_QA_FPS") == "1")
@@ -178,6 +183,10 @@ public sealed partial class MainWindow
             Dispatcher.UIThread.Post(() => { if (!IsFullscreen) ToggleFullscreen(); });
             return IntPtr.Zero;
         }
+        if (msg == 0x0112 && ((long)wParam & 0xFFF0) == 0xF020 /* SC_MINIMIZE */ && MinimizeWithFilm(hwnd)) { handled = true; return IntPtr.Zero; }
+        if (msg == WM_SIZE) FilmWindowSized((long)wParam == 1 /* SIZE_MINIMIZED */);
+        if (_beforePip != null && msg is WM_WINDOWPOSCHANGED or 0x0232 /* WM_EXITSIZEMOVE */)
+            FollowPip();
         if (msg is WM_WINDOWPOSCHANGED or WM_SIZE or WM_ACTIVATE or WM_DISPLAYCHANGE && !_syncPosted)
         {
             _syncPosted = true;

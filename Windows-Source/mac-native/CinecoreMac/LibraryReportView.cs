@@ -119,8 +119,8 @@ internal sealed class LibraryReportView : Control
         double u = WizardSheet.Scale(page.Size), f = _f = 1.5 * u;
         double F(double v) => Math.Round(v * f);
         WizardSheet.DrawVeil(ctx, page, e);
-        var close = WizardSheet.Cancel(page.Size);
-        WizardSheet.DrawCancel(ctx, close, Hot(close), u, "Chiudi");
+        var close = WizardSheet.CloseX(page.Size);
+        WizardSheet.DrawCloseX(ctx, close, Hot(close), u);
         _hits.Add((close, "close", ""));
         double w = Math.Min(page.Width - 120 * u, 1240 * u);
         var area = new Rect(Math.Round((page.Width - w) / 2), Math.Round(page.Height * 0.12), w, Math.Round(page.Height * 0.82));

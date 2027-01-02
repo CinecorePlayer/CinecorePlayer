@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -40,7 +40,7 @@ internal sealed partial class ManualMixView : Control
     private static readonly Typeface UiSemibold = new(Inter, FontStyle.Normal, FontWeight.SemiBold);
     private static readonly Typeface UiBold = new(Inter, FontStyle.Normal, FontWeight.Bold);
 
-    public sealed record Prepared(TrackMixProfile? From, TrackMixProfile? To, (float[] Full, float[] Low) FromWave, (float[] Full, float[] Low) ToWave);
+    public sealed record Prepared(TrackMixProfile? From, TrackMixProfile? To, (float[] Full, float[] Low) FromWave, (float[] Full, float[] Low) ToWave, AutomixPlanner.MixPlan? Plan = null);
 
     /// <summary>Scelta salvata: null = la coppia torna all'automix.</summary>
     public event Action<string, string, ManualMix?>? Saved;
@@ -83,7 +83,6 @@ internal sealed partial class ManualMixView : Control
     private Rect _overview, _rowA, _rowB, _editor, _laneA, _laneB, _playMix, _playA, _playB, _close, _help, _header;
     private Rect _tempoB, _tempoTrack;
     private bool _helpOpen;
-    private readonly Rect[] _cardPrev = new Rect[4], _cardNext = new Rect[4], _cards = new Rect[4];
     private readonly List<(Rect Bounds, int Index)> _presetHits = new();
     private string _hover = "";
     private string? _drag;
@@ -95,12 +94,15 @@ internal sealed partial class ManualMixView : Control
     private static readonly (string Name, int Vol, int Eq, int Filter, int Fx)[] Presets =
     {
         ("Auto", -1, -1, -1, 0),
-        ("Dissolvenza", TransitionCurves.VolumeFade, TransitionCurves.EqBassMid, TransitionCurves.FilterNone, 0),
+        // [NOI, 2026-11-24] Composizione dei preset letta dall'editor di Spotify (stessi nomi, stessi stili).
+        ("Dissolvenza", TransitionCurves.VolumeCutInFadeOut, TransitionCurves.EqBassMid, TransitionCurves.FilterHighPassIn, 0),
         ("Ascendente", TransitionCurves.VolumeOverlap, TransitionCurves.EqBassEnd, TransitionCurves.FilterRise, 0),
-        ("Sfumatura", TransitionCurves.VolumeSlow, TransitionCurves.EqBassMid, TransitionCurves.FilterHighPass, 0),
+        ("Sfumatura", TransitionCurves.VolumeOverlap, TransitionCurves.EqThreeBand, TransitionCurves.FilterNone, 0),
         ("Onda", TransitionCurves.VolumeOverlap, TransitionCurves.EqBassMid, TransitionCurves.FilterLowPass, 0),
-        ("Fusione", TransitionCurves.VolumeOverlap, TransitionCurves.EqThreeBand, TransitionCurves.FilterNone, 0),
+        ("Fusione", TransitionCurves.VolumeFadeInFadeOut, TransitionCurves.EqBassMid, TransitionCurves.FilterHighPass, 0),
         ("Brusco", TransitionCurves.VolumeCut, TransitionCurves.EqNone, TransitionCurves.FilterNone, 0),
+        ("Incrocio", TransitionCurves.VolumeFadeInCutOut, TransitionCurves.EqBassEnd, TransitionCurves.FilterHighPassHalfOut, 0),
+        ("Calda", TransitionCurves.VolumeFade, TransitionCurves.EqBassMid, TransitionCurves.FilterNone, 0),
         ("Nessuna", TransitionCurves.VolumeNone, TransitionCurves.EqNone, TransitionCurves.FilterNone, 0),
         ("Costruzione", TransitionCurves.VolumeFade, TransitionCurves.EqBassMid, TransitionCurves.FilterNone, TransitionCurves.FxBuild),
         ("Loop roll", TransitionCurves.VolumeSlow, TransitionCurves.EqBassMid, TransitionCurves.FilterRise, TransitionCurves.FxRoll),
@@ -112,11 +114,50 @@ internal sealed partial class ManualMixView : Control
         ("Brake", TransitionCurves.VolumeSlow, TransitionCurves.EqNone, TransitionCurves.FilterNone, TransitionCurves.FxBrake),
         ("Spinback", TransitionCurves.VolumeSlow, TransitionCurves.EqNone, TransitionCurves.FilterNone, TransitionCurves.FxSpin),
     };
-    private const int FirstDjPreset = 8;
-    private static readonly string[] FxNames = { "Nessuno", "Eco in uscita", "Riverbero", "Loop di una battuta", "Loop roll", "Brake", "Spinback", "Gate", "Riser", "Costruzione" };
-    private static readonly string[] VolumeNames = { "Sovrapposizione", "Dissolvenza", "Lineare", "Lenta", "Taglio al centro", "Nessuna" };
-    private static readonly string[] EqNames = { "Nessuno", "Bassi a metà", "Bassi alla fine", "Tre bande" };
-    private static readonly string[] FilterNames = { "Nessuno", "Si apre e si chiude", "Passa alto", "Passa basso" };
+    // [NOI, 2026-11-24] Nomi per numero di stile (TransitionCurves), presi dall'editor di Spotify dove c'e' lo stesso stile.
+    private static readonly string[] FxNames =
+    {
+        "Nessuno", "Eco", "Riverbero", "Loop di una battuta", "Loop roll", "Brake", "Spinback", "Gate", "Riser", "Costruzione",
+        "Eco a metà, taglio alla fine", "Eco a metà, sfuma alla fine", "Eco a tre quarti, taglio", "Eco a tre quarti, sfuma",
+        "Ritardo a metà, taglio alla fine", "Riverbero al centro", "Riverbero, taglio alla fine", "Riverbero, sfuma alla fine",
+    };
+    private static readonly string[] VolumeNames =
+    {
+        "Sovrapposizione", "Dissolvenza incrociata", "Lineare", "Sfuma in entrata e in uscita", "Taglio centrale", "Nessuna",
+        "Taglio in entrata, sfuma in uscita", "Sfuma in entrata, taglio in uscita", "Veloce in entrata, lenta in uscita", "Sfuma in entrata, veloce in uscita",
+    };
+    private static readonly string[] EqNames =
+    {
+        "Nessuno", "Scambio dei bassi centrale", "Scambio dei bassi finale", "Dissolvenza a 3 bande", "Scambio dei bassi iniziale",
+        "Taglio dei bassi rapido", "Taglio dei bassi lungo", "Bassi in dissolvenza", "Bassi sfumati a metà",
+    };
+    private static readonly string[] FilterNames =
+    {
+        "Nessuno", "Entra passa basso, esce passa alto", "Passa alto in entrata e in uscita", "Passa basso in entrata e in uscita",
+        "Passa alto in uscita", "Passa basso in uscita", "Passa alto in entrata", "Passa basso in entrata", "Entra passa alto, esce passa basso",
+        "Passa alto a metà in uscita", "Rumore in uscita alla fine",
+    };
+
+    /// <summary>
+    /// [NOI, 2026-11-24] Palette della pagina, come i Testi: testo bianco sullo sfondo fatto dei colori delle due copertine,
+    /// in qualunque tema (prima seguiva il tema chiaro/scuro con un pannello pieno). Ha lo stesso nome di quella dell'app cosi'
+    /// tutto il mix la usa senza cambiare i disegni.
+    /// </summary>
+    private static class UiTheme
+    {
+        public static Color Text => Colors.White;
+        public static Color SubtleText => Color.FromArgb(205, 255, 255, 255);
+        public static Color Muted => Color.FromArgb(150, 255, 255, 255);
+        public static Color Panel => Color.FromRgb(22, 22, 26);
+        public static Color Card => Color.FromArgb(34, 255, 255, 255);
+        // [NOI, 2026-11-24] Niente blu (richiesta dell'utente): selezioni e comandi attivi in bianco pieno.
+        public static Color Accent => Colors.White;
+        public static bool IsLight => false;
+        public static Color OnPrimary => Colors.Black;
+        public static Color PrimaryFill(bool hover) => Color.FromArgb((byte)(hover ? 255 : 235), 255, 255, 255);
+        public static Color WithAlpha(Color c, double a) => global::CinecoreMac.UiTheme.WithAlpha(c, a);
+        public static Color Mix(Color a, Color b, double t) => global::CinecoreMac.UiTheme.Mix(a, b, t);
+    }
 
     private static Color Hi => UiTheme.Text;
     private static Color VolumeInk => Hi;
@@ -151,8 +192,27 @@ internal sealed partial class ManualMixView : Control
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var jobs = await Task.WhenAll(PrepareTrack(fromPath), PrepareTrack(toPath)).ConfigureAwait(false);
+        // Il piano dell'automix ascolta i due brani: qui in sottofondo (prima bloccava la schermata mentre si apriva).
+        // Con un passaggio gia' salvato non si aspetta: serve solo se si torna su "Auto".
+        var planning = PlanFor(fromPath, toPath, jobs[0].Profile, jobs[1].Profile);
+        var plan = ManualMixStore.Get(fromPath, toPath) != null ? null : await planning.ConfigureAwait(false);
         Console.Error.WriteLine($"[mix] preparato in {clock.ElapsedMilliseconds} ms");
-        return new Prepared(jobs[0].Profile, jobs[1].Profile, jobs[0].Wave, jobs[1].Wave);
+        return new Prepared(jobs[0].Profile, jobs[1].Profile, jobs[0].Wave, jobs[1].Wave, plan);
+    }
+
+    private static (string Key, Task<AutomixPlanner.MixPlan?> Job)? _planned; // l'ultima coppia: preparata in anticipo, riaperta
+
+    private static Task<AutomixPlanner.MixPlan?> PlanFor(string fromPath, string toPath, TrackMixProfile? from, TrackMixProfile? to)
+    {
+        if (from == null || to == null) return Task.FromResult<AutomixPlanner.MixPlan?>(null);
+        string key = fromPath + "\n" + toPath + "\n" + AutomixPreferences.From(CinecoreAudioSettings.Current);
+        lock (PreparedGate)
+        {
+            if (_planned is { } last && last.Key == key) return last.Job;
+            var job = Task.Run(() => ComputePlan(fromPath, toPath, from, to));
+            _planned = (key, job);
+            return job;
+        }
     }
 
     private static readonly object PreparedGate = new();
@@ -184,12 +244,18 @@ internal sealed partial class ManualMixView : Control
     public static void Prefetch(string path) { try { _ = PrepareTrack(path); } catch { } }
 
     private bool _loading;
+    private int _artPending, _artJob;      // copertine ancora da leggere
+    private bool _backdropPending, _shown; // _shown: la schermata e' comparsa, intera
+    private DateTime _readyAt, _shownAt;
+
+    /// <summary>Si mostra tutto insieme: analisi, onde, copertine e sfondo. Un'immagine che tarda non tiene fermi oltre 0,9 s.</summary>
+    private bool EverythingHere => !_loading && (_artPending <= 0 && !_backdropPending || (DateTime.UtcNow - _readyAt).TotalMilliseconds > 900);
 
     /// <summary>Arrivano analisi e onde dopo l'apertura.</summary>
     public void Ready(string fromPath, string toPath, Prepared prepared)
     {
         if (!IsVisible || fromPath != _fromPath || toPath != _toPath) return;
-        _loading = false;
+        _loading = false; _readyAt = DateTime.UtcNow;
         Apply(prepared);
         InvalidateVisual();
     }
@@ -199,22 +265,31 @@ internal sealed partial class ManualMixView : Control
     {
         _preview.Stop();
         _fromPath = fromPath; _toPath = toPath; _fromTitle = fromTitle; _toTitle = toTitle;
+        var existing = ManualMixStore.Get(fromPath, toPath);
+        _hasSaved = existing != null;
+        _savedDisabled = existing?.Disabled == true;
         _fromArtist = fromArtist; _toArtist = toArtist; _volume = volume; _pauseMain = pauseMain;
-        _fromCover?.Dispose(); _toCover?.Dispose();
-        _fromCover = LoadCover(fromCover); _toCover = LoadCover(toCover);
-        _tintA = CoverTint(fromCover); _tintB = CoverTint(toCover);
+        // Niente Dispose delle copertine vecchie (possono essere ancora nella scena in corso): le libera il GC.
+        _fromCover = _toCover = null; _tintA = _tintB = null;
+        _artJob++; _artPending = 0; _shown = false; _beatSpeed = null;
+        LoadCoversAsync(fromPath, toPath, fromCover, toCover);
+        _backdropHasColor = false; // coppia nuova: i colori della precedente non valgono
+        if (_backdropFor != (fromCover ?? "") + "\n" + (toCover ?? "")) _backdrop = null;
+        RequestBackdrop(fromCover, toCover);
         _cursorA = _cursorB = null; _drag = null; _hover = ""; _previewError = null;
         _heard = (null, null); _incomingSpeed = null; _outgoingSpeed = null;
         _phaseJob++;
         _vol = TransitionCurves.VolumeFade; _eq = TransitionCurves.EqBassMid; _filter = TransitionCurves.FilterNone; _fx = TransitionCurves.FxNone;
         _auto = false;
         _lanes.Clear(); _editLane = null; _lanePoint = false;
+        _loopBeats = 0; _openControl = -1; _autoPlan = null;
+        ResetHistory();
         _userChanged = false; _closePrompt = false; _tipShown = false;
         _helpOpen = !MixHelpStore.Seen;
-        _loading = prepared == null;
+        _loading = prepared == null; _readyAt = DateTime.UtcNow;
         if (prepared != null) Apply(prepared);
         else { _ready = false; _from = _to = null; _fromDuration = _toDuration = 0; _fromWave = _toWave = (Array.Empty<float>(), Array.Empty<float>()); }
-        _openedAt = DateTime.UtcNow;
+        _openedAt = DateTime.MaxValue; // parte dal primo fotogramma disegnato
         IsVisible = true;
         Focus();
         InvalidateVisual();
@@ -232,9 +307,34 @@ internal sealed partial class ManualMixView : Control
     public bool UpdateCovers(string fromPath, string toPath, string? fromCover, string? toCover)
     {
         if (!IsVisible || fromPath != _fromPath || toPath != _toPath) return true;
-        if (_fromCover == null && LoadCover(fromCover) is { } a) { _fromCover = a; _tintA = CoverTint(fromCover); InvalidateVisual(); }
-        if (_toCover == null && LoadCover(toCover) is { } b) { _toCover = b; _tintB = CoverTint(toCover); InvalidateVisual(); }
+        LoadCoversAsync(fromPath, toPath, _fromCover == null ? fromCover : null, _toCover == null ? toCover : null);
+        if (_fromCover != null || _toCover != null) RequestBackdrop(fromCover, toCover);
         return _fromCover != null && _toCover != null;
+    }
+
+    /// <summary>Copertine e loro tinta lette in sottofondo: una copertina da 7 MB teneva ferma l'apertura.</summary>
+    private void LoadCoversAsync(string fromPath, string toPath, string? fromCover, string? toCover)
+    {
+        void Load(string? cover, Action<Bitmap, Color?> set)
+        {
+            if (string.IsNullOrWhiteSpace(cover)) return;
+            int art = _artJob;
+            _artPending++;
+            _ = Task.Run(() =>
+            {
+                var image = LoadCover(cover);
+                var tint = image == null ? null : CoverTint(cover);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (art == _artJob) _artPending--;
+                    if (!IsVisible || fromPath != _fromPath || toPath != _toPath) return;
+                    if (image != null) set(image, tint);
+                    InvalidateVisual();
+                });
+            });
+        }
+        Load(fromCover, (image, tint) => { _fromCover = image; _tintA = tint; });
+        Load(toCover, (image, tint) => { _toCover = image; _tintB = tint; });
     }
 
     private static Bitmap? LoadCover(string? path)
@@ -254,13 +354,19 @@ internal sealed partial class ManualMixView : Control
         _fromDuration = _from?.Duration ?? 0; _toDuration = _to?.Duration ?? 0;
         double end = _from?.End ?? _fromDuration;
         var saved = ManualMixStore.Get(_fromPath, _toPath);
+        _hasSaved = saved != null; _savedDisabled = saved?.Disabled == true;
         if (saved != null)
         {
             _outAt = saved.OutAt; _inAt = saved.InAt; _fade = Math.Max(0.5, saved.Fade);
             if (saved.IncomingSpeed is double speed && double.IsFinite(speed)) _incomingSpeed = Math.Clamp(speed, TempoMin, TempoMax);
-            if (saved.OutgoingSpeed is double slow && double.IsFinite(slow)) _outgoingSpeed = Math.Clamp(slow, OutTempoMin, OutTempoMax);
+            // Il tempo del brano che esce non si regola piu' (24/11): un valore salvato prima si lascia cadere al salvataggio.
             LoadLanes(saved.HasStyle ? saved.Lanes : null);
-            if (saved.HasStyle) { _vol = saved.Volume; _eq = Math.Max(0, saved.Eq); _filter = Math.Max(0, saved.Filter); _fx = Math.Clamp(saved.Fx, 0, TransitionCurves.FxCount - 1); }
+            _loopBeats = saved.HasStyle && LoopChoices.Contains(saved.LoopBeats) ? saved.LoopBeats : 0;
+            if (saved.HasStyle)
+            {
+                _vol = Math.Clamp(saved.Volume, 0, TransitionCurves.VolumeCount - 1); _eq = Math.Clamp(saved.Eq, 0, TransitionCurves.EqCount - 1);
+                _filter = Math.Clamp(saved.Filter, 0, TransitionCurves.FilterCount - 1); _fx = Math.Clamp(saved.Fx, 0, TransitionCurves.FxCount - 1);
+            }
         }
         else
         {
@@ -269,12 +375,20 @@ internal sealed partial class ManualMixView : Control
             if (_from?.Tail is { Reliable: true } tail) _fade = Math.Max(4, Math.Round(_fade / (tail.Period * 4)) * tail.Period * 4);
             _inAt = _to?.LeadIn ?? 0;
             _outAt = Math.Max(0, end - _fade);
+            // [NOI, 2026-11-24] Auto = il passaggio che farebbe davvero l'automix (punti, durata, curve, loop), non una
+            // dissolvenza generica sugli ultimi secondi: quello che si vede e si ascolta qui e' quello che si sente poi.
+            _autoPlan = prepared.Plan;
+            if (_autoPlan is { Curves: not null } plan && plan.Fade > 0.3)
+            {
+                _outAt = Math.Max(0, plan.Start); _fade = Math.Clamp(plan.Fade, 0.5, MaxFade); _inAt = Math.Max(0, plan.S0);
+            }
         }
         _snap = _from?.Tail.Reliable == true && _to?.Head.Reliable == true;
         FitView();
         _fromWave = prepared.FromWave; _toWave = prepared.ToWave;
         _ready = _fromDuration > 0 && _toDuration > 0;
-        if (saved == null) RefinePhaseAsync();
+        // Il piano dell'automix e' gia' agganciato alle battute.
+        if (saved == null && _autoPlan?.Curves == null) RefinePhaseAsync();
     }
 
     private static (float[] Full, float[] Low) Normalise((float[] Full, float[] Low) w)
@@ -289,7 +403,7 @@ internal sealed partial class ManualMixView : Control
 
     private void FitView()
     {
-        _margin = Math.Clamp(Math.Max(6, _fade * 0.55), 6, 40);
+        _margin = Math.Clamp(_fade * .52, 2, 40);
         _viewOffset = 0;
     }
 
@@ -299,47 +413,34 @@ internal sealed partial class ManualMixView : Control
     {
         double w = Bounds.Width, h = Bounds.Height, pad = P(40);
         _close = new Rect(w - P(24) - P(36), P(20), P(36), P(36));
-        _header = new Rect(pad, P(22), w - pad * 2, P(62));
-        _overview = new Rect(pad, _header.Bottom + P(14), w - pad * 2, P(40));
-        _rowA = new Rect(pad, _overview.Bottom + P(20), w - pad * 2, P(46));
-        // Parte bassa, dall'alto: brano che entra, riga dei preset (due gruppi), i quattro selettori, i pulsanti a destra.
-        double groupH = P(18), tileH = P(52), cardsH = P(56), buttonsH = P(40);
-        double bottomBlock = P(8) + P(46) + P(22) + groupH + P(4) + tileH + P(18) + cardsH + P(24);
-        _editor = new Rect(pad, _rowA.Bottom + P(8), w - pad * 2, Math.Max(P(124), h - (_rowA.Bottom + P(8)) - bottomBlock));
+        _header = new Rect(pad, P(26), w - pad * 2, P(66));
+        _help = new Rect(_close.Left - P(8) - P(36), _close.Top, P(36), P(36));
+        LayoutHeader(_header);
+        // Sorgenti affiancate sopra le due corsie sincronizzate.
+        double gutter = P(58), deckW = (w - pad*2 - gutter)/2;
+        _rowA = new Rect(pad, _header.Bottom+P(20), deckW, P(70));
+        _rowB = new Rect(_rowA.Right+gutter, _rowA.Top, deckW, _rowA.Height);
+        _overview = new Rect(pad, _rowA.Bottom+P(16), w-pad*2, P(34));
+        _overA = new Rect(_rowA.Left, _overview.Top, _rowA.Width, _overview.Height);
+        _overB = new Rect(_rowB.Left, _overview.Top, _rowB.Width, _overview.Height);
+        double editorTop = _overview.Bottom+P(22);
+        _editor = new Rect(pad,editorTop,w-pad*2,Math.Max(P(124),h-editorTop-BottomHeight(w-pad*2)));
         double transportH = P(44), laneH = (_editor.Height - transportH) / 2;
         _laneA = new Rect(_editor.Left, _editor.Top, _editor.Width, laneH);
         _laneB = new Rect(_editor.Left, _laneA.Bottom + transportH, _editor.Width, laneH);
         _playMix = new Rect(_editor.Center.X - P(18), _laneA.Bottom + (transportH - P(36)) / 2, P(36), P(36));
-        _rowB = new Rect(pad, _editor.Bottom + P(8), w - pad * 2, P(46));
-        _playA = new Rect(_rowA.Right - P(30), _rowA.Top + (_rowA.Height - P(30)) / 2, P(30), P(30));
-        _playB = new Rect(_rowB.Right - P(30), _rowB.Top + (_rowB.Height - P(30)) / 2, P(30), P(30));
-        _tempoB = _tempoPrev = _tempoNext = default; // posizionati da DrawTrackRow
+        
+        _playA = new Rect(_rowA.TopLeft, new Size(_rowA.Height, _rowA.Height));
+        _playB = new Rect(_rowB.TopLeft, new Size(_rowB.Height, _rowB.Height));
+        _tempoB = _tempoPrev = _tempoNext = _tempoAPrev = _tempoANext = _tempoAValue = default;
         _tempoTrack = default;
         _help = new Rect(_close.Left - P(8) - P(36), _close.Top, P(36), P(36));
 
-        // Preset: una riga sola, "Transizioni" (8) e "Tecniche DJ" (9) separati da uno spazio, tutti della stessa misura.
-        _presetHits.Clear();
-        _groupsTop = _rowB.Bottom + P(22);
-        double tilesTop = _groupsTop + groupH + P(4), gap = P(6), groupGap = P(28);
-        int count = Presets.Length;
-        double tileW = (w - pad * 2 - groupGap - (count - 2) * gap) / count;
-        double x = pad;
-        for (int i = 0; i < count; i++)
-        {
-            if (i == FirstDjPreset) x += groupGap - gap;
-            _presetHits.Add((new Rect(x, tilesTop, tileW, tileH), i));
-            x += tileW + gap;
-        }
-        // I quattro selettori sulla stessa griglia, sotto.
-        double cardsTop = tilesTop + tileH + P(18);
-        double cardW = (w - pad * 2) / 4;
-        for (int i = 0; i < 4; i++) _cards[i] = new Rect(pad + i * cardW, cardsTop, cardW, cardsH);
-        _divider = cardsTop + cardsH + P(8);
+        LayoutBottom(pad, w - pad * 2, _editor.Bottom);
     }
 
-    private double _groupsTop, _divider;
     // Colonne a destra delle righe dei brani (uguali per i due): tonalita', BPM, posizione, tempo, ▶.
-    private double TempoColumn => P(170);
+    private double TempoColumn => 0; // il tempo dei brani lo decide il Beatmatching (vedi ManualMixView.Controls.cs)
     private double TimeColumn => P(110);
     private double BpmColumn => P(84);
     private double KeyColumn => P(84);
@@ -350,10 +451,10 @@ internal sealed partial class ManualMixView : Control
         {
             if (_vol == TransitionCurves.VolumeNone && !_auto) return 1;
             if (!_auto && _incomingSpeed is double speed) return speed;
-            if (!CinecoreAudioSettings.Current.AutomixTempoSync || _from?.Tail is not { Reliable: true } tail ||
-                _to?.Head is not { Reliable: true, Bpm: > 0 } head) return 1;
-            double ratio = tail.Bpm / head.Bpm;
-            return Math.Abs(ratio - 1) is >= .002 and <= .06 ? ratio : 1;
+            if (!CinecoreAudioSettings.Current.AutomixTempoSync) return 1;
+            // In Auto la velocita' del piano dell'automix (anche a meta' o doppio tempo).
+            if (_auto && _autoPlan is { } plan && double.IsFinite(plan.Ratio) && plan.Ratio > 0) return Math.Abs(plan.Ratio - 1) >= .002 ? plan.Ratio : 1;
+            return MatchRatio is double ratio && Math.Abs(ratio - 1) >= .002 ? ratio : 1;
         }
     }
     private double ViewStart => _viewOffset - _margin;
@@ -365,17 +466,60 @@ internal sealed partial class ManualMixView : Control
     // Il brano che esce, se rallentato, scorre piu' piano solo dopo il punto d'uscita.
     private double TrackTime(bool outgoing, double tau) => outgoing ? _outAt + (tau > 0 ? tau * OutSpeed : tau) : _inAt + tau * EffectiveSpeed;
     private double TimelineTime(bool outgoing, double seconds) => outgoing ? (seconds > _outAt ? (seconds - _outAt) / OutSpeed : seconds - _outAt) : (seconds - _inAt) / EffectiveSpeed;
-    private double OX(double seconds, double duration) => _overview.Left + seconds / Math.Max(1, duration) * _overview.Width;
+    private Rect _overA, _overB;
+    private static double OX(Rect strip, double seconds, double duration) => strip.Left + seconds / Math.Max(1, duration) * strip.Width;
     private bool MixingPreview => _preview.Playing && _preview.Mode == MixPreviewPlayer.Lane.None;
     private double PreviewFade => Math.Min(_vol == TransitionCurves.VolumeNone && !_auto ? .08 : _fade, Math.Max(.08, _fromDuration - _outAt));
+
+    private AutomixPlanner.MixPlan? _autoPlan;
+
+    /// <summary>Il piano dell'automix per questi due brani, come lo calcola il motore alla fine del brano.</summary>
+    private AutomixPlanner.MixPlan? AutoPlan()
+    {
+        if (_from == null || _to == null) return null;
+        return PlanFor(_fromPath, _toPath, _from, _to).GetAwaiter().GetResult(); // di solito gia' pronto
+    }
+
+    private static AutomixPlanner.MixPlan? ComputePlan(string fromPath, string toPath, TrackMixProfile from, TrackMixProfile to)
+    {
+        try
+        {
+            var settings = CinecoreAudioSettings.Current;
+            double endAt = settings.AutomixTrimSilence ? Math.Min(from.Duration, from.End) : from.Duration;
+            return AutomixPlanner.Plan(from, to, endAt, 0, AutomixPreferences.From(settings), fromPath, toPath);
+        }
+        catch (Exception ex) { Console.Error.WriteLine("[mix] piano automatico: " + ex.Message); return null; }
+    }
+
+    /// <summary>Cosa fa il passaggio scelto dall'automix, a parole (sotto il titolo "Auto").</summary>
+    private string AutoKindText => _autoPlan?.Curves?.Name switch
+    {
+        null => "",
+        "loop-out" => "loop sul brano che esce",
+        "loop-in" => "loop sull'inizio del brano che entra",
+        "soft-overlap" => "sovrapposizione breve e morbida",
+        "crossfade" or "fade" => "dissolvenza",
+        "echo-out" => "eco in uscita",
+        "wash-out" => "riverbero in uscita",
+        "melt" => "fusione con filtro",
+        "build" => "costruzione",
+        "roll-drop" => "loop roll e drop",
+        "brake" => "frenata",
+        "spinback" => "spinback",
+        "gate-out" => "gate in uscita",
+        "filter-riser" => "filtro che sale",
+        string n when n.Contains("loop", StringComparison.Ordinal) => "con loop",
+        _ => "mix a tempo",
+    };
 
     private TransitionCurves Curves => _auto || _vol < 0 || _vol == TransitionCurves.VolumeNone || _lanes.Count == 0 ? BaseCurves
         : BaseCurves.WithLanes(LanesForSave(), _from?.Tail is { Reliable: true } la ? la.Period : 0.5, _to?.Head is { Reliable: true } lb ? lb.Period : 0.5);
     /// <summary>Le curve dei selettori, senza le corsie disegnate a mano.</summary>
-    private TransitionCurves BaseCurves => _auto || _vol < 0 ? TransitionCurves.Compose(TransitionCurves.VolumeFade, TransitionCurves.EqBassMid, 0, Bars)
+    private TransitionCurves BaseCurves => _auto || _vol < 0 ? (_auto && _autoPlan?.Curves is { } planned ? planned : TransitionCurves.Compose(TransitionCurves.VolumeFade, TransitionCurves.EqBassMid, 0, Bars))
         : TransitionCurves.Compose(_vol == TransitionCurves.VolumeNone ? TransitionCurves.VolumeCut : _vol, _eq, _filter, Bars)
             .ApplyFx(_vol == TransitionCurves.VolumeNone ? 0 : _fx, Bars, _from?.Tail is { Reliable: true } beat ? beat.Period : 0.5,
-                _to?.Head is { Reliable: true } head ? head.Period : _from?.Tail is { Reliable: true } b2 ? b2.Period : 0.5);
+                _to?.Head is { Reliable: true } head ? head.Period : _from?.Tail is { Reliable: true } b2 ? b2.Period : 0.5)
+            .WithLoop(_vol == TransitionCurves.VolumeNone ? 0 : _loopBeats, _from?.Tail is { Reliable: true } lp ? lp.Period : 0.5);
     private int Bars => _from?.Tail is { Reliable: true } t && t.Period > 0 ? Math.Clamp((int)Math.Round(_fade / (t.Period * 4)), 1, 64) : 8;
 
     // ------------------------------------------------------------------ colori
@@ -383,18 +527,19 @@ internal sealed partial class ManualMixView : Control
     private Color? _tintA, _tintB;
     // Le due onde sempre di colori diversi: la tinta della copertina se e' abbastanza colorata, se no azzurro (esce) e
     // ambra (entra); se le due tinte sono vicine, quella che entra prende l'altro colore.
-    private static readonly Color WaveOut = Color.FromRgb(96, 186, 255), WaveIn = Color.FromRgb(255, 170, 72);
+    private static readonly Color WaveOut = Color.FromRgb(236, 238, 242), WaveIn = Color.FromRgb(255, 170, 72);
     private static bool Vivid(Color? c) => c is { } v && Hsl(v).S > .28 && Hsl(v).L is > .25 and < .85;
     private static double HueGap(Color a, Color b) { double d = Math.Abs(Hsl(a).H - Hsl(b).H); return Math.Min(d, 360 - d); }
     private Color RawA => Vivid(_tintA) ? _tintA!.Value : WaveOut;
-    private Color TintA => ForTheme(RawA);
+    private Color TintA => Pastel(RawA);
+    private static Color Pastel(Color c) => UiTheme.Mix(c, Colors.White, .38);
     private Color TintB
     {
         get
         {
             Color a = RawA, b = Vivid(_tintB) ? _tintB!.Value : WaveIn;
             if (HueGap(a, b) < 50) b = HueGap(a, WaveIn) < 50 ? WaveOut : WaveIn;
-            return ForTheme(b);
+            return Pastel(b);
         }
     }
     private static Color ForTheme(Color c) => UiTheme.IsLight && Lightness(c) > .45 ? UiTheme.Mix(c, Colors.Black, .22) : c;
@@ -465,27 +610,30 @@ internal sealed partial class ManualMixView : Control
 
     public override void Render(DrawingContext ctx)
     {
+        if (!IsVisible) return;
         LayoutZones();
         var page = new Rect(Bounds.Size);
+        if (_openedAt == DateTime.MaxValue) _openedAt = DateTime.UtcNow;
         double t = Math.Clamp((DateTime.UtcNow - _openedAt).TotalMilliseconds / 260, 0, 1), e = 1 - Math.Pow(1 - t, 3);
-        if (t < 1) Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
+        // Agganciata allo schermo: a priorita' bassa i fotogrammi arrivavano a strappi.
+        if (t < 1) { if (TopLevel.GetTopLevel(this) is { } top) top.RequestAnimationFrame(_ => InvalidateVisual()); else Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background); }
+        _entry = e;
+        if (t < 1 || _barTold != (_backdrop, e)) { _barTold = (_backdrop, e); Dispatcher.UIThread.Post(() => BackdropChanged?.Invoke()); }
         using var fadeIn = ctx.PushOpacity(e);
+        ctx.FillRectangle(B(Sheet), page);
+        if (!_shown)
+        {
+            if (!EverythingHere) { DrawWaiting(ctx, page); return; }
+            _shown = true; _shownAt = DateTime.UtcNow;
+        }
+        double arrive = Math.Clamp((DateTime.UtcNow - _shownAt).TotalMilliseconds / 240, 0, 1);
+        if (arrive < 1) TopLevel.GetTopLevel(this)?.RequestAnimationFrame(_ => InvalidateVisual());
+        using var together = ctx.PushOpacity(1 - Math.Pow(1 - arrive, 3));
         DrawAmbient(ctx, page);
         double k = K;
         double eyebrow = 11.5 * k, label = 15 * k, small = 12.5 * k, value = 16 * k, tile = 12.5 * k;
 
-        // Intestazione: i due titoli con una freccia in mezzo.
-        {
-            double titleSize = 24 * k;
-            string arrow = "  →  ";
-            double wa = Measure(_fromTitle, titleSize, DisplaySemibold), wb = Measure(_toTitle, titleSize, DisplaySemibold), wr = Measure(arrow, titleSize, DisplaySemibold);
-            double maxSide = (_header.Width - P(140) - wr) / 2;
-            wa = Math.Min(wa, maxSide); wb = Math.Min(wb, maxSide);
-            double x = _header.Left + (_header.Width - wa - wr - wb) / 2, y = _header.Top + P(12), hh = P(38);
-            TextIn(ctx, _fromTitle, titleSize, DisplaySemibold, UiTheme.Text, new Rect(x, y, wa + 2, hh));
-            TextIn(ctx, arrow, titleSize, DisplaySemibold, UiTheme.Muted, new Rect(x + wa, y, wr + 2, hh));
-            TextIn(ctx, _toTitle, titleSize, DisplaySemibold, UiTheme.Text, new Rect(x + wa + wr, y, wb + 2, hh));
-        }
+        DrawHeader(ctx);
         DrawClose(ctx, _close, _hover == "close");
         TextIn(ctx, "?", 19 * k, DisplaySemibold, A(UiTheme.Text, _hover == "help" || _helpOpen ? 255 : 160), _help, TextAlignment.Center);
 
@@ -496,56 +644,49 @@ internal sealed partial class ManualMixView : Control
         DrawTrackRow(ctx, _rowB, _playB, _toCover, _toTitle, _toArtist, _to, tail: false,
             playing: _preview.Playing && _preview.Mode == MixPreviewPlayer.Lane.To, hot: _hover == "playB", label, small, value);
 
-        // Preset: una riga, due gruppi con il nome sopra (stessa colonna sinistra delle tessere).
-        int active = ActivePreset();
-        if (_presetHits.Count > 0)
-        {
-            var first = _presetHits[0].Bounds; var dj = _presetHits.First(p => p.Index == FirstDjPreset).Bounds;
-            var lastT = _presetHits.First(p => p.Index == FirstDjPreset - 1).Bounds; var lastD = _presetHits[^1].Bounds;
-            TextIn(ctx, "Transizioni", eyebrow, UiSemibold, UiTheme.Muted, new Rect(first.Left, _groupsTop, lastT.Right - first.Left, P(18)));
-            TextIn(ctx, "Tecniche DJ", eyebrow, UiSemibold, UiTheme.Muted, new Rect(dj.Left, _groupsTop, lastD.Right - dj.Left, P(18)));
-            var line = new Pen(B(A(UiTheme.Text, UiTheme.IsLight ? 22 : 26)), 1);
-            double sep = (lastT.Right + dj.Left) / 2;
-            ctx.DrawLine(line, new Point(sep, first.Top + P(4)), new Point(sep, first.Bottom - P(4)));
-        }
-        foreach (var (r, i) in _presetHits)
-        {
-            bool sel = i == active, hot = _hover == "preset" + i;
-            double inset = Math.Min(P(15), r.Width * .22);
-            var curveRect = new Rect(r.Left + inset, r.Top + P(3), r.Width - inset * 2, r.Height - P(22));
-            DrawPresetCurve(ctx, curveRect, i, sel ? Hi : hot ? A(Hi, 200) : A(UiTheme.Text, UiTheme.IsLight ? 100 : 80), sel);
-            Color ink = sel ? Hi : hot ? UiTheme.Text : UiTheme.SubtleText;
-            TextIn(ctx, Presets[i].Name, tile, sel ? UiBold : UiRegular, ink, new Rect(r.Left - P(2), r.Bottom - P(19), r.Width + P(4), P(19)), TextAlignment.Center);
-        }
-
-        // I quattro selettori: nome piccolo sopra, valore sotto con le frecce ai lati.
-        string[] names = { "Volume", "EQ", "Filtro", "Effetto" };
-        string[] values =
-        {
-            _auto ? "Auto" : VolumeNames[Math.Clamp(_vol, 0, 5)],
-            _auto ? "Auto" : EqNames[Math.Clamp(_eq, 0, 3)],
-            _auto ? "Auto" : FilterNames[Math.Clamp(_filter, 0, 3)],
-            _auto ? "Auto" : FxNames[Math.Clamp(_fx, 0, TransitionCurves.FxCount - 1)],
-        };
-        for (int i = 0; i < 4; i++)
-        {
-            var r = _cards[i];
-            bool disabled = _vol == TransitionCurves.VolumeNone && i > 0 && !_auto;
-            TextIn(ctx, names[i], eyebrow, UiSemibold, UiTheme.Muted, new Rect(r.Left, r.Top + P(2), r.Width, P(18)), TextAlignment.Center);
-            double tw = Math.Min(r.Width - P(80), Measure(values[i], value, UiBold));
-            double cx = r.Left + r.Width / 2, ay = r.Top + P(22);
-            _cardPrev[i] = new Rect(cx - tw / 2 - P(10) - P(28), ay, P(28), P(34));
-            _cardNext[i] = new Rect(cx + tw / 2 + P(10), ay, P(28), P(34));
-            TextIn(ctx, values[i], value, UiBold, disabled ? UiTheme.Muted : _hover == "card" + i ? Hi : A(UiTheme.Text, 215), new Rect(cx - tw / 2 - 2, ay, tw + 4, P(34)), TextAlignment.Center);
-            DrawChevron(ctx, _cardPrev[i], left: true, _hover == "prev" + i ? Hi : UiTheme.SubtleText);
-            DrawChevron(ctx, _cardNext[i], left: false, _hover == "next" + i ? Hi : UiTheme.SubtleText);
-        }
+        DrawBottom(ctx, small);
 
         if (_previewError != null)
             TextIn(ctx, "Anteprima non disponibile: " + _previewError, small, UiRegular, UiTheme.Muted, new Rect(_editor.Left, _playMix.Bottom + P(4), _editor.Width, P(20)), TextAlignment.Center);
         if (_helpOpen) DrawHelp(ctx);
         else if (_closePrompt) DrawClosePrompt(ctx);
-        else if (_tipShown && TipFor(_hover) is { } tip) DrawTip(ctx, tip);
+        // [NOI, 2026-11-24] Niente riquadri di spiegazione al passaggio del puntatore (richiesta dell'utente: "non li usiamo
+        // in sto player"). Le spiegazioni stanno nell'aiuto (?).
+    }
+
+    private double _entry;
+    private (object?, double) _barTold;
+    /// <summary>Lo sfondo continua dietro la barra della musica (disegnata dalla libreria): qui si dice quando cambia.</summary>
+    public event Action? BackdropChanged;
+
+    /// <summary>Lo sfondo dell'editor dietro la barra: prima li' restava una striscia nera.</summary>
+    public void PaintBehindBar(DrawingContext ctx, Rect full)
+    {
+        using var entry = ctx.PushOpacity(_entry);
+        ctx.FillRectangle(B(Sheet), full);
+        if (!_shown) return;
+        double arrive = Math.Clamp((DateTime.UtcNow - _shownAt).TotalMilliseconds / 240, 0, 1);
+        using var together = ctx.PushOpacity(1 - Math.Pow(1 - arrive, 3));
+        PaintAmbient(ctx, full);
+    }
+
+    /// <summary>Finche' manca qualcosa: fondo pieno, la X e una riga sola al centro.</summary>
+    private void DrawWaiting(DrawingContext ctx, Rect page)
+    {
+        DrawClose(ctx, _close, _hover == "close");
+        double ms = (DateTime.UtcNow - _openedAt).TotalMilliseconds;
+        // Un'attesa breve non mostra nessuna scritta.
+        double show = Math.Clamp((ms - 350) / 250, 0, 1);
+        if (show > 0)
+        {
+            using var fade = ctx.PushOpacity(show);
+            double w = P(150), h = Math.Max(2, P(3)), x = (page.Width - w) / 2, y = page.Height / 2 + P(16);
+            TextIn(ctx, "Preparo i due brani", 15 * K, DisplayRegular, A(UiTheme.Text, 190), new Rect(0, page.Height / 2 - P(22), page.Width, P(24)), TextAlignment.Center);
+            ctx.DrawRectangle(B(A(UiTheme.Text, 30)), null, new Rect(x, y, w, h), h / 2, h / 2);
+            double at = (Math.Sin(ms / 520) + 1) / 2, run = w * .34;
+            ctx.DrawRectangle(B(A(UiTheme.Text, 210)), null, new Rect(x + (w - run) * at, y, run, h), h / 2, h / 2);
+        }
+        TopLevel.GetTopLevel(this)?.RequestAnimationFrame(_ => InvalidateVisual());
     }
 
     // ------------------------------------------------------------------ chiusura con domanda (come le Foto)
@@ -560,14 +701,8 @@ internal sealed partial class ManualMixView : Control
     private void DrawClosePrompt(DrawingContext ctx)
     {
         var page = new Rect(Bounds.Size);
-        var vignette = new RadialGradientBrush
-        {
-            Center = new RelativePoint(.5, .5, RelativeUnit.Relative), GradientOrigin = new RelativePoint(.5, .5, RelativeUnit.Relative),
-            RadiusX = new RelativeScalar(.75, RelativeUnit.Relative), RadiusY = new RelativeScalar(.75, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(Color.FromArgb(215, 0, 0, 0), 0), new GradientStop(Color.FromArgb(160, 0, 0, 0), 1) },
-        };
-        ctx.FillRectangle(vignette, page);
         double k = K, cx = page.Width / 2, cy = page.Height / 2;
+        MenuShade.Draw(ctx, page);
         var white = Colors.White;
         TextIn(ctx, "Salvare il passaggio?", 22 * k, DisplaySemibold, white, new Rect(0, cy - P(74), page.Width, P(32)), TextAlignment.Center);
         TextIn(ctx, "La prossima volta questi due brani si uniranno così.", 13.5 * k, UiRegular, Color.FromArgb(185, 255, 255, 255), new Rect(0, cy - P(36), page.Width, P(22)), TextAlignment.Center);
@@ -592,21 +727,19 @@ internal sealed partial class ManualMixView : Control
             var pr = Presets[pi];
             if (pi == 0) return "Auto: il passaggio lo sceglie il player, come nell'automix";
             if (pr.Vol == TransitionCurves.VolumeNone) return "Nessuna: il brano nuovo parte quando finisce l'altro, senza incrocio";
-            return $"{pr.Name}: volume {VolumeNames[Math.Clamp(pr.Vol, 0, 5)].ToLowerInvariant()}, EQ {EqNames[Math.Clamp(pr.Eq, 0, 3)].ToLowerInvariant()}, filtro {FilterNames[Math.Clamp(pr.Filter, 0, 3)].ToLowerInvariant()}"
-                + (pr.Fx > 0 ? $", effetto {FxNames[Math.Clamp(pr.Fx, 0, FxNames.Length - 1)].ToLowerInvariant()}" : "");
+            // [NOI, 2026-11-24] Pezzi separati dal punto in mezzo: L10n traduce ognuno (prima la frase composta restava in
+            // italiano, e i limiti 0-5 / 0-3 tagliavano gli stili nuovi).
+            var parts = new List<string> { pr.Name, VolumeNames[Math.Clamp(pr.Vol, 0, VolumeNames.Length - 1)] };
+            if (pr.Eq > 0) parts.Add(EqNames[Math.Clamp(pr.Eq, 0, EqNames.Length - 1)]);
+            if (pr.Filter > 0) parts.Add(FilterNames[Math.Clamp(pr.Filter, 0, FilterNames.Length - 1)]);
+            if (pr.Fx > 0) parts.Add(FxNames[Math.Clamp(pr.Fx, 0, FxNames.Length - 1)]);
+            return string.Join(" · ", parts);
         }
-        bool isCard = hover.Length == 5 && hover[4] is >= '0' and <= '3' && (hover.StartsWith("card", StringComparison.Ordinal) || hover.StartsWith("prev", StringComparison.Ordinal) || hover.StartsWith("next", StringComparison.Ordinal));
-        if (isCard)
-            return hover[4] switch
-            {
-                '0' => "Volume: come si incrociano i due brani. Clic o frecce per cambiare",
-                '1' => "EQ: quando i bassi passano da un brano all'altro, per non sovrapporli",
-                '2' => "Filtro: apre o chiude le frequenze durante il passaggio",
-                _ => "Effetto da DJ sul brano che esce (eco, loop, brake…)",
-            };
+        if (ControlTip(hover) is { } controlTip) return controlTip;
         return hover switch
         {
             "close" => "Chiudi. Se hai cambiato qualcosa ti chiede se salvare",
+            "remove" => _savedDisabled ? "Riattiva il mix salvato per questo passaggio" : "Spegne il mix salvato: il passaggio torna a quello delle impostazioni. Si riattiva da qui o dal menu della musica",
             "help" => "Come si fa un mix",
             "playA" => "Ascolta da solo il brano che esce",
             "playB" => "Ascolta da solo il brano che entra",
@@ -656,8 +789,80 @@ internal sealed partial class ManualMixView : Control
     }
 
     // Sfondo: la tinta della scheda con due aloni morbidi (copertina di A in alto a sinistra, di B in basso a destra).
-    private void DrawAmbient(DrawingContext ctx, Rect page)
+    // Sfondo come la pagina dei testi (LibraryView.BuildMusicBackground): i colori della copertina del brano che esce in
+    // alto e di quella che entra in basso, sfocati, con la luce portata dove il bianco si legge.
+    private Avalonia.Media.Imaging.WriteableBitmap? _backdrop;
+    private string _backdropFor = "";
+    private int _backdropJob;
+    private bool _backdropHasColor;
+
+    private void RequestBackdrop(string? fromCover, string? toCover)
     {
+        string key = (fromCover ?? "") + "\n" + (toCover ?? "");
+        if (key == _backdropFor && _backdrop != null) { _backdropPending = false; return; }
+        _backdropFor = key;
+        _backdropPending = true;
+        int job = ++_backdropJob;
+        double aspect = Bounds.Width > 0 && Bounds.Height > 0 ? Bounds.Width / Bounds.Height : 16 / 9.0;
+        _ = Task.Run(async () =>
+        {
+            const int side = 48;
+            async Task<float[]?> Seed(string? art)
+            {
+                try
+                {
+                    string? file = art == null ? null : art.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? await NetworkStore.CachedArtAsync(art) : art;
+                    return file != null && File.Exists(file) ? LibraryView.ReadSeed(file, side) : null;
+                }
+                catch { return null; }
+            }
+            float[]? a = await Seed(fromCover), b = await Seed(toCover), seed = a ?? b;
+            // Senza copertine leggibili non si sostituisce uno sfondo coi colori con uno spento.
+            if (seed == null && _backdropHasColor) { Dispatcher.UIThread.Post(() => { if (job == _backdropJob) { _backdropPending = false; InvalidateVisual(); } }); return; }
+            if (a != null && b != null)
+            {
+                // Dall'alto in basso: A, poi una sfumatura ampia a meta', poi B.
+                seed = new float[a.Length];
+                for (int y = 0; y < side; y++)
+                {
+                    double t = Math.Clamp((y / (double)(side - 1) - .3) / .4, 0, 1);
+                    float mix = (float)(t * t * (3 - 2 * t));
+                    for (int i = y * side * 3; i < (y + 1) * side * 3; i++) seed[i] = a[i] + (b[i] - a[i]) * mix;
+                }
+            }
+            var built = LibraryView.BuildMusicBackground(seed, side, aspect);
+            Dispatcher.UIThread.Post(() =>
+            {
+                // [NOI, 2026-11-25] Niente Dispose qui: l'immagine vecchia puo' essere ancora nella scena che il
+                // compositore sta disegnando, e liberata usciva nera finche' qualcosa non ridisegnava la pagina ("a un
+                // certo punto lo sfondo diventa nero"). La libera il GC.
+                if (job != _backdropJob) return;
+                _backdropPending = false;
+                _backdrop = built;
+                _backdropHasColor = seed != null;
+                InvalidateVisual();
+            });
+        });
+    }
+
+    // Lo sfondo e' grande come tutta la finestra, barra della musica compresa: le due meta' combaciano.
+    private void DrawAmbient(DrawingContext ctx, Rect page) => PaintAmbient(ctx, page.WithHeight(page.Height + Margin.Bottom));
+
+    private void PaintAmbient(DrawingContext ctx, Rect page)
+    {
+        if (_backdrop is { } backdrop)
+        {
+            ctx.FillRectangle(B(Sheet), page); // sotto, la tinta della scheda: mai nero se l'immagine manca un fotogramma
+            using (ctx.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.HighQuality }))
+                ctx.DrawImage(backdrop, new Rect(backdrop.Size), page);
+            // Appena piu' scuro in basso, dove stanno i comandi (come la vignettatura dei testi sotto la barra).
+            ctx.FillRectangle(new LinearGradientBrush
+            {
+                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+                GradientStops = { new GradientStop(Color.FromArgb(0, 0, 0, 0), 0), new GradientStop(Color.FromArgb(80, 0, 0, 0), 1) },
+            }, new Rect(0, page.Height * .55, page.Width, page.Height * .45));
+            return;
+        }
         ctx.FillRectangle(B(Sheet), page);
         double strength = UiTheme.IsLight ? .10 : .17;
         void Glow(Color tint, double fx, double fy)
@@ -696,8 +901,8 @@ internal sealed partial class ManualMixView : Control
         {
             ("Sposta i brani", "Trascina la forma d'onda in alto (il brano che finisce) o quella in basso (il brano che entra) per scegliere dove si incontrano. Le battute si agganciano da sole."),
             ("Allunga o accorcia", "Tira i due bordi del riquadro chiaro: è la durata del passaggio, in battute. La rotellina o il trackpad avvicinano o allontanano la vista."),
-            ("Scegli lo stile", "Le curve sotto sono le transizioni pronte e le tecniche da DJ. Volume, EQ, Filtro ed Effetto le regolano una per una."),
-            ("Ascolta e salva", "Il tasto al centro (o Spazio) fa ascoltare il passaggio; quelli a destra dei brani li fanno ascoltare da soli. Con la X (o Esc) scegli se salvarlo: la prossima volta i due brani si uniranno così. Fermati col puntatore su un comando per la spiegazione."),
+            ("Scegli lo stile", "In alto scegli lo stile del passaggio (quelli pronti e le tecniche da DJ) e la durata; in fondo Volume, EQ, Filtra, Effetti e Looping lo regolano voce per voce. Ogni voce ha la sua linea colorata sulle onde: trascinala per ritoccarla, il tasto destro toglie un punto."),
+            ("Ascolta e salva", "Il tasto al centro (o Spazio) fa ascoltare il passaggio; quelli a destra dei brani li fanno ascoltare da soli. Con la X (o Esc) scegli se salvarlo: la prossima volta i due brani si uniranno così."),
         };
         double w = Math.Min(Bounds.Width - P(160), P(980)), x = (Bounds.Width - w) / 2;
         double colW = (w - P(60)) / 2, rowH = P(150), top = (Bounds.Height - (P(70) + rowH * 2)) / 2;
@@ -739,33 +944,6 @@ internal sealed partial class ManualMixView : Control
         return g;
     }
 
-    private static readonly Dictionary<int, (double[] Out, double[] In)> PresetCurveCache = new();
-    private void DrawPresetCurve(DrawingContext ctx, Rect r, int index, Color ink, bool selected)
-    {
-        if (r.Width < 4 || r.Height < 4) return;
-        if (!PresetCurveCache.TryGetValue(index, out var c))
-        {
-            const int n = 48;
-            var p = Presets[index];
-            TransitionCurves curves = p.Vol < 0
-                ? TransitionCurves.Compose(TransitionCurves.VolumeFade, TransitionCurves.EqBassMid, 0, 8)
-                : TransitionCurves.Compose(p.Vol == TransitionCurves.VolumeNone ? TransitionCurves.VolumeCut : p.Vol, p.Eq, p.Filter, 8).ApplyFx(p.Fx, 8, .5, .5);
-            var o = new double[n + 1]; var iN = new double[n + 1];
-            for (int i = 0; i <= n; i++)
-            {
-                double t = i / (double)n;
-                double vo = curves.Out.Volume.ValueAt(t), vi = curves.In.Volume.ValueAt(t);
-                o[i] = double.IsFinite(vo) ? Math.Clamp(vo, 0, 1) : 0; iN[i] = double.IsFinite(vi) ? Math.Clamp(vi, 0, 1) : 0;
-            }
-            if (p.Vol == TransitionCurves.VolumeNone) for (int i = 0; i <= n; i++) { o[i] = i <= n / 2 ? 1 : 0; iN[i] = i <= n / 2 ? 0 : 1; }
-            c = (o, iN); PresetCurveCache[index] = c;
-        }
-        List<Point> Pts(double[] v) => v.Select((y, i) => new Point(r.Left + r.Width * i / (v.Length - 1), r.Bottom - y * r.Height)).ToList();
-        double alpha = selected ? 255 : ink.A;
-        ctx.DrawGeometry(null, new Pen(B(A(ink, Math.Max(50, alpha * 3 / 5))), Math.Max(1.3, (selected ? 2 : 1.6) * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), Polyline(Pts(c.In)));
-        ctx.DrawGeometry(null, new Pen(B(A(ink, alpha)), Math.Max(1.5, (selected ? 2.4 : 1.8) * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), Polyline(Pts(c.Out)));
-    }
-
     private void DrawButton(DrawingContext ctx, Rect r, string text, bool primary, bool hot, double size)
     {
         if (primary) ctx.DrawRectangle(B(UiTheme.PrimaryFill(hot)), null, r, r.Height / 2, r.Height / 2);
@@ -775,22 +953,18 @@ internal sealed partial class ManualMixView : Control
     private void DrawOverview(DrawingContext ctx)
     {
         if (!_ready) return;
-        using var clip = ctx.PushClip(new RoundedRect(_overview, P(8)));
-        double half = _overview.Height / 2;
-        var top = new Rect(_overview.Left, _overview.Top + 2, _overview.Width, half - 3);
-        var bottom = new Rect(_overview.Left, _overview.Top + half + 1, _overview.Width, half - 3);
-        DrawWave(ctx, top, _fromWave, t => OX(t, _fromDuration), _fromDuration, double.MinValue, double.MaxValue, center: false, TintA, flip: true);
-        DrawWave(ctx, bottom, _toWave, t => OX(t, _toDuration), _toDuration, double.MinValue, double.MaxValue, center: false, TintB, flip: false);
+        DrawStrip(ctx, _overA, _fromWave, TintA);
+        DrawStrip(ctx, _overB, _toWave, TintB);
         void Window(Rect row, bool outgoing, double duration, double cue, double? position)
         {
-            using var rowClip = ctx.PushClip(row);
-            double start = OX(TrackTime(outgoing, ViewStart), duration), end = OX(TrackTime(outgoing, ViewStart + ViewSpan), duration);
-            ctx.FillRectangle(B(A(Hi, UiTheme.IsLight ? 34 : 40)), new Rect(start, row.Top, end - start, row.Height));
-            double x = OX(position ?? cue, duration);
+            // Il tratto che si vede nell'editor, e dove parte il passaggio.
+            double start = Math.Clamp(OX(row, TrackTime(outgoing, ViewStart), duration), row.Left, row.Right), end = Math.Clamp(OX(row, TrackTime(outgoing, ViewStart + ViewSpan), duration), row.Left, row.Right);
+            if (end > start) ctx.DrawRectangle(B(A(Hi, 30)), null, new Rect(start, row.Top, end - start, row.Height), P(5), P(5));
+            double x = Math.Clamp(OX(row, position ?? cue, duration), row.Left, row.Right);
             ctx.DrawLine(new Pen(B(A(Hi, 220)), Math.Max(1, 1.4 * K)), new Point(x, row.Top), new Point(x, row.Bottom));
         }
-        Window(top, true, _fromDuration, MixingPreview ? Math.Min(_fromDuration, _outAt + PreviewFade) : _cursorA ?? _outAt, _heard.From);
-        Window(bottom, false, _toDuration, MixingPreview ? _inAt : _cursorB ?? _inAt, _heard.To);
+        Window(_overA, true, _fromDuration, MixingPreview ? Math.Min(_fromDuration, _outAt + PreviewFade) : _cursorA ?? _outAt, _heard.From);
+        Window(_overB, false, _toDuration, MixingPreview ? _inAt : _cursorB ?? _inAt, _heard.To);
     }
 
     // Forma d'onda piena e morbida: involucro del segnale intero in tinta neutra, sopra quello dei bassi nella tinta del
@@ -799,14 +973,63 @@ internal sealed partial class ManualMixView : Control
         double audibleFrom, double audibleTo, bool center, Color tint, bool flip)
     {
         if (wave is not { } w || w.Full.Length == 0 || duration <= 0 || r.Width <= 2 || r.Height <= 2) return;
-        int cols = (int)r.Width;
+        // Colonne agganciate al brano, non allo schermo: quando la vista scorre (segue la barra durante l'ascolto) di
+        // frazioni di pixel, ogni campione resta nella sua colonna e l'onda si sposta intera. Prima le colonne erano fisse
+        // sullo schermo e i picchi cambiavano colonna a ogni fotogramma: l'onda "tremava come al vento".
+        if (center)
+        {
+            double origin=xOf(0), dx=(xOf(duration)-origin)/w.Full.Length;
+            if (!double.IsFinite(dx) || dx<=0) return;
+            double step=Math.Max(2.4, P(2.8));
+            var peaks=new StreamGeometry();
+            var bass=new StreamGeometry();
+            using (var highPath=peaks.Open())
+            using (var bassPath=bass.Open())
+            {
+                int start=(int)Math.Max(0,Math.Floor((r.Left-origin)/step));
+                int end=(int)Math.Ceiling((Math.Min(r.Right,xOf(duration))-origin)/step);
+                for(int j=start;j<end;j++)
+                {
+                    double pos=j*step/dx, x=origin+(j+.5)*step;
+                    int firstSample=Math.Clamp((int)pos,0,w.Full.Length-1);
+                    int limit=Math.Min(w.Full.Length,(int)Math.Ceiling(pos+step/dx));
+                    double Level(float[] data)
+                    {
+                        double v=data[firstSample];
+                        if(dx>step && firstSample+1<data.Length) v+=(data[firstSample+1]-v)*(pos-firstSample);
+                        else for(int n=firstSample+1;n<limit;n++) v=Math.Max(v,data[n]);
+                        return Math.Max(.28,Math.Clamp(v,0,1)*r.Height*.44);
+                    }
+                    double h1=Level(w.Full),h2=Math.Min(h1,Level(w.Low));
+                    highPath.BeginFigure(new Point(x,r.Center.Y-h1),false);
+                    highPath.LineTo(new Point(x,r.Center.Y+h1)); highPath.EndFigure(false);
+                    bassPath.BeginFigure(new Point(x,r.Center.Y-h2),false);
+                    bassPath.LineTo(new Point(x,r.Center.Y+h2)); bassPath.EndFigure(false);
+                }
+            }
+            void Bars(double left,double right,double intensity)
+            {
+                left=Math.Max(left,r.Left); right=Math.Min(right,r.Right);
+                if(right<=left)return;
+                using var clip=ctx.PushClip(new Rect(left,r.Top,right-left,r.Height));
+                ctx.DrawGeometry(null,new Pen(B(A(UiTheme.Text,130*intensity)),step*.59,lineCap:PenLineCap.Round),peaks);
+                ctx.DrawGeometry(null,new Pen(B(A(UiTheme.Mix(UiTheme.Text,tint,.58),185*intensity)),step*.59,lineCap:PenLineCap.Round),bass);
+            }
+            Bars(r.Left,r.Right,.21);
+            Bars(audibleFrom,audibleTo,.53);
+            Bars(Math.Max(audibleFrom,X(0)),Math.Min(audibleTo,X(_fade)),.81);
+            return;
+        }
+        double frac = xOf(0) - r.Left;
+        frac = double.IsFinite(frac) ? frac - 2 * Math.Floor(frac / 2) : 0;
+        int cols = Math.Max(1, (int)(r.Width - frac));
         var full = new float[cols]; var low = new float[cols]; var seen = new bool[cols];
         double perPoint = duration / w.Full.Length;
         for (int i = 0; i < w.Full.Length; i++)
         {
             double fxv = xOf(i * perPoint);
             if (!double.IsFinite(fxv)) continue;
-            int c = (int)(fxv - r.Left);
+            int c = (int)Math.Floor(fxv - r.Left - frac);
             if (c < 0 || c >= cols) continue;
             seen[c] = true;
             full[c] = Math.Max(full[c], w.Full[i]); low[c] = Math.Max(low[c], w.Low[i]);
@@ -822,9 +1045,9 @@ internal sealed partial class ManualMixView : Control
         {
             var topPts = new List<Point>(); var botPts = new List<Point>();
             double mid = r.Top + r.Height / 2;
-            for (int c = first; c <= last; c += 2)
+            for (int c = first + (first & 1); c <= last; c += 2)
             {
-                double x = r.Left + c, a = Math.Clamp(v[c], 0, 1) * scale;
+                double x = r.Left + frac + c, a = Math.Clamp(v[c], 0, 1) * scale;
                 if (center) { double hgt = Math.Max(.6, a * (r.Height / 2 - 1)); topPts.Add(new Point(x, mid - hgt)); botPts.Add(new Point(x, mid + hgt)); }
                 else if (flip) { double hgt = Math.Max(.6, a * (r.Height - 1)); topPts.Add(new Point(x, r.Bottom - hgt)); botPts.Add(new Point(x, r.Bottom)); }
                 else { double hgt = Math.Max(.6, a * (r.Height - 1)); topPts.Add(new Point(x, r.Top)); botPts.Add(new Point(x, r.Top + hgt)); }
@@ -835,7 +1058,9 @@ internal sealed partial class ManualMixView : Control
 
         var fullPath = Envelope(full, 1);
         var lowPath = Envelope(low, .96);
-        Color neutral = UiTheme.Mix(UiTheme.Text, tint, UiTheme.IsLight ? .25 : .18);
+        // [NOI, 2026-11-24] Onde quasi bianche come nei Testi: la copertina da' solo una velatura ai bassi. Tre livelli:
+        // quello che non si sente (spento), quello che si sente fuori dal passaggio (a meta') e il passaggio (pieno).
+        Color neutral = Colors.White, lowInk = UiTheme.Mix(Colors.White, tint, .45);
         IBrush Ramp(Color ink, double peak, double edge)
         {
             var (s0, s1, s2) = center ? (edge, peak, edge) : flip ? (edge, (edge + peak) / 2, peak) : (peak, (edge + peak) / 2, edge);
@@ -848,21 +1073,47 @@ internal sealed partial class ManualMixView : Control
         void Paint(double fullPeak, double fullEdge, double lowPeak, double lowEdge)
         {
             ctx.DrawGeometry(Ramp(neutral, fullPeak, fullEdge), null, fullPath);
-            ctx.DrawGeometry(Ramp(tint, lowPeak, lowEdge), null, lowPath);
+            ctx.DrawGeometry(Ramp(lowInk, lowPeak, lowEdge), null, lowPath);
         }
-        Paint(UiTheme.IsLight ? 44 : 50, 16, UiTheme.IsLight ? 64 : 66, 22);
+        Paint(34, 10, 44, 14);
         double a0 = Math.Max(r.Left, audibleFrom), a1 = Math.Min(r.Right, audibleTo);
         if (a1 > a0)
+        {
             using (ctx.PushClip(new Rect(new Point(a0, r.Top - 2), new Point(a1, r.Bottom + 2))))
-                Paint(UiTheme.IsLight ? 150 : 170, UiTheme.IsLight ? 60 : 56, 250, UiTheme.IsLight ? 130 : 120);
+                Paint(70, 24, 110, 40);
+            double z0 = Math.Max(a0, X(0)), z1 = Math.Min(a1, X(_fade));
+            if (z1 > z0)
+                using (ctx.PushClip(new Rect(new Point(z0, r.Top - 2), new Point(z1, r.Bottom + 2))))
+                    Paint(150, 50, 235, 110);
+        }
     }
 
+    /// <summary>L'onda intera di un brano, a barrette come nell'editor: bassa, tutta uguale, nella tinta del brano.</summary>
+    private void DrawStrip(DrawingContext ctx, Rect r, (float[] Full, float[] Low)? wave, Color tint)
+    {
+        if (wave is not { } w || w.Full.Length == 0 || r.Width < 8) return;
+        double step = Math.Max(3, P(3.4));
+        int bars = (int)(r.Width / step);
+        var path = new StreamGeometry();
+        using (var c = path.Open())
+            for (int i = 0; i < bars; i++)
+            {
+                int from = (int)((long)i * w.Full.Length / bars), to = Math.Max(from + 1, (int)((long)(i + 1) * w.Full.Length / bars));
+                double sum = 0;
+                for (int n = from; n < to && n < w.Full.Length; n++) sum += w.Full[n];
+                double h = Math.Max(.6, Math.Min(1, sum / (to - from) * 1.35) * r.Height * .42), x = r.Left + (i + .5) * step;
+                c.BeginFigure(new Point(x, r.Center.Y - h), false); c.LineTo(new Point(x, r.Center.Y + h)); c.EndFigure(false);
+            }
+        ctx.DrawGeometry(null, new Pen(B(A(UiTheme.Mix(UiTheme.Text, tint, .5), 150)), step * .56, lineCap: PenLineCap.Round), path);
+    }
+
+    /// <summary>Un brano: copertina (con l'ascolto sopra), titolo, artista e una riga di dati. Niente colonne sparse.</summary>
     private void DrawTrackRow(DrawingContext ctx, Rect row, Rect play, Bitmap? cover, string title, string artist, TrackMixProfile? profile, bool tail, bool playing, bool hot, double label, double small, double value)
     {
-        DrawPlayGlyph(ctx, play, playing, hot, small: true);
-        double side = row.Height - P(4);
-        var art = new Rect(row.Left, row.Top + (row.Height - side) / 2, side, side);
-        using (ctx.PushClip(new RoundedRect(art, P(6))))
+        if (tail) _rowHits.Clear();
+        var art = play;
+        ctx.DrawRectangle(B(Colors.Black), null, new RoundedRect(art, P(8)), new BoxShadows(new BoxShadow { OffsetY = P(4), Blur = P(14), Color = Color.FromArgb(110, 0, 0, 0) }));
+        using (ctx.PushClip(new RoundedRect(art, P(8))))
         {
             if (cover != null)
             {
@@ -870,48 +1121,40 @@ internal sealed partial class ManualMixView : Control
                 var size = new Size(cover.Size.Width * scale, cover.Size.Height * scale);
                 ctx.DrawImage(cover, new Rect(art.Center.X - size.Width / 2, art.Center.Y - size.Height / 2, size.Width, size.Height));
             }
-            else
-            {
-                ctx.FillRectangle(B(UiTheme.Card), art);
-                TextIn(ctx, title.Length > 0 ? title[..1].ToUpperInvariant() : "♪", side * .42, DisplaySemibold, A(UiTheme.Text, 150), art, TextAlignment.Center);
-            }
+            else ctx.FillRectangle(B(UiTheme.Card), art);
+            ctx.FillRectangle(B(Color.FromArgb((byte)(hot || playing ? 130 : 84), 0, 0, 0)), art);
         }
-        double x = art.Right + P(14), midY = row.Top + row.Height / 2;
-        // Colonne fisse, identiche nelle due righe: nome piccolo sopra, valore sotto, centrati (come i selettori sotto).
-        string lane = tail ? "A" : "B";
-        var tempoCol = new Rect(play.Left - P(20) - TempoColumn, row.Top, TempoColumn, row.Height);
-        var timeCol = new Rect(tempoCol.Left - TimeColumn, row.Top, TimeColumn, row.Height);
-        var bpmCol = new Rect(timeCol.Left - BpmColumn, row.Top, BpmColumn, row.Height);
-        var keyCol = new Rect(bpmCol.Left - KeyColumn, row.Top, KeyColumn, row.Height);
-        Rect Label(Rect c) => new(c.Left, midY - P(21), c.Width, P(18));
-        Rect Value(Rect c) => new(c.Left, midY - P(2), c.Width, P(24));
-        if (tail) _rowHits.Clear();
-        _rowHits.Add((keyCol, "key" + lane)); _rowHits.Add((bpmCol, "bpm" + lane)); _rowHits.Add((timeCol, "time" + lane));
-        double textW = Math.Max(40, keyCol.Left - x - P(16));
-        TextIn(ctx, title, label, UiSemibold, UiTheme.Text, new Rect(x, midY - P(21), textW, P(22)));
-        if (artist.Length > 0) TextIn(ctx, artist, small, UiRegular, UiTheme.Muted, new Rect(x, midY + P(1), textW, P(20)));
-        double eyebrow = small * .92;
+        double g = P(32);
+        DrawPlayGlyph(ctx, new Rect(art.Center.X - g / 2, art.Center.Y - g / 2, g, g), playing, hot, small: true);
+
+        double x = art.Right + P(18), textW = Math.Max(40, row.Right - x), mid = row.Center.Y;
+        bool named = artist.Length > 0;
+        TextIn(ctx, title, label * 1.3, DisplaySemibold, UiTheme.Text, new Rect(x, mid - P(named ? 35 : 26), textW, P(26)));
+        if (named) TextIn(ctx, artist, small * 1.06, UiRegular, UiTheme.SubtleText, new Rect(x, mid - P(9), textW, P(20)));
+
         double duration = tail ? _fromDuration : _toDuration;
         double current = tail
             ? _heard.From ?? (MixingPreview ? _outAt + PreviewFade : _cursorA ?? _outAt)
             : _heard.To ?? (MixingPreview ? _inAt : _cursorB ?? _inAt);
-        TextIn(ctx, tail ? "Uscita" : "Ingresso", eyebrow, UiSemibold, UiTheme.Muted, Label(timeCol), TextAlignment.Center);
-        TextIn(ctx, TimeText(Math.Clamp(current, 0, duration)) + " / " + TimeText(duration), value * .9, UiBold, UiTheme.Text, Value(timeCol), TextAlignment.Center);
-        DrawTempo(ctx, tempoCol, value, small, incoming: !tail, Label(tempoCol), Value(tempoCol));
-        TextIn(ctx, "BPM", eyebrow, UiSemibold, UiTheme.Muted, Label(bpmCol), TextAlignment.Center);
-        TextIn(ctx, "Tonalità", eyebrow, UiSemibold, UiTheme.Muted, Label(keyCol), TextAlignment.Center);
-        if (profile == null)
+        var facts = new List<string> { L10n.T(tail ? "Esce a" : "Entra a") + " " + TimeText(Math.Clamp(current, 0, duration)) + " / " + TimeText(duration) };
+        if (profile != null)
         {
-            TextIn(ctx, "—", value, UiBold, UiTheme.Muted, Value(bpmCol), TextAlignment.Center);
-            TextIn(ctx, "—", value, UiBold, UiTheme.Muted, Value(keyCol), TextAlignment.Center);
-            return;
+            var grid = tail ? profile.Tail : profile.Head;
+            facts.Add(grid.Reliable ? (grid.Bpm * (tail ? 1 : EffectiveSpeed)).ToString("0.0", CultureInfo.CurrentCulture) + " BPM" : L10n.T("tempo libero"));
+            if (profile.Camelot is { Length: > 0 } key)
+            {
+                facts.Add(key);
+                if (!tail && _from?.Camelot is { Length: > 0 } fromKey && _from.KeyConfidence >= 0.55 && profile.KeyConfidence >= 0.55) facts.Add(L10n.T(KeyMatchText(fromKey, key)));
+            }
         }
-        var grid = tail ? profile.Tail : profile.Head;
-        double speed = tail ? 1 : EffectiveSpeed;
-        string bpm = grid.Reliable ? (grid.Bpm * speed).ToString("0.0", CultureInfo.CurrentCulture) : "libero";
-        TextIn(ctx, bpm, value, UiBold, grid.Reliable ? UiTheme.Text : UiTheme.Muted, Value(bpmCol), TextAlignment.Center);
-        string key = profile.Camelot;
-        TextIn(ctx, key.Length > 0 ? key : "—", value, UiBold, key.Length > 0 ? KeyInk(profile.Key) : UiTheme.Muted, Value(keyCol), TextAlignment.Center);
+        double fx = x, fy = mid + P(named ? 14 : 4);
+        foreach (string fact in facts.Where(f => f.Length > 0))
+        {
+            double w = Measure(fact, small * 1.06, UiRegular);
+            if (fx > x && fx + w > row.Right) break;
+            TextIn(ctx, fact, small * 1.06, UiRegular, UiTheme.Muted, new Rect(fx, fy, Math.Min(w + P(4), row.Right - fx), P(20)));
+            fx += w + P(20);
+        }
     }
 
     /// <summary>
@@ -994,6 +1237,19 @@ internal sealed partial class ManualMixView : Control
         return time.ToString(time.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Le due tonalita' a parole (ruota Camelot): stessa, vicine (un numero o la lettera), lontane.</summary>
+    private static string KeyMatchText(string a, string b)
+    {
+        static (int N, char L) Parse(string k) => (int.TryParse(new string(k.TakeWhile(char.IsDigit).ToArray()), out int n) ? n : 0, k.Length > 0 ? char.ToUpperInvariant(k[^1]) : ' ');
+        var (na, la) = Parse(a); var (nb, lb) = Parse(b);
+        if (na == 0 || nb == 0) return "";
+        int d = Math.Abs(na - nb); d = Math.Min(d, 12 - d);
+        if (d == 0 && la == lb) return "stessa tonalità";
+        if (d == 0 || (d == 1 && la == lb)) return "si mescolano bene";
+        if (d == 2 && la == lb) return "abbastanza vicine";
+        return "tonalità lontane";
+    }
+
     private static Color KeyInk(int key)
     {
         var c = KeyColor(key);
@@ -1030,29 +1286,83 @@ internal sealed partial class ManualMixView : Control
         }
     }
 
+    /// <summary>
+    /// [NOI, 2026-11-24] Il loop si vede: sulla corsia del brano che esce, la parte registrata in evidenza ("loop") e dopo,
+    /// fino alla fine del passaggio, le ripetizioni (la forma d'onda li' non si sente: suona di nuovo il pezzo in loop).
+    /// </summary>
+    private void DrawLoopRegion(DrawingContext ctx, double small, bool outgoing)
+    {
+        if (_vol == TransitionCurves.VolumeNone && !_auto || _fade <= 0) return;
+        var deck = outgoing ? Curves.Out : Curves.In;
+        if (deck.LoopOn.IsEmpty && deck.LoopOn.Default <= 0.5) return;
+        double p0 = -1, p1 = -1;
+        for (int i = 0; i <= 100; i++)
+        {
+            if (deck.LoopOn.ValueAt(i / 100.0) <= 0.5) continue;
+            if (p0 < 0) p0 = i / 100.0;
+            p1 = i / 100.0;
+        }
+        if (p0 < 0) return;
+        // Sulla corsia di B il tempo scorre con la velocita' applicata (il loop dura meno o piu' sulla linea comune).
+        double length = Math.Clamp(deck.LoopBeats * deck.BeatSeconds, 0.05, TransitionCurves.LoopMaxSeconds) / (outgoing ? 1 : EffectiveSpeed);
+        double start = p0 * _fade, end = Math.Max(start, p1 * _fade);
+        var loopInk = LaneColor("loop");
+        var laneRect = outgoing ? _laneA : _laneB;
+        double top = laneRect.Top, bottom = laneRect.Bottom;
+        double x0 = X(start), x1 = X(Math.Min(end, start + length));
+        // Il pezzo registrato.
+        var held = new Rect(new Point(x0, top), new Point(Math.Max(x0 + 2, x1), bottom));
+        ctx.DrawRectangle(B(A(loopInk, 46)), new Pen(B(A(loopInk, 200)), Math.Max(1, 1.4 * K)), held, P(6), P(6));
+        TextIn(ctx, "loop", small * .9, UiSemibold, loopInk, new Rect(held.Left + P(6), top + P(4), Math.Max(P(40), held.Width), P(18)));
+        // Le ripetizioni: velo sulla forma d'onda che non si sente e una tacca a ogni ripartenza.
+        if (end > start + length + 0.05)
+        {
+            var rest = new Rect(new Point(x1, top), new Point(X(end), bottom));
+            ctx.FillRectangle(B(Color.FromArgb(120, 0, 0, 0)), rest);
+            ctx.FillRectangle(B(A(loopInk, 22)), rest);
+            var tick = new Pen(B(A(loopInk, 170)), Math.Max(1, 1.2 * K), DashStyle.Dash);
+            int repeats = 0;
+            for (double t = start + length; t < end - 0.02 && repeats < 64; t += length, repeats++)
+                ctx.DrawLine(tick, new Point(X(t), top + P(4)), new Point(X(t), bottom - P(4)));
+            int total = (int)Math.Ceiling((end - start) / length);
+            TextIn(ctx, L10n.T("si ripete ×") + total, small * .9, UiSemibold, A(loopInk, 230), new Rect(x1 + P(8), top + P(4), Math.Max(P(60), rest.Width - P(12)), P(18)));
+        }
+    }
+
     private void DrawEditor(DrawingContext ctx, double small)
     {
         if (!_ready)
         {
-            if (_loading)
-            {
-                string dots = new('.', 1 + (int)(DateTime.UtcNow.Millisecond / 334));
-                TextIn(ctx, L10n.T("Preparo i due brani") + dots, small, UiRegular, UiTheme.Muted, _editor, TextAlignment.Center);
-                Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
-            }
-            else TextIn(ctx, "Non riesco ad analizzare uno dei due brani", small, UiRegular, UiTheme.Muted, _editor, TextAlignment.Center);
+            TextIn(ctx, "Non riesco ad analizzare uno dei due brani", small, UiRegular, UiTheme.Muted, _editor, TextAlignment.Center);
             return;
         }
         double fx0 = X(0), fx1 = X(_vol == TransitionCurves.VolumeNone && !_auto ? 0.05 : _fade);
         var zone = new Rect(new Point(fx0, _laneA.Top - P(4)), new Point(Math.Max(fx0 + 1, fx1), _laneB.Bottom + P(4)));
         using (ctx.PushClip(new RoundedRect(_editor, P(12))))
         {
-            double peak = UiTheme.IsLight ? 30 : 38, edge = UiTheme.IsLight ? 8 : 10;
+            double peak = UiTheme.IsLight ? 14 : 16, edge = UiTheme.IsLight ? 3 : 4;
             ctx.FillRectangle(new LinearGradientBrush
             {
                 StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
                 GradientStops = { new GradientStop(A(Hi, edge), 0), new GradientStop(A(Hi, peak), .5), new GradientStop(A(Hi, edge), 1) },
             }, zone);
+            double target = SecondsPerPixel*P(102);
+            double unit = Math.Pow(10, Math.Floor(Math.Log10(target)));
+            double tick = unit*(target<=unit?1:target<=2*unit?2:target<=5*unit?5:10);
+            var rule = new Pen(B(A(UiTheme.Text,22)),1);
+            foreach(var lane in new[]{_laneA,_laneB})
+                ctx.DrawLine(rule,new Point(lane.Left,lane.Center.Y),new Point(lane.Right,lane.Center.Y));
+            for(int j=0;j<100;j++)
+            {
+                double offset=(Math.Ceiling(ViewStart/tick)+j)*tick;
+                double mark=X(offset);
+                if(mark>_editor.Right)break;
+                ctx.DrawLine(rule,new Point(mark,_laneA.Top),new Point(mark,_laneA.Bottom));
+                ctx.DrawLine(rule,new Point(mark,_laneB.Top),new Point(mark,_laneB.Bottom));
+                if(Math.Abs(mark-_playMix.Center.X)<P(58) || mark<_editor.Left+P(_lanes.Count>0?136:35) || mark>_editor.Right-P(35))continue;
+                TextIn(ctx,offset.ToString("+0.#;-0.#;0")+" s",P(11.5),UiRegular,A(UiTheme.Text,148),
+                    new Rect(mark-P(35),_laneA.Bottom,P(70),_laneB.Top-_laneA.Bottom),TextAlignment.Center);
+            }
             // Battute del brano che esce: brevi tacche ai bordi delle corsie, piu' lunghe ogni quattro.
             if (_from?.Tail is { Reliable: true } grid && grid.Period > 0)
             {
@@ -1075,8 +1385,9 @@ internal sealed partial class ManualMixView : Control
             double speed = EffectiveSpeed;
             DrawWave(ctx, _laneA, _fromWave, t => X(t - _outAt), _fromDuration, double.MinValue, soloA ? double.MaxValue : X(_fade), center: true, TintA, flip: false);
             DrawWave(ctx, _laneB, _toWave, t => X((t - _inAt) / speed), _toDuration, soloB ? double.MinValue : X(0), double.MaxValue, center: true, TintB, flip: false);
-            DrawCurves(ctx);
-            DrawLane(ctx, true); DrawLane(ctx, false);
+            DrawLoopRegion(ctx, small, true);
+            DrawLoopRegion(ctx, small, false);
+            foreach (var lane in VisibleLanes()) { DrawLane(ctx, true, lane); DrawLane(ctx, false, lane); }
             bool hotL = _hover == "edgeL" || _drag == "edgeL", hotR = _hover == "edgeR" || _drag == "edgeR";
             void Edge(double x, bool hot)
             {
@@ -1101,66 +1412,12 @@ internal sealed partial class ManualMixView : Control
         }
         DrawPlayGlyph(ctx, _playMix, _preview.Playing && _preview.Mode == MixPreviewPlayer.Lane.None, _hover == "playMix", small: false);
         DrawLaneChips(ctx);
-        string length = _vol == TransitionCurves.VolumeNone && !_auto ? "Nessuna"
-            : _from?.Tail is { Reliable: true } t2 && t2.Period > 0 ? string.Format(CultureInfo.CurrentCulture, "{0} battute", Math.Max(1, (int)Math.Round(_fade / (t2.Period * 4))))
-            : _fade.ToString("0.0", CultureInfo.CurrentCulture) + " s";
-        TextIn(ctx, length, small, UiSemibold, UiTheme.Muted, new Rect(_playMix.Right + P(12), _playMix.Top, P(100), _playMix.Height));
-    }
-
-    private void DrawCurves(DrawingContext ctx)
-    {
-        if (_vol == TransitionCurves.VolumeNone && !_auto) return;
-        if (_editLane != null && LanesAvailable) return; // si vede solo la corsia che si sta disegnando
-        var curves = Curves;
-        DrawDeck(ctx, _laneA, curves.Out);
-        DrawDeck(ctx, _laneB, curves.In);
-    }
-
-    private void DrawDeck(DrawingContext ctx, Rect lane, DeckCurves deck)
-    {
-        double top = lane.Top + P(8), bottom = lane.Bottom - P(8);
-        double Y(double v) => bottom - Math.Clamp(double.IsFinite(v) ? v : 0, 0, 1) * (bottom - top);
-        double x0 = X(0), x1 = X(_fade);
-        if (!double.IsFinite(x0) || !double.IsFinite(x1) || x1 - x0 < 2) return;
-        const int steps = 96;
-        List<Point> Points(Func<double, double> value)
-        {
-            var pts = new List<Point>(steps + 1);
-            for (int i = 0; i <= steps; i++) { double p = i / (double)steps; pts.Add(new Point(x0 + (x1 - x0) * p, Y(value(p)))); }
-            return pts;
-        }
-        if (deck.UsesFilters)
-        {
-            double Open(double p)
-            {
-                double hp = deck.HighPassHz.ValueAt(p), lp = deck.LowPassHz.ValueAt(p);
-                double a = hp >= 20 ? 1 - Math.Log(hp / 20) / Math.Log(1000) : 1;
-                double b = lp >= 20 && lp < 20000 ? Math.Log(lp / 20) / Math.Log(1000) : 1;
-                return Math.Clamp(Math.Min(a, b), 0, 1);
-            }
-            ctx.DrawGeometry(null, new Pen(B(FilterInk), Math.Max(1.2, 1.4 * K), DashStyle.Dash, lineJoin: PenLineJoin.Round), Polyline(Points(Open)));
-        }
-        if (deck.UsesEq)
-        {
-            double Low(double p) => Math.Clamp((deck.LowDb.ValueAt(p) - TransitionCurves.BassKillDb) / -TransitionCurves.BassKillDb, 0, 1) * .9 + .05;
-            ctx.DrawGeometry(null, new Pen(B(EqInk), Math.Max(1.2, 1.5 * K), DashStyle.Dot, lineJoin: PenLineJoin.Round), Polyline(Points(Low)));
-        }
-        var volume = Points(p => deck.Volume.ValueAt(p));
-        var area = volume.Concat(new[] { new Point(x1, bottom), new Point(x0, bottom) }).ToList();
-        ctx.DrawGeometry(new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(A(VolumeInk, UiTheme.IsLight ? 46 : 56), 0), new GradientStop(A(VolumeInk, 0), 1) },
-        }, null, Polyline(area, closed: true));
-        var line = Polyline(volume);
-        ctx.DrawGeometry(null, new Pen(B(A(VolumeInk, UiTheme.IsLight ? 40 : 60)), Math.Max(4, 7 * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), line);
-        ctx.DrawGeometry(null, new Pen(B(VolumeInk), Math.Max(2, 2.6 * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), line);
     }
 
     private int ActivePreset()
     {
         if (_auto) return 0;
-        if (_lanes.Count > 0) return -1; // ritoccato a mano: nessun preset
+        if (_lanes.Count > 0 || _loopBeats != 0) return -1; // ritoccato a mano: nessun preset
         for (int i = 1; i < Presets.Length; i++)
             if (Presets[i].Vol == _vol && (_vol == TransitionCurves.VolumeNone || Presets[i].Eq == _eq && Presets[i].Filter == _filter && Presets[i].Fx == _fx)) return i;
         return -1;
@@ -1168,11 +1425,15 @@ internal sealed partial class ManualMixView : Control
 
     // ------------------------------------------------------------------ input
 
+    /// <summary>Passaggio piu' lungo possibile: 32 battute anche a 64 BPM (prima 60 s, e 32 battute lente diventavano 27).</summary>
+    private const double MaxFade = 125;
+
     private string HitTest(Point p)
     {
+        if (!_shown) return _close.Contains(p) ? "close" : "";
         if (_helpOpen) return _close.Contains(p) ? "close" : _help.Contains(p) ? "help" : "helpbody";
         if (_closePrompt) return _promptSave.Contains(p) ? "pSave" : _promptDiscard.Contains(p) ? "pDiscard" : _promptKeep.Contains(p) ? "pKeep" : "pBg";
-        for (int i = 0; i < 4; i++) { if (_cardPrev[i].Contains(p)) return "prev" + i; if (_cardNext[i].Contains(p)) return "next" + i; }
+        if (PopupHit(p) is { } popup) return popup;
         if (_close.Contains(p)) return "close";
         if (_help.Contains(p)) return "help";
         if (_tempoAPrev.Contains(p)) return "tempoAPrev";
@@ -1184,11 +1445,15 @@ internal sealed partial class ManualMixView : Control
         if (_playA.Contains(p)) return "playA";
         if (_playB.Contains(p)) return "playB";
         if (_playMix.Contains(p)) return "playMix";
+        if (_barsChip.Contains(p)) return "bars";
+        if (_hasSaved && _removeButton.Contains(p)) return "remove";
+        if (_undoButton.Contains(p)) return "undo";
+        if (_redoButton.Contains(p)) return "redo";
         if (LaneHit(p) is { } laneHit) return laneHit;
-        foreach (var (r, i) in _presetHits) if (r.Contains(p)) return "preset" + i;
-        for (int i = 0; i < 4; i++) if (_cards[i].Contains(p)) return "card" + i;
+        if (BottomHit(p) is { } bottom) return bottom;
         foreach (var (r, key) in _rowHits) if (r.Contains(p)) return key;
-        if (_overview.Contains(p)) return p.Y < _overview.Top + _overview.Height / 2 ? "overA" : "overB";
+        if (_overA.Contains(p)) return "overA";
+        if (_overB.Contains(p)) return "overB";
         if (_ready && !_preview.Playing && (_laneA.Contains(p) || _laneB.Contains(p)) && !(_vol == TransitionCurves.VolumeNone && !_auto))
         {
             if (Math.Abs(p.X - X(0)) <= 7) return "edgeL";
@@ -1216,7 +1481,7 @@ internal sealed partial class ManualMixView : Control
                 case "tempoB": SetTempoFromX(pos.X); return;
                 case "laneA": _outAt = Math.Clamp(_dragOut - ds, 0, Math.Max(0, _fromDuration - 0.5)); break;
                 case "laneB": _inAt = Math.Clamp(_dragIn - ds * EffectiveSpeed, 0, Math.Max(0, _toDuration - 1)); break;
-                case "edgeR": _fade = Math.Clamp(_dragFade + ds, 0.5, 60); break;
+                case "edgeR": _fade = Math.Clamp(_dragFade + ds, 0.5, MaxFade); break;
                 case "edgeL":
                     double speed = EffectiveSpeed;
                     double shift = Math.Clamp(ds, -Math.Min(_dragOut, _dragIn / speed), _dragFade - 0.5);
@@ -1234,8 +1499,8 @@ internal sealed partial class ManualMixView : Control
         Cursor = hover switch
         {
             "edgeL" or "edgeR" => new Cursor(StandardCursorType.SizeWestEast),
-            "addA" or "addB" => new Cursor(StandardCursorType.Cross),
-            "" or "helpbody" or "pBg" or "keyA" or "keyB" or "bpmA" or "bpmB" or "timeA" or "timeB" => Cursor.Default,
+            _ when hover.StartsWith("add", StringComparison.Ordinal) && hover.Length == 5 => new Cursor(StandardCursorType.Cross),
+            "" or "helpbody" or "pBg" or "popup" or "popupBg" or "custom" or "keyA" or "keyB" or "bpmA" or "bpmB" or "timeA" or "timeB" => Cursor.Default,
             _ => new Cursor(StandardCursorType.Hand),
         };
     }
@@ -1246,12 +1511,19 @@ internal sealed partial class ManualMixView : Control
     {
         base.OnPointerPressed(e);
         e.Handled = true;
+        bool history = !_helpOpen && !_closePrompt;
+        if (history) BeginEdit();
+        try { Pressed(e); }
+        finally { if (history && _drag == null) EndEdit(); }
+    }
+
+    private void Pressed(PointerPressedEventArgs e)
+    {
         Focus();
         var pos = e.GetPosition(this);
         string hit = HitTest(pos);
         var kind = e.GetCurrentPoint(this).Properties;
         if (kind.IsRightButtonPressed && LanePressed(hit, pos, true, e.Pointer)) return;
-        if (kind.IsRightButtonPressed && hit.StartsWith("card", StringComparison.Ordinal)) { _userChanged = true; CycleCard(hit[4] - '0', -1); return; }
         _tipJob++; _tipShown = false;
         if (!kind.IsLeftButtonPressed || hit == "") return;
         switch (hit)
@@ -1260,7 +1532,7 @@ internal sealed partial class ManualMixView : Control
             case "pDiscard": _closePrompt = false; Close(); return;
             case "pKeep": case "pBg": _closePrompt = false; InvalidateVisual(); return;
             case "help": case "helpbody": _helpOpen = !_helpOpen; MixHelpStore.MarkSeen(); InvalidateVisual(); return;
-            case "close": RequestClose(); return;
+            case "close": _openControl = -1; RequestClose(); return;
             case "tempoAPrev": SetOutTempo(Math.Round(OutSpeed - .01, 3)); return;
             case "tempoANext": SetOutTempo(Math.Round(OutSpeed + .01, 3)); return;
             case "tempoA": if (_outgoingSpeed != null) SetOutTempo(null); return;
@@ -1272,13 +1544,11 @@ internal sealed partial class ManualMixView : Control
             case "playMix": TogglePreview(MixPreviewPlayer.Lane.None); return;
         }
         if (hit is "keyA" or "keyB" or "bpmA" or "bpmB" or "timeA" or "timeB") return;
+        if (ControlPressed(hit)) return;
         _laneFree = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         if (LanePressed(hit, pos, false, e.Pointer)) return;
-        if (hit.StartsWith("preset", StringComparison.Ordinal) || hit.StartsWith("card", StringComparison.Ordinal) || hit.StartsWith("prev", StringComparison.Ordinal) || hit.StartsWith("next", StringComparison.Ordinal)) _userChanged = true;
+        if (hit.StartsWith("preset", StringComparison.Ordinal)) _userChanged = true;
         if (hit.StartsWith("preset", StringComparison.Ordinal)) { ApplyPreset(int.Parse(hit[6..], CultureInfo.InvariantCulture)); return; }
-        if (hit.StartsWith("card", StringComparison.Ordinal)) { CycleCard(hit[4] - '0', 1); return; }
-        if (hit.StartsWith("prev", StringComparison.Ordinal)) { CycleCard(hit[4] - '0', -1); return; }
-        if (hit.StartsWith("next", StringComparison.Ordinal)) { CycleCard(hit[4] - '0', 1); return; }
         if (!_ready) return;
         _drag = hit; _dragStart = pos; _dragMoved = false;
         _dragOut = _outAt; _dragIn = _inAt; _dragFade = _fade;
@@ -1290,6 +1560,12 @@ internal sealed partial class ManualMixView : Control
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
+        try { Released(e); }
+        finally { if (_drag == null) EndEdit(); }
+    }
+
+    private void Released(PointerReleasedEventArgs e)
+    {
         if (_drag == null) return;
         string drag = _drag; _drag = null;
         e.Pointer.Capture(null);
@@ -1334,6 +1610,7 @@ internal sealed partial class ManualMixView : Control
     {
         base.OnPointerCaptureLost(e);
         _drag = null;
+        EndEdit();
     }
 
     private int _phaseJob;
@@ -1380,7 +1657,12 @@ internal sealed partial class ManualMixView : Control
         switch (e.Key)
         {
             case Key.Space: TogglePreview(MixPreviewPlayer.Lane.None); break;
+            case Key.Z when e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta):
+                if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) Redo(); else Undo();
+                break;
+            case Key.Y when e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta): Redo(); break;
             case Key.Enter: Commit(); break;
+            case Key.Escape when _openControl >= 0: _openControl = -1; InvalidateVisual(); break;
             case Key.Escape when _helpOpen: _helpOpen = false; MixHelpStore.MarkSeen(); InvalidateVisual(); break;
             case Key.Escape when _closePrompt: _closePrompt = false; InvalidateVisual(); break;
             case Key.Escape: RequestClose(); break;
@@ -1390,7 +1672,8 @@ internal sealed partial class ManualMixView : Control
 
     private double OverviewTime(Point p, bool outgoing)
     {
-        double fraction = Math.Clamp((p.X - _overview.Left) / Math.Max(1, _overview.Width), 0, 1);
+        var strip = _overB.Width > 0 && p.X >= (_overA.Right + _overB.Left) / 2 ? _overB : _overA;
+        double fraction = Math.Clamp((p.X - strip.Left) / Math.Max(1, strip.Width), 0, 1);
         return fraction * (outgoing ? _fromDuration : _toDuration);
     }
 
@@ -1406,23 +1689,19 @@ internal sealed partial class ManualMixView : Control
         StopPreview();
         var preset = Presets[index];
         _lanes.Clear();
-        if (preset.Vol < 0) _auto = true;
-        else { _auto = false; _vol = preset.Vol; _eq = preset.Eq; _filter = preset.Filter; _fx = preset.Fx; }
-        InvalidateVisual();
-    }
-
-    private void CycleCard(int card, int step)
-    {
-        StopPreview();
-        _auto = false;
-        ClearLanes(card switch { 0 => "vol", 1 => "bass", 2 => "filter", _ => "echo" });
-        switch (card)
+        _loopBeats = 0; _openControl = -1;
+        if (preset.Vol < 0)
         {
-            case 0: _vol = (_vol + step + 6) % 6; break;
-            case 1: if (_vol != TransitionCurves.VolumeNone) _eq = (_eq + step + 4) % 4; break;
-            case 2: if (_vol != TransitionCurves.VolumeNone) _filter = (_filter + step + 4) % 4; break;
-            case 3: if (_vol != TransitionCurves.VolumeNone) _fx = (_fx + step + TransitionCurves.FxCount) % TransitionCurves.FxCount; break;
+            // Di nuovo Auto: tornano anche i punti scelti dall'automix.
+            _auto = true;
+            _autoPlan ??= AutoPlan();
+            if (_autoPlan is { Curves: not null } plan && plan.Fade > 0.3)
+            {
+                _outAt = Math.Max(0, plan.Start); _fade = Math.Clamp(plan.Fade, 0.5, MaxFade); _inAt = Math.Max(0, plan.S0);
+                _incomingSpeed = null; FitView();
+            }
         }
+        else { _auto = false; _vol = preset.Vol; _eq = preset.Eq; _filter = preset.Filter; _fx = preset.Fx; }
         InvalidateVisual();
     }
 
@@ -1435,7 +1714,7 @@ internal sealed partial class ManualMixView : Control
         else if (drag is "laneB" or "overB")
             _inAt = Math.Clamp(_to.Head.NearestBeat(_inAt), 0, Math.Max(0, _toDuration - 1));
         double bar = _from.Tail.Period * 4;
-        if (bar > 0 && drag is "edgeL" or "edgeR") _fade = Math.Clamp(Math.Round(_fade / bar) * bar, Math.Min(bar, 60), 60);
+        if (bar > 0 && drag is "edgeL" or "edgeR") _fade = Math.Clamp(Math.Round(_fade / bar) * bar, Math.Min(bar, MaxFade), MaxFade);
     }
 
     // ------------------------------------------------------------------ anteprima
@@ -1490,7 +1769,9 @@ internal sealed partial class ManualMixView : Control
             _viewOffset = 0;
             double start = Math.Max(0, _outAt - 6);
             bool none = _vol == TransitionCurves.VolumeNone && !_auto;
-            ok = _preview.PlayTransition(_fromPath, _toPath, start, _outAt, _inAt, PreviewFade, none ? null : Curves, volume, EffectiveSpeed, OutSpeed);
+            double gain = none ? 0 : _auto && _autoPlan is { } plan ? plan.GainDb
+                : AutomixPlanner.ManualLevelMatch(_from, _to, _outAt, _fade, _inAt, EffectiveSpeed, AutomixPreferences.From(CinecoreAudioSettings.Current));
+            ok = _preview.PlayTransition(_fromPath, _toPath, start, _outAt, _inAt, PreviewFade, none ? null : Curves, volume, EffectiveSpeed, OutSpeed, gain);
         }
         _previewError = ok ? null : _preview.LastError ?? "uscita audio";
         if (ok) { _heard = _preview.Position; FollowPreview(); _playhead.Start(); }
@@ -1505,20 +1786,31 @@ internal sealed partial class ManualMixView : Control
         InvalidateVisual();
     }
 
+    /// <summary>[NOI, 2026-11-25] Disattiva / Attiva mix: il mix salvato resta, ma il passaggio torna a quello delle
+    /// impostazioni finche' non si riattiva (anche dal menu della musica).</summary>
+    private void ToggleSaved()
+    {
+        if (ManualMixStore.Get(_fromPath, _toPath) is not { } saved) return;
+        StopPreview();
+        string from = _fromPath, to = _toPath;
+        Close();
+        Saved?.Invoke(from, to, saved with { Disabled = !saved.Disabled });
+    }
+
     private void Commit()
     {
         StopPreview();
         if (_vol == TransitionCurves.VolumeNone) { _eq = 0; _filter = 0; _fx = 0; }
         var result = _auto ? null : new ManualMix(Math.Round(_outAt, 3), Math.Round(_inAt, 3), Math.Round(_fade, 2), _vol, _eq, _filter, _fx)
-            { IncomingSpeed = _vol == TransitionCurves.VolumeNone ? null : _incomingSpeed, OutgoingSpeed = _vol == TransitionCurves.VolumeNone ? null : _outgoingSpeed,
-              Lanes = _vol == TransitionCurves.VolumeNone ? null : LanesForSave() };
+            { IncomingSpeed = _vol == TransitionCurves.VolumeNone ? null : _incomingSpeed, OutgoingSpeed = null,
+              Lanes = _vol == TransitionCurves.VolumeNone ? null : LanesForSave(), LoopBeats = _vol == TransitionCurves.VolumeNone ? 0 : _loopBeats };
         string from = _fromPath, to = _toPath;
         Close();
         Saved?.Invoke(from, to, result);
     }
 
     // ------------------------------------------------------------------ prove
-    internal string QaState => $"pronto={_ready} out={_outAt:0.00} in={_inAt:0.00} fade={_fade:0.00} auto={_auto} vol={_vol} eq={_eq} filtro={_filter} fx={_fx} corsie={string.Join(",", _lanes.Keys)} anteprima={_preview.Playing}/{_preview.Mode} A={_heard.From:0.00}/{_fromDuration:0.00} B={_heard.To:0.00}/{_toDuration:0.00} vista={ViewStart:0.00} tempo={EffectiveSpeed:0.000}{(_incomingSpeed == null ? " auto" : "")} uscita={OutSpeed:0.000} errore={_previewError}";
+    internal string QaState => $"pronto={_ready} out={_outAt:0.00} in={_inAt:0.00} fade={_fade:0.00} auto={_auto} vol={_vol} eq={_eq} filtro={_filter} fx={_fx} loop={_loopBeats} beatmatching={BeatmatchOn} corsie={string.Join(",", _lanes.Keys)} anteprima={_preview.Playing}/{_preview.Mode} A={_heard.From:0.00}/{_fromDuration:0.00} B={_heard.To:0.00}/{_toDuration:0.00} vista={ViewStart:0.00} tempo={EffectiveSpeed:0.000}{(_incomingSpeed == null ? " auto" : "")} uscita={OutSpeed:0.000} errore={_previewError}";
     internal void QaPreset(int index) { _helpOpen = false; ApplyPreset(index); }
     internal void QaPreview(string lane) => TogglePreview(lane == "a" ? MixPreviewPlayer.Lane.From : lane == "b" ? MixPreviewPlayer.Lane.To : MixPreviewPlayer.Lane.None);
     internal void QaOutSpeed(string value) => SetOutTempo(value == "auto" ? null : double.Parse(value, CultureInfo.InvariantCulture));

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
@@ -39,6 +40,7 @@ internal static unsafe class WinAudioQueue
         /// <summary>WASAPI ha fermato l'uscita con un errore (dispositivo invalidato, preso in esclusiva): va riaperta.</summary>
         public volatile bool Broken;
         public long PausedAt;
+        public int Retrying;            // un solo giro di tentativi alla volta
         public int Bits = 32;           // formato in uscita (esclusivo intero a 16/24/32 bit)
         public bool Float = true;
         /// <summary>Volume attuale del motore (0..1, NaN = sconosciuto): i buffer preparati con un altro volume si correggono qui.</summary>
@@ -188,13 +190,55 @@ internal static unsafe class WinAudioQueue
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine("[audio] WASAPI non avviato: " + ex.Message);
+            Console.Error.WriteLine($"[audio] WASAPI non avviato: {ex.Message} (0x{ex.HResult:X8})");
+            RetryLater(q);
             return -66681;
         }
     }
 
+    /// <summary>
+    /// Appena chiuso un film (o cambiata l'uscita) Windows puo' rifiutare per un attimo di riaprire il dispositivo: la
+    /// musica risultava partita ma muta. Si ritenta per circa tre secondi, finche' la coda deve suonare.
+    /// </summary>
+    private static void RetryLater(Queue q)
+    {
+        try { q.Out?.Dispose(); } catch { }
+        q.Out = null;
+        q.Running = true;
+        if (Interlocked.Exchange(ref q.Retrying, 1) != 0) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                for (int i = 0; i < 8 && q.Running && q.Out == null; i++)
+                {
+                    Thread.Sleep(i < 3 ? 200 : 500);
+                    if (!q.Running || q.Out != null) return;
+                    try
+                    {
+                        Open(q);
+                        if (!q.Running) return; // messa in pausa mentre si apriva: la ripresa usa l'uscita gia' pronta
+                        q.Out!.Play();
+                        Console.Error.WriteLine($"[audio] uscita aperta al tentativo {i + 2}");
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        try { q.Out?.Dispose(); } catch { }
+                        q.Out = null;
+                        if (i == 7) Console.Error.WriteLine($"[audio] uscita non disponibile: {ex.Message} (0x{ex.HResult:X8})");
+                    }
+                }
+            }
+            finally { Interlocked.Exchange(ref q.Retrying, 0); }
+        });
+    }
+
+    private static int _qaFailures = int.TryParse(Environment.GetEnvironmentVariable("CINECORE_QA_AUDIO_FAIL"), out int n) ? n : 0;
+
     private static void Open(Queue q)
     {
+        if (_qaFailures > 0 && _qaFailures-- > 0) throw new InvalidOperationException("prova: uscita rifiutata");
         MMDevice? device = null;
         try
         {

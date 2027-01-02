@@ -24,22 +24,44 @@ internal sealed partial class LibraryView
 
     private void OpenDetail(LibraryItem item)
     {
+        // [NOI, 2026-12-03] Video personali: niente scheda da film (trama, cast, recensioni), partono e basta.
+        if (item.Category == "Videos") { PlayRequested?.Invoke(item, ResumeOf(item)?.Position); return; }
+        BeginSheetTransition();
         _detail = item;
         _detailCandidates = ActiveServer is { } server ? NetworkStore.Catalog(server.Key) ?? _items : LibraryStore.Items(item.Category);
         _detailInfo = _detailReviews = _detailCast = false; _detailCastFirst = 0;
         _reviewsScroll = 0; _reviewsSource = "all";
-        _detailOpenedAt = DateTime.UtcNow;
+        _detailOpenedAt = DateTime.UtcNow.AddSeconds(-5); // entra con _sheetTransition
         LibraryStore.QueueArtwork(item, includeBackdrop: true);
         // Regia e cast: dal server per i titoli Jellyfin; compaiono appena arrivano.
-        _ = System.Threading.Tasks.Task.Run(async () => { if (await NetworkStore.LoadPeopleAsync(item)) Avalonia.Threading.Dispatcher.UIThread.Post(InvalidateVisual); });
+        LoadForSheet(item.IsNetwork && item.Cast.Count == 0, () => NetworkStore.LoadPeopleAsync(item));
         _frames.Start();
         InvalidateVisual();
     }
 
+    /// <summary>Dati della scheda presi dal server: se arrivano a scheda gia' visibile entrano in dissolvenza.</summary>
+    private void LoadForSheet(bool wait, Func<System.Threading.Tasks.Task<bool>> load)
+    {
+        if (wait) _sheetLoads++;
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            bool changed = false;
+            try { changed = await load(); } catch (Exception ex) { Console.Error.WriteLine("[scheda] " + ex.GetType().Name); }
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (wait) _sheetLoads = Math.Max(0, _sheetLoads - 1);
+                InvalidateVisual();
+            });
+        });
+    }
+
     private void CloseDetail() { _detail = null; _detailCandidates = Array.Empty<LibraryItem>(); _menu = null; _menuKey = null; InvalidateVisual(); }
 
+    // La scheda (1320x860 in unita' base) non supera l'88% della larghezza e il 90% dell'altezza: a schermo intero sul
+    // MacBook (1470x956) la scala sull'altezza la portava al 95% e la scheda riempiva tutto, in finestra lasciava margini.
     private double DetailScale(Rect bounds) =>
-        Math.Max(.45, Math.Min(Math.Clamp(Math.Min(bounds.Width / 1460, bounds.Height / 950) * Density, .45, 4), bounds.Height / 900));
+        Math.Max(.45, Math.Min(Math.Min(Math.Clamp(Math.Min(bounds.Width / 1460, bounds.Height / 950) * Density, .45, 4), bounds.Height / 900),
+            Math.Min(bounds.Width * .88 / 1320, bounds.Height * .90 / 860)));
 
     private Rect DetailSheetBounds(Rect bounds, double scale)
     {
@@ -96,8 +118,9 @@ internal sealed partial class LibraryView
         ctx.FillRectangle(B(DarkBack), modal);
         var hero = new Rect(modal.X, modal.Y, modal.Width, Math.Round(modal.Height * 0.62));
         var bmp = Image(item.WideArtPath ?? item.ArtPath, hero.Width);
-        if (bmp != null) DrawCover(ctx, bmp, hero, .5, .3);
-        else DrawGeneratedArt(ctx, hero, item.Title, hero: true, item.Category);
+        void Empty() => DrawGeneratedArt(ctx, hero, item.Title, hero: true, item.Category);
+        if (bmp != null) DrawSheetArt(ctx, bmp, hero, .5, .3, Empty);
+        else Empty();
         ctx.FillRectangle(B(A(DarkBack, 70)), hero);
         ctx.FillRectangle(Horizontal(DarkBack, (0, 250), (0.16, 238), (0.3, 200), (0.46, 132), (0.62, 64), (0.8, 18), (1, 0)), hero);
         ctx.FillRectangle(Vertical(DarkBack, (0, 0), (0.35, 10), (0.6, 70), (0.8, 170), (0.92, 232), (1, 255)), hero);
@@ -112,8 +135,9 @@ internal sealed partial class LibraryView
         using (ctx.PushClip(new RoundedRect(poster, D(8))))
         {
             var art = Image(item.ArtPath, poster.Width);
-            if (art != null) DrawCover(ctx, art, poster);
-            else DrawGeneratedArt(ctx, poster, titleText ?? DetailTitle(item), false, item.Category);
+            void Empty() => DrawGeneratedArt(ctx, poster, titleText ?? DetailTitle(item), false, item.Category);
+            if (art != null) DrawSheetArt(ctx, art, poster, .5, .5, Empty);
+            else Empty();
         }
         double x = poster.Right + D(40);
         double textW = Math.Max(D(360), Math.Min(D(720), modal.Right - x - D(80)));
@@ -270,11 +294,7 @@ internal sealed partial class LibraryView
         {
             TextAt(ctx, Spaced("Regia"), headPt, DisplaySemibold, Color.FromRgb(160, 172, 184), new Rect(r.X, r.Y, directorW, D(20)));
             var photo = new Rect(r.X, r.Y + D(28), face, face);
-            // Film in locale: la foto del regista non sta nei metadati salvati, si prende dalla troupe TMDb (cache su disco).
-            string? directorPhoto = item.DirectorPhoto ?? CrewFor(item)?.FirstOrDefault(c => c.Job == "Director" &&
-                string.Equals(c.Name, item.Director, StringComparison.OrdinalIgnoreCase) && c.ProfileUrl != null)?.ProfileUrl
-                ?? CrewFor(item)?.FirstOrDefault(c => c.Job == "Director" && c.ProfileUrl != null)?.ProfileUrl;
-            DrawFace(ctx, photo, directorPhoto, item.Director!, namePt);
+            DrawFace(ctx, photo, item.DirectorPhoto ?? DirectorPhotoFromCrew(item), item.Director!, namePt);
             TextAt(ctx, item.Director!, namePt, DisplaySemibold, Colors.White, new Rect(photo.Right + D(16), photo.Y + face / 2 - D(24), directorW - face - D(36), D(24)));
         }
         if (cast.Count == 0) return D(104);
@@ -311,12 +331,24 @@ internal sealed partial class LibraryView
     }
 
     /// <summary>Volto tondo; senza foto le iniziali su un disco scuro.</summary>
+    /// <summary>
+    /// Film e serie della libreria del Mac: la foto del regista non arriva con i metadati (solo Jellyfin la manda), si
+    /// prende dalla troupe di TMDb, la stessa della pagina Troupe (cache su disco, poi rete in sottofondo).
+    /// </summary>
+    private string? DirectorPhotoFromCrew(LibraryItem item)
+    {
+        if (CrewFor(item) is not { } crew || string.IsNullOrWhiteSpace(item.Director)) return null;
+        string first = item.Director.Split(',')[0].Trim();
+        var directors = crew.Where(c => c.Job is "Director" or "Creator" && !string.IsNullOrWhiteSpace(c.ProfileUrl)).ToList();
+        return (directors.FirstOrDefault(c => string.Equals(c.Name, first, StringComparison.OrdinalIgnoreCase)) ?? directors.FirstOrDefault())?.ProfileUrl;
+    }
+
     private void DrawFace(DrawingContext ctx, Rect photo, string? path, string name, double pt)
     {
         var bmp = Image(path, photo.Width);
         using (ctx.PushClip(new RoundedRect(photo, photo.Width / 2)))
         {
-            if (bmp != null) DrawCover(ctx, bmp, photo, .5, .25);
+            if (bmp != null) DrawSheetArt(ctx, bmp, photo, .5, .25, () => ctx.FillRectangle(B(Color.FromRgb(34, 40, 48)), photo));
             else
             {
                 ctx.FillRectangle(B(Color.FromRgb(34, 40, 48)), photo);
@@ -345,7 +377,13 @@ internal sealed partial class LibraryView
                 related = await CinecorePlayer2025.Utilities.TraktLibrary.RelatedInLibraryAsync(tmdbId, CollectTitlesForRecommendations(), timeout.Token).ConfigureAwait(false);
             }
             catch (Exception ex) { Console.Error.WriteLine("[TRAKT] affini: " + ex.Message); }
-            Dispatcher.UIThread.Post(() => { _traktRelated[path] = related; if (related.Count > 0) InvalidateVisual(); });
+            Dispatcher.UIThread.Post(() =>
+            {
+                // L'ordine dei Consigliati cambia: in dissolvenza, non di colpo.
+                if (related.Count > 0 && _detail?.Path == path && !_sheetTransition.Active) BeginSheetTransition();
+                _traktRelated[path] = related;
+                if (related.Count > 0) InvalidateVisual();
+            });
         });
         return null;
     }
@@ -387,8 +425,9 @@ internal sealed partial class LibraryView
             using (ctx.PushClip(new RoundedRect(card, D(8))))
             {
                 var bmp = Image(item.WideArtPath ?? item.ArtPath, card.Width);
-                if (bmp != null) DrawCover(ctx, bmp, card, .5, .3);
-                else DrawGeneratedArt(ctx, card, item.Title, hero: true, item.Category);
+                void Empty() => DrawGeneratedArt(ctx, card, item.Title, hero: true, item.Category);
+                if (bmp != null) DrawSheetArt(ctx, bmp, card, .5, .3, Empty);
+                else Empty();
                 ctx.FillRectangle(new RadialGradientBrush
                 {
                     RadiusX = new RelativeScalar(0.72, RelativeUnit.Relative), RadiusY = new RelativeScalar(0.82, RelativeUnit.Relative),

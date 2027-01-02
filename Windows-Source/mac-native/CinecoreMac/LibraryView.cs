@@ -55,13 +55,47 @@ internal sealed partial class LibraryView : Control
     private string _category = "Movies"; // Movies | TV Series | Music | Videos | Photos | Favourites | WatchHistory | Playlists
     private List<LibraryItem> _items = new();
     private double _scroll, _scrollTarget, _scrollMax;
-    private readonly DispatcherTimer _frames;
+    private readonly FrameTimer _frames;
     private readonly DispatcherTimer _heroTimer;
     private readonly SurfaceCrossfade _pageTransition;
+    /// <summary>Apertura di una scheda (film, serie, album): si vede quando sfondo, locandina e volti sono pronti.</summary>
+    private readonly SurfaceCrossfade _sheetTransition;
+    private int _sheetLoads; // dati della scheda ancora in arrivo dal server
+    private void BeginSheetTransition() { _qaSheetAt = Environment.TickCount64; _qaSheetSeen = false; _sheetTransition.Begin(); }
+    private static readonly bool QaSheets = Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") is { Length: > 0 };
+    private long _qaSheetAt; private bool _qaSheetSeen;
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Bitmap, object> ArtArrived = new();
+
+    /// <summary>Immagine di una scheda: se arriva dopo il segnaposto entra in dissolvenza invece che di colpo.</summary>
+    private void DrawSheetArt(DrawingContext ctx, Bitmap bmp, Rect dest, double fx, double fy, Action? placeholder = null)
+    {
+        double t = ArtArrived.TryGetValue(bmp, out var at) ? Math.Clamp((Environment.TickCount64 - (long)at) / 220.0, 0, 1) : 1;
+        if (t >= 1) { DrawCover(ctx, bmp, dest, fx, fy); return; }
+        placeholder?.Invoke();
+        using (ctx.PushOpacity(1 - (1 - t) * (1 - t))) DrawCover(ctx, bmp, dest, fx, fy);
+        Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
+    }
 
     public LibraryView()
     {
         _pageTransition = new SurfaceCrossfade(this);
+        _sheetTransition = new SurfaceCrossfade(this);
+        // [NOI, 2026-11-26] Automix: la voce dei brani dal testo sincronizzato gia' salvato (righe non vuote, al massimo 6 s
+        // ciascuna: una riga che dura fino alla successiva comprende anche le pause strumentali).
+        CinecorePlayer2025.Audio.AutomixAnalyzer.VoiceSpans = path =>
+        {
+            var lines = LyricsService.StoredSyncedLines(path);
+            if (lines == null) return null;
+            var spans = new List<(double, double)>();
+            foreach (var line in lines)
+            {
+                string text = line.Text.Trim();
+                if (text.Length == 0 || text == "♪") continue;
+                double end = line.EndTimeSeconds is double e && e > line.TimeSeconds ? e : line.TimeSeconds + 4;
+                spans.Add((line.TimeSeconds, Math.Min(end, line.TimeSeconds + 6)));
+            }
+            return spans.Count > 0 ? spans : null;
+        };
         Focusable = true;
         ClipToBounds = true;
         // Livelli figli (PaintLayer): prima le barrette del brano in corso, sopra la barra della musica.
@@ -69,7 +103,7 @@ internal sealed partial class LibraryView : Control
         VisualChildren.Add(_spotLayer);
         _barLayer = new PaintLayer(RenderBarLayer);
         VisualChildren.Add(_barLayer);
-        _frames = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => StepFrames());
+        _frames = new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => StepFrames());
         _heroTimer = new DispatcherTimer(TimeSpan.FromSeconds(45), DispatcherPriority.Background, (_, _) => { if (_view == "Home" && _menu == null) NextHero(); });
         _heroTimer.Start();
         MacNetwork.Restored += OnNetworkRestored;
@@ -104,12 +138,14 @@ internal sealed partial class LibraryView : Control
         else if (ActiveServer is { } server)
         {
             var catalog = NetworkStore.Catalog(server.Key);
-            _items = catalog?.Where(i => favourites ? Favorites.Contains(i.Path) : i.Category == cat).ToList() ?? new List<LibraryItem>();
+            _items = catalog?.Where(i => !HiddenLibraryStore.Contains(i.Path)) is { } shown
+                ? favourites ? FavouriteItems(shown) : shown.Where(i => i.Category == cat).ToList() : new List<LibraryItem>();
             if (catalog == null && !_networkLoading && _networkStatus.Length == 0) _ = ConnectAsync(server);
             // Catalogo dal disco: subito a schermo, il server lo aggiorna in sottofondo (una volta per sessione).
             else if (catalog != null && !_networkLoading && NetworkStore.NeedsRefresh(server.Key)) _ = ConnectAsync(server, quiet: true);
         }
-        else _items = favourites ? LibraryStore.Items("Movies").Concat(LibraryStore.Items("TV Series")).Where(i => Favorites.Contains(i.Path)).ToList() : LibraryStore.Items(cat);
+        else _items = favourites ? FavouriteItems(FavouriteCategories.SelectMany(LibraryStore.Items)) : LibraryStore.Items(cat);
+        if (favourites) PickFavouriteTab();
         if (_heroDeck.Count == 0 || _heroDeck.Any(h => !_items.Contains(h))) BuildHeroDeck();
         else TopUpHeroDeck();
         RefreshResume();
@@ -243,7 +279,7 @@ internal sealed partial class LibraryView : Control
                 if (file != null)
                 {
                     await ImageDecodes.WaitAsync();
-                    try { using var fs = File.OpenRead(file); loaded = Bitmap.DecodeToWidth(fs, width, BitmapInterpolationMode.HighQuality); }
+                    try { using var fs = File.OpenRead(HeicPhotos.Readable(file)); loaded = Bitmap.DecodeToWidth(fs, width, BitmapInterpolationMode.HighQuality); }
                     catch { }
                     finally { ImageDecodes.Release(); }
                 }
@@ -252,6 +288,7 @@ internal sealed partial class LibraryView : Control
                     Loading.TryRemove(key, out _);
                     if (loaded != null)
                     {
+                        if (!ReadySize.ContainsKey(path)) ArtArrived.AddOrUpdate(loaded, Environment.TickCount64);
                         Images[key] = loaded; ImageUse[key] = Environment.TickCount64; ReadySize[path] = key;
                         _imageBytes += (long)loaded.PixelSize.Width * loaded.PixelSize.Height * 4;
                         // Mai scartare cio' che e' a schermo (usato negli ultimi 2 s): con il limite di prima le copertine
@@ -396,6 +433,11 @@ internal sealed partial class LibraryView : Control
         // Tutta la pagina, anche sotto la barra: sulla Home la foto del banner passa sotto il menu e li' cambiava di colpo.
         bool pageLoading = _networkLoading && ActiveServer != null;
         // Copia della pagina per il vetro della barra della musica: senza transizioni, menu e barra stessa.
+        // [NOI, 2026-11-24] Il fondo pieno della barra sta sotto la foto della pagina vecchia che sfuma, come il resto della
+        // pagina nuova. Prima entrava sopra di lei (Reveal): da una pagina col banner (Musica) a una senza (Serie TV) la
+        // striscia della barra sfumava in modo diverso dal resto e per un attimo si vedeva un riquadro scuro.
+        if (!BarTransparent && !_glassCapture && !_pageTransition.Capturing && !_barWasOpaque && _pageTransition.Reveal < 1)
+            ctx.FillRectangle(B(Back), new Rect(0, 0, page.Width, BarH + Math.Round(TopShift)));
         if (!_glassCapture) _pageTransition.Draw(ctx, page, !pageLoading && _pendingImages == 0, !pageLoading);
         if (_pageTransition.Capturing && !_glassCapture)
         {
@@ -410,12 +452,17 @@ internal sealed partial class LibraryView : Control
         _mouse = realMouse;
         _hitFloor = sheet ? _hits.Count : 0;
         DrawOnboarding(ctx, page);
+        int pagePending = _pendingImages;
         DrawDetail(ctx, page);
         DrawSeries(ctx, page);
         // Prima la playlist: un album aperto dai suoi consigli le sta sopra, e chiudendolo si torna alla playlist.
         DrawPlaylistSheet(ctx, page);
         DrawAlbumSheet(ctx, page);
         DrawFolders(ctx, page);
+        if (QaSheets && _sheetTransition.Active && !_sheetTransition.Capturing && _sheetTransition.Reveal is > 0 and < 1 && !_qaSheetSeen)
+        { _qaSheetSeen = true; Console.Error.WriteLine($"[scheda] visibile dopo {Environment.TickCount64 - _qaSheetAt} ms, immagini in arrivo {_pendingImages - pagePending}, dati {_sheetLoads}"); }
+        if (!_glassCapture && !_fsPageCapture) _sheetTransition.Draw(ctx, page, _pendingImages == pagePending && _sheetLoads == 0, true);
+        if (_sheetTransition.Capturing) return;
         if (_fsPageCapture) return;
     fullscreen:
         DrawMusicFullscreen(ctx, page);
@@ -463,7 +510,8 @@ internal sealed partial class LibraryView : Control
     {
         // Sulla Home la barra e' trasparente sopra il banner e si riempie man mano che la pagina scorre.
         // Il fondo pieno entra con la pagina (Reveal): prima compariva di colpo sopra la Home che sfumava (lampo nero).
-        if (!BarTransparent) ctx.FillRectangle(B(A(Back, _barWasOpaque ? 255 : 255 * _pageTransition.Reveal)), bar);
+        // Durante il cambio da una pagina col banner il fondo e' gia' sotto la foto che sfuma (vedi RenderCore).
+        if (!BarTransparent && (_barWasOpaque || _pageTransition.Reveal >= 1)) ctx.FillRectangle(B(Back), bar);
 
         string? moreOpen = MoreKeys.FirstOrDefault(CategoryOpen);
         var sections = new List<(string Key, string Label, bool Selected)>
@@ -1093,9 +1141,36 @@ internal sealed partial class LibraryView : Control
         _localResume = new(StringComparer.Ordinal);
         try
         {
+            var moved = new List<(string Path, double Position, double Duration, DateTime SavedAt)>();
             foreach (var e in CinecorePlayer2025.Engines.PlaybackResumeStore.LoadAll())
-                if (e.PositionSeconds > 0 && e.DurationSeconds > 0 && !CinecorePlayer2025.Engines.PlaybackResumeStore.IsHidden(e.MediaPath, e.SavedAt))
+                if (e.PositionSeconds > 0 && e.DurationSeconds > 0 && e.PositionSeconds < e.DurationSeconds * 0.97 && e.DurationSeconds - e.PositionSeconds > 15
+                    && !CinecorePlayer2025.Engines.PlaybackResumeStore.IsHidden(e.MediaPath, e.SavedAt))
+                {
                     _localResume[e.MediaPath] = (e.PositionSeconds, e.DurationSeconds, e.SavedAt);
+                    if (Path.IsPathRooted(e.MediaPath) && !e.MediaPath.StartsWith("/Volumes/", StringComparison.Ordinal) && Directory.Exists(Path.GetPathRoot(e.MediaPath)) && !File.Exists(e.MediaPath))
+                        moved.Add((e.MediaPath, e.PositionSeconds, e.DurationSeconds, e.SavedAt));
+                }
+            // [NOI, 2026-11-27] File spostato dopo averlo guardato (es. da Download a Download/Film): la ripresa salvata col
+            // percorso vecchio va al titolo della libreria con lo stesso nome di file, se e' uno solo e non ne ha una piu'
+            // recente. Prima la scheda diceva "Riproduci" e il film ripartiva dall'inizio.
+            if (moved.Count > 0)
+            {
+                var byName = LibraryStore.Items("Movies").Concat(LibraryStore.Items("TV Series")).Concat(LibraryStore.Items("Videos"))
+                    .Where(i => !i.IsNetwork).GroupBy(i => Path.GetFileName(i.Path), StringComparer.OrdinalIgnoreCase)
+                    .Where(g => g.Select(i => i.Path).Distinct(StringComparer.Ordinal).Count() == 1)
+                    .ToDictionary(g => g.Key, g => g.First().Path, StringComparer.OrdinalIgnoreCase);
+                // Visto dopo quella ripresa (finito o ripreso dal percorso nuovo): la ripresa vecchia non vale piu'.
+                var watched = CinecorePlayer2025.Engines.WatchHistoryStore.LoadAll().Concat(CinecorePlayer2025.Engines.WatchHistoryStore.LoadInProgress())
+                    .GroupBy(e => e.MediaPath, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Max(e => e.LastWatchedAtUtc), StringComparer.Ordinal);
+                foreach (var m in moved.OrderBy(m => m.SavedAt))
+                {
+                    _localResume.Remove(m.Path);
+                    if (!byName.TryGetValue(Path.GetFileName(m.Path), out var now)) continue;
+                    if (watched.TryGetValue(now, out var seen) && seen > m.SavedAt.ToUniversalTime().AddMinutes(1)) continue;
+                    if (_localResume.TryGetValue(now, out var existing) && existing.SavedAt >= m.SavedAt) continue;
+                    _localResume[now] = (m.Position, m.Duration, m.SavedAt);
+                }
+            }
         }
         catch { }
         var result = new List<(LibraryItem, double, double, DateTime)>();
@@ -1119,7 +1194,7 @@ internal sealed partial class LibraryView : Control
                 .OrderByDescending(e => e.LastWatchedAtUtc)
                 .DistinctBy(e => e.MediaPath, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(e => e.MediaPath, StringComparer.OrdinalIgnoreCase);
-            foreach (var item in networkItems.Where(i => i.Category is "Movies" or "TV Series" or "Videos").DistinctBy(i => i.Path, StringComparer.OrdinalIgnoreCase))
+            foreach (var item in networkItems.Where(i => i.Category is "Movies" or "TV Series" or "Videos" && !HiddenLibraryStore.Contains(i.Path)).DistinctBy(i => i.Path, StringComparer.OrdinalIgnoreCase))
             {
                 // I cataloghi delle build precedenti non salvavano il punto di ripresa. Il diario lo conosce già.
                 if (item.ResumeSavedAt == default && networkHistory.TryGetValue(item.Path, out var saved))
@@ -1246,13 +1321,13 @@ internal sealed partial class LibraryView : Control
     // filtrava, ordinava e per le serie raggruppava tutta la libreria. Si riusa con gli stessi ingressi per al massimo
     // mezzo secondo: i filtri che dipendono da altro (Riprendi, Diario, Recenti) restano aggiornati entro quel tempo.
     private List<LibraryItem>? _collectionMemo;
-    private (List<LibraryItem> Items, int Count, string Query, string Filter, int Sort, string Category, string View) _collectionMemoKey;
+    private (List<LibraryItem> Items, int Count, string Query, string Filter, int Sort, string Category, string View, int FavTab) _collectionMemoKey;
     private long _collectionMemoAt;
     private const long CollectionMemoMs = 500;
 
     private List<LibraryItem> CollectionItems()
     {
-        var key = (_items, _items.Count, _query, _filter, _sortMode, _category, _view);
+        var key = (_items, _items.Count, _query, _filter, _sortMode, _category, _view, _favTab);
         long now = Environment.TickCount64;
         if (_collectionMemo != null && now - _collectionMemoAt < CollectionMemoMs && ReferenceEquals(key.Item1, _collectionMemoKey.Items)
             && key.Equals(_collectionMemoKey)) return _collectionMemo;
@@ -1270,8 +1345,8 @@ internal sealed partial class LibraryView : Control
             if (_filter != "All") return ApplyFilterSortSearch(_items).ToList();
             var tokens = Tokens(_query); return _items.Where(i => tokens.All(Haystack(i).Contains)).ToList();
         }
-        var items = ApplyFilterSortSearch(_items).ToList();
-        if (_category != "TV Series") return items;
+        var items = ApplyFilterSortSearch(_category == "Favourites" ? FavouriteTabItems(_favTab) : _items).ToList();
+        if (_category != "TV Series" && !(_category == "Favourites" && _favTab == FavSeries)) return items;
         // Serie: una locandina per serie (il primo episodio in ordine), come i gruppi di Windows.
         return items.GroupBy(i => (i.SeriesTitle ?? i.Title).Trim(), StringComparer.CurrentCultureIgnoreCase)
             .Select(g => g.OrderBy(e => e.SeasonNumber ?? 0).ThenBy(e => e.EpisodeNumber ?? 0).First()).ToList();
@@ -1287,7 +1362,9 @@ internal sealed partial class LibraryView : Control
         double gridTop = titleY + Math.Max(74, S(74));
         bool hasFolders = _category is "Movies" or "TV Series" or "Videos" or "Favourites" or "Photos" or "Music" or "WatchHistory";
         var visible = hasFolders ? CollectionItems() : new List<LibraryItem>();
-        DrawAlsoIn(ctx, new Rect(content.X, titleY, content.Width, S(34)));
+        // Sotto la barra, sopra le copertine; nella Musica accanto al selettore "Album ⌄".
+        double alsoX = _category == "Music" ? S(170) : 0;
+        DrawAlsoIn(ctx, new Rect(content.X + alsoX, gridTop - S(49), Math.Max(1, content.Width - alsoX), S(34)));
         if (_category == "WatchHistory") DrawDiaryHeader(ctx, new Rect(content.X, BarH + S(4), content.Width, S(34)));
         if (_category == "Playlists") { DrawPlaylistsPage(ctx, new Rect(content.X, gridTop, content.Width, Math.Max(1, page.Bottom - gridTop))); return; }
         if (visible.Count == 0 && (_query.Trim().Length > 0 || _filter != "All") && _items.Count > 0)
@@ -1320,6 +1397,15 @@ internal sealed partial class LibraryView : Control
             else if (_musicTab == 2) DrawTrackList(ctx, area, visible);
             else DrawMusicGrid(ctx, area, visible);
             return;
+        }
+        if (_category == "Favourites")
+        {
+            // Come la Musica: "Film ⌄" in alto a sinistra sceglie la sezione dei preferiti.
+            double favTop = DrawFavouritesHeader(ctx, content, gridTop - S(52));
+            var favArea = new Rect(content.X, favTop, content.Width, Math.Max(1, page.Bottom - favTop));
+            if (_favTab == FavAlbums) { DrawMusicGrid(ctx, favArea, visible); return; }
+            if (_favTab == FavTracks) { DrawTrackList(ctx, favArea, visible); return; }
+            if (_favTab is FavVideos or FavPhotos) { DrawTemporalGrid(ctx, favArea, visible); return; }
         }
         if (UsesTemporalSections(_category))
         {
@@ -1505,11 +1591,11 @@ internal sealed partial class LibraryView : Control
         if (_heroPrevIndex >= 0) busy = true;
         if ((DateTime.UtcNow - _searchAnimAt).TotalMilliseconds < SearchAnimMs + 20) busy = true;
         if (_detail != null && (DateTime.UtcNow - _detailOpenedAt).TotalMilliseconds < 260) busy = true;
-        if (_foldersOpen && (DateTime.UtcNow - _foldersOpenedAt).TotalMilliseconds < 260) busy = true;
+        if (_foldersOpen && (DateTime.UtcNow - _foldersOpenedAt).TotalMilliseconds < 440) busy = true;
         if (PhotoOpen && (DateTime.UtcNow - _photoOpenedAt).TotalMilliseconds < 220) busy = true;
         if (_album != null && (DateTime.UtcNow - _albumOpenedAt).TotalMilliseconds < 240) busy = true;
         if (_seriesName != null && ((DateTime.UtcNow - _seriesOpenedAt).TotalMilliseconds < 260 || (DateTime.UtcNow - _seriesScrollAt).TotalMilliseconds < SeriesScrollMs + 20)) busy = true;
-        if (Math.Abs(_scroll - _scrollTarget) > 0.5) { _scroll += (_scrollTarget - _scroll) * 0.25; busy = true; }
+        if (Math.Abs(_scroll - _scrollTarget) > 0.5) { _scroll += (_scrollTarget - _scroll) * _frames.Ease(.25); busy = true; }
         else _scroll = _scrollTarget;
         InvalidateVisual();
         if (Environment.TickCount64 - _heroPhotoAt < 340) busy = true;
@@ -1528,6 +1614,7 @@ internal sealed partial class LibraryView : Control
             _query = ""; _alsoIn.Clear();
             SetSearchOpen(false);
         }
+        ClearPicks();
         if (key is "Home" or "Movies" or "TV Series" or "Music" or "Videos" or "Photos" or "Favourites" or "WatchHistory" or "Playlists" or "Network") BeginPageTransition();
         if (key is "Home" or "Movies" or "TV Series" or "Music" or "Videos" or "Photos" or "Favourites" or "WatchHistory" or "Playlists" && _query.Length > 0)
         {
@@ -1611,8 +1698,19 @@ internal sealed partial class LibraryView : Control
         string? folder = await PickFolder();
         if (string.IsNullOrWhiteSpace(folder)) return;
         string category = _view == "Collection" && LibraryStore.FolderCategories.Contains(_category) ? _category : "Movies";
+        if (RefuseFilmFolderInVideos(category, folder)) return;
         LibraryStore.AddRoot(category, folder);
+        RefreshFolderWatchers();
         await ScanCategoryAsync(category);
+    }
+
+    /// <summary>[NOI, 2026-12-03] Una cartella gia' in Film o Serie TV non si aggiunge a Video: sono film, non video personali.</summary>
+    private bool RefuseFilmFolderInVideos(string category, string folder)
+    {
+        if (category != "Videos" || LibraryStore.FilmCategoryCovering(folder) is not { } film) return false;
+        Toast?.Invoke(film == "TV Series" ? "Questa cartella è già nelle Serie TV: in Video vanno i video personali"
+            : "Questa cartella è già nei Film: in Video vanno i video personali");
+        return true;
     }
 
     private async Task ScanAsync()
@@ -1653,6 +1751,7 @@ internal sealed partial class LibraryView : Control
         {
             case "nav": Navigate(hit.Key); break;
             case "see-all": Navigate("Movies"); break;
+            case "fav-kind": OpenFavouritesKindMenu(); break;
             case var rate when rate.StartsWith("diary-rate:", StringComparison.Ordinal):
                 if (hit.Item != null) SetDiaryRating(hit.Item.Path, int.Parse(rate["diary-rate:".Length..]));
                 break;
@@ -1768,6 +1867,7 @@ internal sealed partial class LibraryView : Control
         e.Handled = true;
         Focus();
         var button = e.GetCurrentPoint(this).Properties;
+        if (button.IsLeftButtonPressed && PickPressed(e.GetPosition(this), e.KeyModifiers)) return;
         if (button.IsRightButtonPressed || (button.IsLeftButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Control)))
         {
             _contextPress = true;
@@ -1849,6 +1949,7 @@ internal sealed partial class LibraryView : Control
     {
         if (_signIn != null && e.Key == Key.Escape) { CloseSignIn(null); e.Handled = true; return; }
         if (HandlePhotoKey(e)) return;
+        if (PickKey(e)) { e.Handled = true; return; }
         if (_playlistCreate != null) { PlaylistCreateKey(e); e.Handled = true; return; }
         // Con un album aperto sopra la playlist (dai consigli), Esc chiude prima l'album.
         if (_playlistOpen != null && _album == null && e.Key == Key.Escape) { _playlistOpen = null; InvalidateVisual(); e.Handled = true; return; }

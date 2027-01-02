@@ -43,10 +43,13 @@ if ($LASTEXITCODE -ne 0) { throw "Publish del rilevatore delle sigle non riuscit
 # Componenti di terze parti usati dalla nuova interfaccia (niente runtime Python delle stem).
 $thirdSource = Join-Path $repo 'third-parties'
 $thirdTarget = Join-Path $payload 'third-parties'
-foreach ($name in @('madVR09217', 'MpcVideoRenderer-0.9.7.2387', 'XySubFilter_3.1.0.752_x64', 'mpv', 'ffmpeg', 'libaacs', 'rubberband', 'yt-dlp', 'installers')) {
+foreach ($name in @('madVR09217', 'MpcVideoRenderer-0.9.7.2387', 'XySubFilter_3.1.0.752_x64', 'mpv', 'ffmpeg', 'libaacs', 'rubberband', 'yamnet', 'yt-dlp', 'installers')) {
     $src = Join-Path $thirdSource $name
     if (-not (Test-Path -LiteralPath $src)) { throw "Componente mancante: $src" }
-    Copy-Item -LiteralPath $src -Destination (Join-Path $thirdTarget $name) -Recurse -Force
+    # dotnet publish le ha gia' messe: senza toglierle Copy-Item ne fa una seconda copia dentro la prima
+    $dst = Join-Path $thirdTarget $name
+    if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+    Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
 }
 
 # Niente file privati o di sviluppo.

@@ -31,7 +31,7 @@ internal sealed class TextMenuLayer : Control
     private int _hover = -1, _key = -1;
     private DateTime _openAt, _closeAt;
     private Action? _after;
-    private readonly DispatcherTimer _frames;
+    private readonly FrameTimer _frames;
 
     public event Action? Closed;
     public bool IsOpen => _items != null;
@@ -41,7 +41,7 @@ internal sealed class TextMenuLayer : Control
         IsVisible = false;
         Focusable = true;
         ClipToBounds = true;
-        _frames = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => Step());
+        _frames = new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => Step());
     }
 
     /// <summary>La misura del livello; prima della prima impaginazione quella della finestra che lo contiene.</summary>
@@ -131,8 +131,8 @@ internal sealed class TextMenuLayer : Control
         var page = new Rect(Bounds.Size);
         double veil = _closeAt != default ? Progress(0) : Math.Clamp((DateTime.UtcNow - _openAt).TotalMilliseconds / InMs, 0, 1);
         veil = 1 - (1 - veil) * (1 - veil);
-        ctx.FillRectangle(new SolidColorBrush(UiTheme.WithAlpha(UiTheme.Panel, (UiTheme.IsLight ? 228 : 222) * veil)), page);
         int rows = Rows;
+        MenuShade.Draw(ctx, page, veil, themed: true);
         for (int i = (int)_scroll; i < Math.Min(_items.Count, _scroll + rows); i++)
         {
             double eased = 1 - Math.Pow(1 - Progress(i - (int)_scroll), 3);

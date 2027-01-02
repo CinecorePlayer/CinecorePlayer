@@ -15,7 +15,7 @@ namespace CinecoreMac;
 /// sopra il video (DvdMenuView): uguali con MPV, madVR e MPC-VR. Ogni azione che cambia punto del disco (pulsante,
 /// menu, ricerca, capitolo) apre una nuova "generazione" del flusso e il motore la ricarica.
 /// </summary>
-internal sealed unsafe class MacDvdNav : IDisposable
+internal sealed unsafe class MacDvdNav : IDiscNav, IDisposable
 {
     // ---------------------------------------------------------------- libdvdnav
     private static IntPtr _lib;
@@ -171,6 +171,7 @@ internal sealed unsafe class MacDvdNav : IDisposable
 
     // ---------------------------------------------------------------- stato
     public string Root { get; }
+    public bool IsBluray => false;
     private readonly string _token = Guid.NewGuid().ToString("N");
     private IntPtr _nav;
     private readonly object _navLock = new();
@@ -308,6 +309,7 @@ internal sealed unsafe class MacDvdNav : IDisposable
                         len = 0;
                         break;
                     case EvStop:
+                        _stopped = true;
                         lock (_dataLock) { gen.Done = true; Monitor.PulseAll(_dataLock); }
                         len = 0;
                         break;
@@ -387,6 +389,7 @@ internal sealed unsafe class MacDvdNav : IDisposable
 
     private void OnNav()
     {
+        if (!InMenu && Title > 0) lock (_titleOf) _titleOf[_gen.Id] = Title;
         IntPtr pci = _currentPci(_nav);
         if (pci == IntPtr.Zero) return;
         byte* p = (byte*)pci;
@@ -699,8 +702,23 @@ internal sealed unsafe class MacDvdNav : IDisposable
         return true;
     }
 
+    // La lettura e' in anticipo sul motore: negli ultimi secondi del film il navigatore puo' essere gia' fermo o nel menu.
+    // Il titolo di ogni generazione permette di tornare indietro lo stesso (il flusso nuovo era vuoto, video fermo).
+    private readonly Dictionary<int, int> _titleOf = new();
+    private volatile bool _stopped;
+    public int EngineGeneration { get; set; }
+
+    /// <summary>Titolo che il motore sta mostrando, se il navigatore ne e' gia' uscito; altrimenti 0.</summary>
+    private int LeftTitle()
+    {
+        int shown = EngineGeneration > 0 ? EngineGeneration : CurrentGeneration;
+        if (!_stopped && (!InMenu || shown == CurrentGeneration)) return 0;
+        lock (_titleOf) return _titleOf.GetValueOrDefault(shown);
+    }
+
     public void Seek(double seconds)
     {
+        if (LeftTitle() is > 0 and var left) { PlayTitleAt(left, Math.Max(0, seconds)); return; }
         int r;
         lock (_navLock) r = _nav == IntPtr.Zero || InMenu ? 0 : _timeSearch(_nav, (ulong)(Math.Max(0, seconds) * 90000));
         if (r == Ok) AfterJump();
@@ -729,12 +747,19 @@ internal sealed unsafe class MacDvdNav : IDisposable
     public void PlayChapter(int chapter)
     {
         int r;
+        if (LeftTitle() is > 0 and var left)
+        {
+            lock (_navLock) r = _nav == IntPtr.Zero ? 0 : _partPlay(_nav, left, Math.Max(1, chapter));
+            if (r == Ok) AfterJump();
+            return;
+        }
         lock (_navLock) r = _nav == IntPtr.Zero || Title <= 0 ? 0 : _partPlay(_nav, Title, Math.Max(1, chapter));
         if (r == Ok) AfterJump();
     }
 
     private void AfterJump()
     {
+        _stopped = false;
         lock (_navLock) ReadDomain();
         NextGeneration(restart: true);
         Changed?.Invoke();

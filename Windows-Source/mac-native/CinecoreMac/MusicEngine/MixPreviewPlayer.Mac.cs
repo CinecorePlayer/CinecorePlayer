@@ -2,6 +2,7 @@
 using CinecorePlayer2025.Utilities;
 using CinecoreMac;
 using System;
+using System.IO;
 using System.Threading;
 
 namespace CinecorePlayer2025.Audio;
@@ -58,8 +59,11 @@ internal sealed class MixPreviewPlayer : IDisposable
         return Start(Render, Clock, lane, decoder);
     }
 
+    /// <summary>Prove: 'A' o 'B' fa scrivere un solo brano del passaggio (vedi automix-batch).</summary>
+    internal static char QaOnly;
+
     public bool PlayTransition(string fromPath, string toPath, double start, double outAt, double inAt,
-        double fade, TransitionCurves? curves, float volume, double speed, double outSpeed = 1)
+        double fade, TransitionCurves? curves, float volume, double speed, double outSpeed = 1, double gainDb = 0)
     {
         Stop();
         CinecoreAudioDecoder? a = null, aSlow = null;
@@ -83,6 +87,9 @@ internal sealed class MixPreviewPlayer : IDisposable
         var outgoing = new float[Chunk * Channels];
         var incoming = new float[Chunk * Channels];
         long frame = 0, flush = limiter.LatencyFrames;
+        // Margine misurato sul suono vero, come nel motore (EnergyNorm): medie scorrevoli di ~0,3 s.
+        double loudRef = -1, loudSum = -1, curNorm = 1;
+        static double Power(float[] x, int n) { double sum = 0; for (int i = 0; i < n; i++) sum += x[i] * x[i]; return n > 0 ? sum / n : 0; }
 
         int Render(float[] target, int frames)
         {
@@ -96,20 +103,48 @@ internal sealed class MixPreviewPlayer : IDisposable
             int gotB = ReadFrames(b, incoming.AsSpan(0, bCount * Channels));
             long mixStart = Math.Max(0, frame + dry - outFrame);
 
+            double rawA = curves != null ? Power(outgoing, gotA * Channels) * gotA / Math.Max(1, Math.Max(gotA, gotB)) : 0;
+            double rawB = curves != null ? Power(incoming, gotB * Channels) * gotB / Math.Max(1, Math.Max(gotA, gotB)) : 0;
             outDeck?.Process(outgoing, gotA * Channels, mixStart, fadeFrames);
             inDeck?.Process(incoming, gotB * Channels, mixStart, fadeFrames);
+            // Prove (banco dell'Automix): un solo brano del passaggio.
+            if (QaOnly == 'A') Array.Clear(incoming, 0, gotB * Channels); else if (QaOnly == 'B') { Array.Clear(outgoing, 0, gotA * Channels); buffer[..(dry * Channels)].Clear(); }
             int mixed = Math.Max(gotA, gotB);
+            double normStep = 0;
+            if (curves != null && mixed > 0)
+            {
+                double pMid = Math.Clamp((mixStart + mixed / 2.0) / fadeFrames, 0, 1), uMid = Math.Clamp((pMid - 0.5) / 0.5, 0, 1);
+                double g = gainDb == 0 ? 1 : Math.Pow(10, gainDb * (1 - uMid * uMid * (3 - 2 * uMid)) / 20);
+                double sum = 0;
+                for (int i = 0; i < mixed * Channels; i++)
+                {
+                    double v = (i < gotA * Channels ? outgoing[i] : 0) + (i < gotB * Channels ? incoming[i] * g : 0);
+                    sum += v * v;
+                }
+                sum /= mixed * Channels;
+                double reference = Math.Max(rawA, rawB * g * g), k = 1 - Math.Exp(-mixed / (0.3 * Rate));
+                loudRef = loudRef < 0 ? reference : loudRef + (reference - loudRef) * k;
+                loudSum = loudSum < 0 ? sum : loudSum + (sum - loudSum) * k;
+                double goal = loudSum <= 1e-10 ? 1 : Math.Clamp(Math.Sqrt(loudRef / loudSum), 0.70710678, 1);
+                normStep = (goal - curNorm) / mixed;
+            }
             for (int f = 0; f < mixed; f++)
             {
                 double progress = Math.Clamp((mixStart + f) / (double)fadeFrames, 0, 1);
                 double ga = curves?.OutVolumeAt(progress) ?? Math.Cos(progress * Math.PI / 2);
                 double gb = curves?.InVolumeAt(progress) ?? Math.Sin(progress * Math.PI / 2);
-                float norm = (float)(1 / Math.Sqrt(Math.Max(1, ga * ga + gb * gb)));
+                // Pareggio di livello del brano che entra, come nel motore: pieno fino a meta', poi torna a 0 dB.
+                double u = Math.Clamp((progress - 0.5) / 0.5, 0, 1);
+                double level = gainDb == 0 ? 1 : Math.Pow(10, gainDb * (1 - u * u * (3 - 2 * u)) / 20);
+                gb *= level;
+                float norm;
+                if (curves != null) { norm = (float)curNorm; curNorm += normStep; }
+                else norm = (float)(1 / Math.Sqrt(Math.Max(1, ga * ga + gb * gb)));
                 for (int c = 0; c < Channels; c++)
                 {
                     int i = f * Channels + c;
                     double sampleA = f >= gotA ? 0 : outgoing[i] * (outDeck == null ? ga : 1);
-                    double sampleB = f >= gotB ? 0 : incoming[i] * (inDeck == null ? gb : 1);
+                    double sampleB = f >= gotB ? 0 : incoming[i] * (inDeck == null ? gb : level);
                     buffer[(dry + f) * Channels + c] = (float)(sampleA + sampleB) * norm;
                 }
             }
@@ -160,6 +195,18 @@ internal sealed class MixPreviewPlayer : IDisposable
     private bool Start(Func<float[], int, int> render, Func<long, (double?, double?)> clock, Lane mode, params IDisposable[] owned)
     {
         LastError = null;
+        // Prove: CINECORE_PREVIEW_DUMP=file scrive l'anteprima (float32, interleaved) invece di suonarla.
+        if (Environment.GetEnvironmentVariable("CINECORE_PREVIEW_DUMP") is { Length: > 0 } dump)
+        {
+            var buffer = new float[Chunk * Channels];
+            using (var file = File.Create(dump))
+                for (int frames; (frames = render(buffer, Chunk)) > 0;)
+                    file.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(buffer.AsSpan(0, frames * Channels)));
+            foreach (var item in owned) item.Dispose();
+            Console.Error.WriteLine("[qa] anteprima scritta in " + dump);
+            LastError = "scritta su file";
+            return false;
+        }
         var output = new MacPcmOutput();
         var block = new float[Chunk * Channels];
         bool ended = false;

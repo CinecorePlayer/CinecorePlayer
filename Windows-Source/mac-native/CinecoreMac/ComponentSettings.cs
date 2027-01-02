@@ -130,7 +130,7 @@ internal static class ComponentSettings
                 N("BufferDuration", "Buffer", "50", "", C("0", "Predefinito"), C("50", "50 ms"), C("100", "100 ms"), C("200", "200 ms")),
                 T("UseBitExactOutput", "Uscita bit-exact", "1"),
                 T("UseSystemLayoutChannels", "Canali come in Windows", "1"),
-                T("ReleaseDeviceIdle", "Libera il dispositivo in pausa", "1"),
+                T("ReleaseDeviceIdle", "Libera il dispositivo in pausa", "0", "Disattiva per evitare di riaprire il collegamento HDMI alla ripresa."),
             }),
             new Section("Elaborazione", new[]
             {
@@ -568,6 +568,12 @@ internal static class ComponentSettings
             bool style = false;
             foreach (var s in Sections(tab).SelectMany(x => x.Settings))
             {
+                if (tab == "MPC Audio Renderer" && s.Key == "ReleaseDeviceIdle")
+                {
+                    if (GetStored(tab, s) == "0") args.Add("--keep-audio-open");
+                    else { args.Add("--release-audio-idle"); }
+                    continue;
+                }
                 bool overridden = Overridden(tab, s, out string presetValue);
                 // Voce che qualche preset cambia: nel registro si riscrive sempre il valore normale, cosi' il valore di un
                 // preset usato prima non resta per i film dopo (madVR invece lo rimette il VideoHost, vedi --madvr-try).

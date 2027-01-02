@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.4.1-Avalonia-Windows"><img src="https://img.shields.io/badge/Windows-Beta%204.1%20(0.4.1)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Beta 4.1"></a>
+  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.4.2-Avalonia-Windows"><img src="https://img.shields.io/badge/Windows-Beta%204.2%20(0.4.2)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Beta 4.2"></a>
   <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.3-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.3%20(0.1.3)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.3"></a>
 </p>
 
@@ -33,6 +33,16 @@
 **Free. No ads, no account, no telemetry.** Built in C# / .NET 9 with one Avalonia interface on both systems. Source-available, non-commercial ([license](#-license)).
 
 > **Status: beta.** Everything below works in everyday use, but it needs more testing on other GPUs, displays, audio devices and networks, and parts of the interface may still change.
+
+### 🆕 New on Windows: Beta 4.2
+
+- **Blu-ray menus** (HDMV), and protected Blu-rays through MakeMKV or your own `KEYDB.cfg` (experimental).
+- **Video Picture in Picture** with every engine.
+- **Audio sync** redesigned: two waves that move with the film, or an automatic search that handles different speeds and cuts.
+- **RGB channels** in the HDR/SDR analysis, live and over the whole film.
+- **Phone remote:** new queue, *Resume* in the library and live charts of the computer status.
+- **Photos:** new viewer and editor, with 12 drawing tools; `.heic` and `.tif` files.
+- **Watch together** (experimental): the same film in sync in two homes.
 
 ### 🆕 New on the Mac: Beta 1.2 and hotfix 1.3
 
@@ -78,9 +88,9 @@
 
 All builds are on the [Releases page](https://github.com/CinecorePlayer/CinecorePlayer/releases).
 
-### Windows — Beta 4.1 (0.4.1)
+### Windows — Beta 4.2 (0.4.2)
 
-Download `CinecorePlayer2026-Beta4.1-Windows-Setup.exe` from the release tagged `beta-v0.4.1-Avalonia-Windows` and run it. What's new is in the release notes.
+Download `CinecorePlayer2026-Beta4.2-Windows-Setup.exe` from the release tagged `beta-v0.4.2-Avalonia-Windows` and run it. What's new is in the release notes.
 
 - Includes the .NET runtime, libmpv, FFmpeg, yt-dlp, madVR, MPC Video Renderer, XySubFilter, libaacs and Rubber Band: nothing else to install first.
 - Optional components, selectable one by one: LAV Filters, MPC Audio Decoder, MPC Audio Renderer (with their original installers).
@@ -138,7 +148,7 @@ Each engine has its own settings pages inside Cinecore (madVR, including *Perfor
 - **HDR:** passthrough (EDR on Mac displays), HDR→SDR with shaders or a 3DLUT, madVR HDR profiles
 - **3D:** Side-by-Side / Top-Bottom detected automatically; keep both eyes for a 3D projector or show one, or stretch the film across two screens, one eye each (`Shift+F`). **On macOS** with all three engines, and Full-SBS / Full-TAB files are brought to the right shape automatically (can be turned off)
 - **Image sizing:** constant height, constant area or custom; real aspect ratio measured live (IMAX scenes expand), crop to 4:3 … 2.76
-- **Discs:** DVD with real menus on every engine (also from the phone remote), Blu-ray / ISO main title (**on macOS** also the disc's own HDMV menus), audio CDs; *Resume / Start over* like a disc player; the inserted disc shows up in the library. **On macOS** you can also skip the DVD menus and go straight to the film
+- **Discs:** DVD with real menus on every engine (also from the phone remote), Blu-ray / ISO with the disc's own HDMV menus, audio CDs; *Resume / Start over* like a disc player; the inserted disc shows up in the library. **On macOS** you can also skip the DVD menus and go straight to the film
 - **Controls:** timeline with frame previews and chapters, *Go to* a precise time (macOS), full right-click menu, fast scan ×0.5–×4, frame step (`,` `.`), volume above 100% (+12 dB) with per-film memory
 - **Skip Intro / Next episode,** detected offline by comparing audio fingerprints across a season's episodes
 - **Stream quality switch** for YouTube, DLNA and Jellyfin, reloaded in place from the same point
@@ -146,7 +156,7 @@ Each engine has its own settings pages inside Cinecore (madVR, including *Perfor
 - **Renderer statistics** on screen (`Ctrl+J`), for all three engines
 - **On macOS:** choose which screen films open on, and the languages for audio and subtitles used when any film or disc opens, with every engine
 - **Info panel:** plot and cast, source, decoder, live video/audio bitrate (also YouTube and DLNA), dropped frames
-- **HDR analysis:** declared metadata (mastering, MaxCLL/MaxFALL, Dolby Vision, HDR10+), full-film measurement (peak/average nits, percentiles, Rec.709/P3/BT.2020 gamut), live scopes at 24 measurements/s on Windows (waveform, vectorscope, CIE 1931, false colour; also RGB parade on macOS); export to HTML, PNG, CSV, JSON
+- **HDR analysis:** declared metadata (mastering, MaxCLL/MaxFALL, Dolby Vision, HDR10+), full-film measurement (peak/average nits, percentiles, Rec.709/P3/BT.2020 gamut), live scopes at 24 measurements/s on Windows (waveform, vectorscope, CIE 1931, false colour, RGB parade); **on Windows** also the three RGB channels over the whole film; export to HTML, PNG, CSV, JSON
 
 <table>
 <tr>
@@ -270,11 +280,12 @@ Same interface; these are the main differences. Smaller ones are marked in [`fea
 | mpv | Native, NVDEC on NVIDIA | Native, VideoToolbox decoding |
 | madVR / MPC-VR | Native (DirectShow) | On **CineMT** (Direct3D on Metal) and a reduced Wine for ARM64, presented at the display's vsync |
 | RTX Video Super Resolution / HDR | ✅ (MPC-VR, NVIDIA RTX) | ❌ |
-| Blu-ray menus | ❌ | ✅ HDMV (BD-J not yet) |
+| Blu-ray menus | ✅ HDMV (BD-J not yet) | ✅ HDMV (BD-J not yet) |
 | Bitstream: Dolby Digital / DD+ (Atmos), DTS core | ✅ | ✅ |
 | Bitstream: TrueHD, DTS-HD MA, DTS:X | ✅ | TrueHD only with an HDMI adapter carrying HBR; DTS-HD MA / DTS:X decoded to multichannel PCM |
 | Music output | WASAPI shared / exclusive | Core Audio shared / exclusive (hog mode) |
-| Picture in Picture | Music mini player only | Music mini player only |
+| Picture in Picture | Video and music | Music mini player only |
+| Watch together | ✅ Experimental | ❌ |
 | Glass | Windows acrylic / DWM (also live in the music bar, Photos and menus) | **Liquid Glass** on macOS 26+, real blur on earlier versions |
 | Remote address | Also a `….local` name, no port needed | IP + port 9234 |
 
@@ -289,15 +300,17 @@ Same interface; these are the main differences. Smaller ones are marked in [`fea
 - Jellyfin tested with 10.11, Emby with 4.10; DLNA depends on the server
 - Subtitles, ratings, metadata and lyrics depend on third-party services
 - Lyrics sync needs Python with faster-whisper installed separately
-- No video Picture in Picture (removed: it froze with madVR); the music mini player stays
 
 **Windows**
-- No Blu-ray menus
+- Blu-ray: BD-J (Java) menus are not supported. Menus, AACS and UHD were checked with test discs, not with commercial ones
+- madVR takes about 7-10 seconds to open a film
+- *Watch together* has not been tried between two different homes yet; some routers may block the connection
 - A 4K YouTube video still takes 20–25 s to open (about half is yt-dlp)
 - With madVR the screen can go black for a moment while the renderer initialises
 - The *Automatic* preset is tuned on a small set of measurements (RTX 3080): on very different GPUs it may be too cautious or too heavy. Use *Custom* or pick a preset by hand, and please share the `[preset] automatico: …` log lines
 
 **macOS**
+- No video Picture in Picture; the music mini player is there
 - The *Automatic* preset calibrates itself on each Mac, but has only been tried on an M4 MacBook Air. During the first films the level may be too cautious or too heavy; if it stays wrong, please share the `[preset] automatico: …` and `[calibrazione] …` log lines
 - Apple Silicon only; not notarized (ad-hoc signed). Tested on macOS 27; the libraries are built for macOS 15, but the earlier systems have not been tried
 - madVR / MPC-VR under Wine use more energy than mpv

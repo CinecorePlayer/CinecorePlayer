@@ -22,6 +22,15 @@ internal sealed class GlassSearchField
 
     public GlassSearchField(Control owner) { _owner = owner; }
 
+    public static IBrush Selection(Color ink) => new SolidColorBrush(Color.FromArgb(70, ink.R, ink.G, ink.B));
+
+    /// <summary>Arrivando nella casella con Tab il testo veniva selezionato tutto: il cursore resta in fondo.</summary>
+    public static void KeepCaret(TextBox box) => box.GotFocus += (_, e) =>
+    {
+        if (e.NavigationMethod == Avalonia.Input.NavigationMethod.Tab)
+            Dispatcher.UIThread.Post(() => { box.ClearSelection(); box.CaretIndex = (box.Text ?? "").Length; });
+    };
+
     /// <summary>Vero se l'ultimo disegno e' andato sul vetro vero (la casella va resa invisibile).</summary>
     public bool On { get; private set; }
 
@@ -56,12 +65,13 @@ internal sealed class GlassSearchField
         string text = box?.Text ?? "";
         bool focused = box is { IsVisible: true, IsFocused: true };
         int caret = Math.Clamp(box?.CaretIndex ?? text.Length, 0, text.Length);
+        int selA = Math.Clamp(Math.Min(box?.SelectionStart ?? 0, box?.SelectionEnd ?? 0), 0, text.Length), selB = Math.Clamp(Math.Max(box?.SelectionStart ?? 0, box?.SelectionEnd ?? 0), 0, text.Length);
         bool caretOn = focused && Environment.TickCount64 / 530 % 2 == 0;
         // Il cursore lampeggia: un ridisegno ogni 530 ms solo mentre si scrive.
         if (focused) { _blink ??= new DispatcherTimer(TimeSpan.FromMilliseconds(530), DispatcherPriority.Background, (_, _) => _owner.InvalidateVisual()); if (!_blink.IsEnabled) _blink.Start(); }
         else _blink?.Stop();
         double scaling = top.RenderScaling;
-        string key = string.Join("|", text, caret, caretOn, focused, Math.Round(alpha, 2), pill.Size, textRect, lens, dark, ink, scaling, placeholder);
+        string key = string.Join("|", text, caret, selA, selB, caretOn, focused, Math.Round(alpha, 2), pill.Size, textRect, lens, dark, ink, scaling, placeholder);
         var size = new PixelSize((int)Math.Ceiling(pill.Width * scaling), (int)Math.Ceiling(pill.Height * scaling));
         _glass.SetForeground(0, key, size, a =>
         {
@@ -85,6 +95,11 @@ internal sealed class GlassSearchField
             // Testo piu' lungo della casella: si vede la parte col cursore (come scorre la casella vera).
             double shift = Math.Max(0, before.WidthIncludingTrailingWhitespace - textRect.Width + 2);
             double ty = textRect.Y + (textRect.Height - ft.Height) / 2;
+            if (focused && selB > selA)
+            {
+                double Width(int n) => UiText.Get(L10n.T(text[..n]), face, fontSize, Colors.White).WidthIncludingTrailingWhitespace;
+                ctx.FillRectangle(Selection(ink), new Rect(textRect.X - shift + Width(selA), ty, Width(selB) - Width(selA), ft.Height), 3);
+            }
             if (text.Length > 0) ctx.DrawText(ft, new Point(textRect.X - shift, ty));
             if (caretOn)
             {

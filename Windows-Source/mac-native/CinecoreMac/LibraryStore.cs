@@ -54,6 +54,8 @@ internal sealed class LibraryItem
     public string? SeriesId { get; set; }
     public string? Still { get; set; }
     public List<(string Name, string Role, string? Photo)> Cast { get; set; } = new();
+    /// <summary>Titoli del server: regia, autori e interpreti (solo i nomi), per la ricerca. Salvati col catalogo.</summary>
+    public string? PeopleNames { get; set; }
     /// <summary>Id TMDb dai metadati salvati (serve alla troupe).</summary>
     public int? TmdbId { get; set; }
     public double ResumeSeconds { get; set; }
@@ -153,6 +155,23 @@ internal static partial class LibraryStore
         Save(RootsPath, model);
     }
 
+    /// <summary>
+    /// [NOI, 2026-12-03] Video e' per i filmati personali: le cartelle che stanno gia' (o stanno dentro) Film o Serie TV non ci vanno,
+    /// e i loro file non compaiono in Video (Animal House aggiunto a Video da Downloads/Film).
+    /// </summary>
+    public static string? FilmCategoryCovering(string folder)
+    {
+        foreach (var category in new[] { "Movies", "TV Series" })
+            foreach (var root in GetRoots(category))
+                if (OnVolume(folder, root)) return category;
+        return null;
+    }
+
+    private static bool InFilmRoots(string path, List<string> filmRoots) =>
+        filmRoots.Any(root => WithinFolder(path, root));
+
+    private static List<string> FilmRoots() => GetRoots("Movies").Concat(GetRoots("TV Series")).ToList();
+
     public static void RemoveRoot(string category, string folder)
     {
         var model = Load<RootModel>(RootsPath) ?? new RootModel();
@@ -169,6 +188,9 @@ internal static partial class LibraryStore
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     public static bool IsVideoPath(string path) => Path.GetExtension(path).ToLowerInvariant() is ".mkv" or ".mp4" or ".m4v" or ".mov" or ".avi" or ".wmv" or ".webm" or ".flv" or ".m2ts" or ".ts" or ".iso";
+
+    /// <summary>Aperto da fuori (Esplora file, Finder): tutti i video che il player legge, non solo quelli della libreria.</summary>
+    public static bool IsPlayableVideoPath(string path) => VideoExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
 
     public static bool IsTvEpisodePath(string path)
     {
@@ -201,6 +223,9 @@ internal static partial class LibraryStore
 
     private static readonly string[] PhotoExtensions = { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".tif", ".webp", ".heic" };
     public static bool IsPhotoPath(string path) => PhotoExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
+    /// <summary>[NOI, 2026-12-03] Per il controllo automatico: il file interessa alla categoria (estensione, niente sample/trailer).</summary>
+    public static bool IsLibraryFile(string path, string category) => WantedFile(path, category) && !ShouldIgnore(path) && BelongsTo(path, category);
 
     private static bool WantedFile(string path, string category) => category switch
     {
@@ -277,7 +302,8 @@ internal static partial class LibraryStore
             if (index.Categories.TryGetValue(category, out var previous))
                 foreach (string path in previous)
                     if (unavailable.Any(dir => WithinFolder(path, dir))) files.Add(path);
-            var indexedFiles = files.Where(p => roots.Any(root => WithinFolder(p, root))).ToList();
+            var filmRoots = category == "Videos" ? FilmRoots() : new List<string>();
+            var indexedFiles = files.Where(p => roots.Any(root => WithinFolder(p, root)) && !InFilmRoots(p, filmRoots)).ToList();
             index.Categories[category] = indexedFiles;
             Save(IndexPath, index);
             indexUpdated?.Invoke();
@@ -318,11 +344,15 @@ internal static partial class LibraryStore
         return index != null && index.Categories.TryGetValue(category, out var paths) ? paths : new();
     }
 
+    /// <summary>L'indice cosi' com'e' (anche i file che non ci sono piu'): serve al controllo automatico.</summary>
+    public static List<string> IndexedPathsRaw(string category) => ReadIndexPaths(category);
+
     public static List<string> IndexedFiles(string category)
     {
         // Dischi di rete e rclone (FUSE): niente controllo file per file a ogni apertura (ogni domanda va in rete);
         // li verifica una volta per sessione un giro in sottofondo, come Windows (StartMissingRemoteSweep).
-        var all = ReadIndexPaths(category).Where(p => !HiddenLibraryStore.Contains(p) && !MissingRemote.ContainsKey(p)).ToList();
+        var filmRoots = category == "Videos" ? FilmRoots() : new List<string>();
+        var all = ReadIndexPaths(category).Where(p => !HiddenLibraryStore.Contains(p) && !MissingRemote.ContainsKey(p) && !InFilmRoots(p, filmRoots)).ToList();
         var remote = all.Where(MacStorage.IsSlowMount).ToHashSet(StringComparer.Ordinal);
         if (remote.Count > 0) StartMissingRemoteSweep(category, remote.ToList());
         var present = ExistingFiles(all.Where(p => !remote.Contains(p)));

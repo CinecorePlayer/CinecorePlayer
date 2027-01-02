@@ -116,7 +116,7 @@ internal sealed class SpotlightView : Control
     {
         string selected = Current?.Path ?? "";
         _filtered.Clear();
-        string[] tokens = Fold(_query).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string[] tokens = LibraryView.Tokens(_query);
         for (int i = 0; i < _items.Count; i++)
         {
             var item = _items[i];
@@ -124,7 +124,7 @@ internal sealed class SpotlightView : Control
             if (_filterMode == 2 && item.Category != "TV Series") continue;
             if (tokens.Length > 0)
             {
-                string hay = Fold(string.Join(" ", Title(item), item.Year?.ToString() ?? "", string.Join(" ", item.Genres)));
+                string hay = LibraryView.Haystack(item); // anche regista e interpreti, come nella libreria
                 if (!tokens.All(hay.Contains)) continue;
             }
             _filtered.Add(i);
@@ -135,13 +135,6 @@ internal sealed class SpotlightView : Control
         KeepSelectionVisible();
     }
 
-    private static string Fold(string text)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (char c in text.Normalize(System.Text.NormalizationForm.FormD))
-            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark) sb.Append(char.ToLowerInvariant(c));
-        return sb.ToString();
-    }
 
     private static string Title(LibraryItem item) => item.Category == "TV Series" ? item.SeriesTitle ?? item.Title : item.Title;
 
@@ -610,7 +603,7 @@ internal sealed class SpotlightView : Control
             bool glass = _searchField?.On == true;
             _searchBox.FontSize = Pt(10.2);
             _searchBox.Foreground = glass ? Brushes.Transparent : B(SpotInk); _searchBox.CaretBrush = glass ? Brushes.Transparent : B(SpotInk);
-            _searchBox.SelectionBrush = glass ? Brushes.Transparent : null;
+            _searchBox.SelectionBrush = glass ? Brushes.Transparent : GlassSearchField.Selection(SpotInk);
         }, DispatcherPriority.Render);
     }
 
@@ -1195,6 +1188,7 @@ internal sealed class SpotlightView : Control
                     if (e.Key == Key.Escape) { if (_searchBox.Text?.Length > 0) _searchBox.Text = ""; else { ToggleSearch(false); Focus(); } e.Handled = true; }
                     else if (e.Key is Key.Enter or Key.Down) { Focus(); e.Handled = true; }
                 };
+                GlassSearchField.KeepCaret(_searchBox);
                 InputLayer.Children.Add(_searchBox);
             }
             DispatcherTimer.RunOnce(() => _searchBox?.Focus(), TimeSpan.FromMilliseconds(230));

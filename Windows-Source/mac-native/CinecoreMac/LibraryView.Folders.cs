@@ -59,6 +59,7 @@ internal sealed partial class LibraryView
     {
         _foldersOpen = false;
         InvalidateVisual();
+        if (_foldersChanged.Count > 0) RefreshFolderWatchers();
         foreach (var c in _foldersChanged.ToList()) await LibraryStore.ScanAsync(c);
         if (_foldersChanged.Count > 0) { _foldersChanged.Clear(); _heroDeck.Clear(); Reload(); }
     }
@@ -146,20 +147,25 @@ internal sealed partial class LibraryView
     private void DrawFolders(DrawingContext ctx, Rect page)
     {
         if (!_foldersOpen) return;
-        double t = Math.Clamp((DateTime.UtcNow - _foldersOpenedAt).TotalMilliseconds / 200, 0, 1);
-        ctx.FillRectangle(B(UiTheme.IsLight ? Color.FromArgb((byte)(138 * t), 175, 186, 197) : Color.FromArgb((byte)(210 * t), 0, 2, 6)), page);
+        // [NOI, 2026-12-03] Come le altre schede (Rapporto, Componenti): niente riquadro, pagina velata e vignettata, X in alto a destra.
+        double t = Math.Clamp((DateTime.UtcNow - _foldersOpenedAt).TotalMilliseconds / 380, 0, 1), e = 1 - Math.Pow(1 - t, 3);
+        if (t < 1) { _frames.Start(); Avalonia.Threading.Dispatcher.UIThread.Post(InvalidateVisual, Avalonia.Threading.DispatcherPriority.Background); }
+        WizardSheet.DrawVeil(ctx, page, e);
         _hits.Add(new Hit(page, "folders-outside"));
-        using var fade = ctx.PushOpacity(1 - (1 - t) * (1 - t));
-        // Disegnata a misure fisse (come su Windows al 100%); se la finestra e' piu' stretta si riduce tutta.
+        double u = WizardSheet.Scale(page.Size);
+        var closeX = WizardSheet.CloseX(page.Size).Translate(new Vector(page.X, page.Y));
+        WizardSheet.DrawCloseX(ctx, closeX, closeX.Contains(_mouse), u);
+        _hits.Add(new Hit(closeX, "folders-close"));
+        using var fade = ctx.PushOpacity(e);
+        // Disegnata a misure fisse (come su Windows al 100%), in scala con la finestra come le altre schede.
         int rows = Math.Clamp(_folderRoots.Count + 1, 1, 4);
         double w = 1240, h = FolderListTop + rows * FolderRowH + 28;
-        // Coordinate originali Windows, convertite in una scheda compatta sul Mac (non quasi tutta la finestra).
-        double k = Math.Max(.1, Math.Min(.75, Math.Min(Math.Min(930, page.Width * .84) / w, page.Height * .82 / h)));
-        var sheet = _foldersSheet = new Rect(Math.Round((page.Width - w * k) / 2), Math.Round((page.Height - h * k) / 2), w * k, h * k);
+        double k = Math.Max(.1, Math.Min(u, Math.Min((page.Width - 120 * u) / w, page.Height * .80 / h)));
+        double slide = Math.Round(26 * u * (1 - e));
+        var sheet = _foldersSheet = new Rect(Math.Round(page.X + (page.Width - w * k) / 2) + slide,
+            Math.Round(page.Y + Math.Max(page.Height * .10, (page.Height - h * k) / 2)), w * k, h * k);
         using var sheetTransform = ctx.PushTransform(Matrix.CreateScale(k, k) * Matrix.CreateTranslation(sheet.X, sheet.Y));
-        var local = new Rect(0, 0, w, h);
-        Color back = UiTheme.Card, edge = UiTheme.Mix(back, UiTheme.IsLight ? Colors.Black : Colors.White, .10);
-        ctx.DrawRectangle(B(back), new Pen(B(edge), 1), local.Deflate(.5), 12, 12);
+        Color back = WizardSheet.Back;
         var mouse = new Point((_mouse.X - sheet.X) / k, (_mouse.Y - sheet.Y) / k);
         void Hit(Rect r, string kind, string key = "") => _hits.Add(new Hit(new Rect(sheet.X + r.X * k, sheet.Y + r.Y * k, r.Width * k, r.Height * k), kind, key));
         _hits.Add(new Hit(sheet, "folders-sheet"));
@@ -167,7 +173,8 @@ internal sealed partial class LibraryView
         // "Cartelle: Film ˅": la categoria si sceglie accanto al titolo, con il solito menu a discesa.
         var titleFace = DisplaySemibold;
         string prefix = "Cartelle:", cat = CategoryName(_foldersCategory);
-        double titlePt = 32 / (96.0 / 72 * 0.92);
+        // Titolo grande come nelle altre schede (44 alla scala della finestra).
+        double titlePt = Math.Clamp(44 * u / k, 32, 48) / (96.0 / 72 * 0.92);
         double pw = Measure(prefix, titlePt, titleFace), cw = Measure(cat, titlePt, titleFace);
         TextAt(ctx, prefix, titlePt, titleFace, UiTheme.Text, new Rect(40, 30, pw + 4, 48));
         var catRect = new Rect(40 + pw + 12, 30, cw + 30, 48);
@@ -177,20 +184,11 @@ internal sealed partial class LibraryView
         _foldersTitleAnchor = new Rect(sheet.X + catRect.X * k, sheet.Y + catRect.Bottom * k, catRect.Width * k, 1);
         Hit(catRect, "folders-category");
 
-        // X di chiusura in alto a destra.
-        var close = new Rect(w - 72, 30, 40, 40);
-        bool closeHot = close.Contains(mouse);
-        double arm = 8.4, ccx = close.Center.X, ccy = close.Center.Y;
-        var xPen = new Pen(B(closeHot ? UiTheme.Text : A(UiTheme.Text, 165)), 2.2, lineCap: PenLineCap.Round);
-        ctx.DrawLine(xPen, new Point(ccx - arm, ccy - arm), new Point(ccx + arm, ccy + arm));
-        ctx.DrawLine(xPen, new Point(ccx + arm, ccy - arm), new Point(ccx - arm, ccy + arm));
-        Hit(close, "folders-close");
-
         int total = _folderStats.Values.Sum(s => s.Count);
         long totalBytes = _folderStats.Values.Where(s => s.Bytes > 0).Sum(s => s.Bytes);
         string summary = _folderRoots.Count == 0 ? "I contenuti delle cartelle aggiunte appariranno nella libreria."
             : (_folderRoots.Count == 1 ? "1 cartella" : $"{_folderRoots.Count} cartelle") + ", " + ItemsLabel(total) + (totalBytes > 0 ? ", " + SizeText(totalBytes) : "");
-        TextAt(ctx, summary, 18 / (96.0 / 72 * 0.92), DisplayRegular, UiTheme.Muted, new Rect(41, 86, 760, 26));
+        TextAt(ctx, summary, Math.Clamp(19 * u / k, 18, 21) / (96.0 / 72 * 0.92), DisplayRegular, WizardSheet.Soft(255), new Rect(41, 88, 900, 28));
 
         // Elenco: una card per cartella, poi quella con il "+".
         var list = new Rect(40, FolderListTop, w - 80, rows * FolderRowH);
@@ -251,6 +249,9 @@ internal sealed partial class LibraryView
                 // La foto sfuma nella card verso destra, e appena in alto e in basso.
                 ctx.FillRectangle(Horizontal(surface, (0, 0), (0.22, 0), (0.45, 40), (0.7, 160), (0.9, 240), (1, 255)), thumb);
                 ctx.FillRectangle(Vertical(surface, (0, 90), (0.18, 0), (0.82, 0), (1, 90)), thumb);
+                // [NOI, 2026-12-03] Il bordo destro della foto e della sfumatura cade a meta' pixel (scheda in scala): la foto
+                // passava ai lati e restava una linea verticale. Una striscia piena del colore della card la copre.
+                ctx.FillRectangle(B(surface), new Rect(thumb.Right - 3, thumb.Y, 6, thumb.Height));
                 var folderIcon = new Rect(thumb.X + 18, thumb.Y + 16, 26, 26);
                 SvgIcon.Get("folder")?.Draw(ctx, folderIcon.Translate(new Vector(1, 1)), Color.FromArgb(120, 0, 0, 0));
                 SvgIcon.Get("folder")?.Draw(ctx, folderIcon, Color.FromArgb(235, 245, 247, 250));
@@ -292,7 +293,7 @@ internal sealed partial class LibraryView
         ctx.DrawText(Format(name, namePt, DisplaySemibold, A(UiTheme.Text, 250), textW), new Point(nameLeft, mid - 40));
         ctx.DrawText(Format(root, notePt, DisplayRegular, A(UiTheme.Text, 150), textW), new Point(nameLeft, mid - 4));
         if (st.Known)
-            ctx.DrawText(Format(st.Kind + (st.Online && st.Free >= 0 ? "  ·  " + SizeText(st.Free) + " liberi" : ""), notePt, DisplayRegular, A(UiTheme.Text, 150), textW), new Point(nameLeft, mid + 20));
+            ctx.DrawText(Format(st.Kind + (st.Online && st.Free is >= 0 and < 1L << 50 /* un disco in rete senza quota dichiara 1 PB: non dice nulla */ ? "  ·  " + SizeText(st.Free) + " liberi" : ""), notePt, DisplayRegular, A(UiTheme.Text, 150), textW), new Point(nameLeft, mid + 20));
         // Rimuovi: una X sottile, tenue a riposo, piena sulla card, rossa sotto il puntatore.
         bool hot = remove.Contains(mouse);
         Color ink = hot ? Color.FromRgb(255, 120, 120) : A(UiTheme.Text, hover ? 200 : 90);
@@ -308,6 +309,7 @@ internal sealed partial class LibraryView
         if (PickFolder == null) return;
         string? folder = await PickFolder();
         if (string.IsNullOrWhiteSpace(folder)) return;
+        if (RefuseFilmFolderInVideos(_foldersCategory, folder)) return;
         LibraryStore.AddRoot(_foldersCategory, folder);
         _foldersChanged.Add(_foldersCategory);
         // Prima la scansione di questa categoria, cosi' la card mostra subito quanti titoli ha trovato.

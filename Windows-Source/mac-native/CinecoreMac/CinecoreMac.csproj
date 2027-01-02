@@ -23,6 +23,7 @@
   <ItemGroup>
     <!-- Nomi delle tracce audio ripuliti come su Windows: lo stesso file. -->
     <Compile Include="..\..\Utilities\SubtitleNameNormalizer.cs" Link="Shared\SubtitleNameNormalizer.cs" />
+    <Compile Include="..\..\Utilities\MediaNameCleaner.cs" Link="Shared\MediaNameCleaner.cs" />
     <Compile Include="..\..\Utilities\AppDataPaths.cs" Link="Shared\AppDataPaths.cs" />
     <!-- Metadati di film e serie (TMDb), riconoscimento di titolo, anno ed episodi: gli stessi file di Windows. -->
     <Compile Include="..\..\Utilities\MovieMetadataService*.cs" Link="Shared\%(Filename)%(Extension)" />
@@ -32,6 +33,7 @@
     <Compile Include="..\..\Engines\PlaybackResumeStore.cs" Link="Shared\PlaybackResumeStore.cs" />
     <Compile Include="..\..\Utilities\HiddenLibraryStore.cs" Link="Shared\HiddenLibraryStore.cs" />
     <Compile Include="..\..\Utilities\MusicTextIdentity.cs" Link="Shared\MusicTextIdentity.cs" />
+    <Compile Include="..\..\Utilities\MusicArtistDirectory.cs" Link="Shared\MusicArtistDirectory.cs" />
     <Compile Include="..\..\Utilities\MusicLyricsService*.cs" Link="Shared\%(Filename)%(Extension)" />
     <Compile Include="..\..\Utilities\LyricsSynchronization.cs" Link="Shared\LyricsSynchronization.cs" />
     <Compile Include="..\..\Utilities\ProviderBackoff.cs" Link="Shared\ProviderBackoff.cs" />
@@ -74,13 +76,16 @@
     <Compile Include="..\..\Utilities\SubtitleAligner.cs" Link="Shared\SubtitleAligner.cs" />
     <Compile Include="..\..\Utilities\SubtitleSyncCheck.cs" Link="Shared\SubtitleSyncCheck.cs" />
     <Compile Include="..\..\Audio\CinecoreAudioDsp.cs" Link="Shared\Audio\CinecoreAudioDsp.cs" />
+    <Compile Include="..\..\Audio\CinecoreAudioEnhance.cs" Link="Shared\Audio\CinecoreAudioEnhance.cs" />
     <Compile Include="..\..\Audio\AutomixAnalyzer.cs" Link="Shared\Audio\AutomixAnalyzer.cs" />
     <Compile Include="..\..\Audio\AutomixAnalyzer.Beats.cs" Link="Shared\Audio\AutomixAnalyzer.Beats.cs" />
     <Compile Include="..\..\Audio\AutomixPlanner.cs" Link="Shared\Audio\AutomixPlanner.cs" />
     <Compile Include="..\..\Audio\AutomixPlanner.Cued.cs" Link="Shared\Audio\AutomixPlanner.Cued.cs" />
     <Compile Include="..\..\Audio\AutomixPlanner.DjTechniques.cs" Link="Shared\Audio\AutomixPlanner.DjTechniques.cs" />
+    <Compile Include="..\..\Audio\AutomixPlanner.SetOrder.cs" Link="Shared\Audio\AutomixPlanner.SetOrder.cs" />
     <Compile Include="..\..\Audio\AutomixRules.cs" Link="Shared\Audio\AutomixRules.cs" />
     <Compile Include="..\..\Audio\AutomixPhaseAligner.cs" Link="Shared\Audio\AutomixPhaseAligner.cs" />
+    <Compile Include="..\..\Audio\AutomixContacts.cs" Link="Shared\Audio\AutomixContacts.cs" />
     <Compile Include="..\..\Audio\ManualMixStore.cs" Link="Shared\Audio\ManualMixStore.cs" />
     <Compile Include="..\..\Audio\TransitionCurves.cs" Link="Shared\Audio\TransitionCurves.cs" />
     <Compile Include="..\..\Audio\TransitionCurves.DjTechniques.cs" Link="Shared\Audio\TransitionCurves.DjTechniques.cs" />

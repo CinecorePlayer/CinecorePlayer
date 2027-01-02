@@ -20,7 +20,7 @@ internal static class FileAssociations
     private const string CapabilitiesPath = @"Software\CinecorePlayer2025\Capabilities";
     private const string ShellIconHandlerClassId = "{9C570A1E-4A75-4D20-9106-7AC12D98BE31}";
     private static readonly string[] Photos = { ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp" };
-    private static readonly string[] Extensions = new[] { ".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".webm", ".flv", ".m2ts", ".ts", ".iso" }
+    private static readonly string[] Extensions = new[] { ".mkv", ".mp4", ".m4v", ".mov", ".avi", ".wmv", ".webm", ".flv", ".m2ts", ".mts", ".m2v", ".ts", ".mpg", ".mpeg", ".vob", ".3gp", ".ogv", ".iso" }
         .Concat(Photos).Concat(MediaFileKinds.AudioExtensions).ToArray();
 
     [DllImport("shell32.dll")] private static extern void SHChangeNotify(uint eventId, uint flags, IntPtr item1, IntPtr item2);
@@ -61,6 +61,16 @@ internal static class FileAssociations
         key.SetValue(name ?? "", value, kind);
     }
 
+    private const string OldApplicationName = "CinecorePlayer2025.exe";
+
+    /// <summary>Programma che il registro avvia per questa applicazione (null se non registrata).</summary>
+    private static string? RegisteredExe(string application)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Applications\" + application + @"\shell\open\command");
+        if (key?.GetValue(null) is not string command || command.Length < 3) return null;
+        return command[0] == '"' ? command[1..Math.Max(1, command.IndexOf('"', 1))] : command.Split(' ')[0];
+    }
+
     public static void Register()
     {
         try
@@ -69,7 +79,15 @@ internal static class FileAssociations
             if (exe.Length == 0 || !File.Exists(exe) || !exe.EndsWith(ApplicationName, StringComparison.OrdinalIgnoreCase)) return;
             string command = "\"" + exe + "\" \"%1\"";
             string appRoot = @"Software\Classes\Applications\" + ApplicationName;
+#if DEBUG
+            // Una build di prova (lenta) non si prende il doppio clic se c'e' gia' una copia buona registrata.
+            if (RegisteredExe(ApplicationName) is { } current && !current.Equals(exe, StringComparison.OrdinalIgnoreCase) && File.Exists(current)) return;
+#endif
             bool changed = false;
+            // Chi aveva scelto la versione 2025 come predefinita: se quel programma non c'e' piu' il doppio clic non apriva
+            // niente. La scelta di Windows resta quella, ma ora porta a questa versione.
+            if (RegisteredExe(OldApplicationName) is { } old && !File.Exists(old))
+                Set(@"Software\Classes\Applications\" + OldApplicationName + @"\shell\open\command", null, command, ref changed);
             string fallbackIcon = IconFile("video") is { } v ? "\"" + v + "\"" : "\"" + exe + "\",0";
             foreach (string kind in new[] { "video", "music", "photo" })
             {

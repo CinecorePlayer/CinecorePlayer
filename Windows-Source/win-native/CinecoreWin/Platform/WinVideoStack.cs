@@ -73,12 +73,15 @@ internal static class WinVideoStack
     /// Porta <paramref name="video"/> subito sotto la finestra del player. Con <paramref name="cover"/> le da' anche
     /// la misura dell'area client del player (libmpv; il VideoHost si misura da solo con "rect").
     /// </summary>
+    /// <summary>Fino a quando il video resta nascosto: la finestra ridotta a icona sta ancora tornando su.</summary>
+    public static long HiddenUntil;
+
     public static void KeepBelow(TopLevel owner, IntPtr video, bool cover, bool async)
     {
         IntPtr main = WinNative.Handle(owner);
         if (main == IntPtr.Zero || video == IntPtr.Zero) return;
         uint flags = WinNative.SWP_NOACTIVATE | WinNative.SWP_NOOWNERZORDER | (async ? WinNative.SWP_ASYNCWINDOWPOS : 0);
-        if (WinNative.IsIconic(main) || !WinNative.IsWindowVisible(main))
+        if (WinNative.IsIconic(main) || !WinNative.IsWindowVisible(main) || Environment.TickCount64 < HiddenUntil)
         {
             if (WinNative.IsWindowVisible(video)) ShowWindowAsync(video, 0 /* SW_HIDE */);
             return;
@@ -93,7 +96,7 @@ internal static class WinVideoStack
             WinNative.SetWindowPos(video, main, r.Left, r.Top, Math.Max(1, r.Width), Math.Max(1, r.Height), flags | WinNative.SWP_SHOWWINDOW);
             SetCorners(video, RoundedFor(owner));
         }
-        else
+        else if (!WinNative.IsWindowVisible(video) || WinNative.GetWindow(video, WinNative.GW_HWNDPREV) != main)
             WinNative.SetWindowPos(video, main, 0, 0, 0, 0, flags | WinNative.SWP_NOMOVE | WinNative.SWP_NOSIZE | WinNative.SWP_SHOWWINDOW);
     }
 

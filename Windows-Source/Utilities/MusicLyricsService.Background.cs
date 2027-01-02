@@ -328,6 +328,76 @@ namespace CinecorePlayer2025.Utilities
             NotifySynchronizationStatus();
         }
 
+        private readonly ConcurrentDictionary<string, byte> _prefetchTried = new(StringComparer.OrdinalIgnoreCase);
+        private readonly SemaphoreSlim _prefetchGate = new(1, 1);
+
+        /// <summary>Chiamato quando un brano riceve un testo sincronizzato dalla ricerca leggera (l'Automix lo rimisura).</summary>
+        public event Action<string>? SyncedLyricsPrefetched;
+
+        /// <summary>
+        /// [NOI, 2026-11-26] Testi per i brani in coda SENZA riconoscimento vocale: solo LRCLIB (testo gia' sincronizzato),
+        /// con il titolo del file e, se non trova, con quello normalizzato da iTunes. Si salva solo un testo sincronizzato;
+        /// il testo semplice non si salva (lo cerchera' la riproduzione, che poi lo sincronizza come sempre). Un brano alla
+        /// volta, distanziati, una sola prova per sessione, in pausa durante i film.
+        /// </summary>
+        public void PrefetchSyncedLyrics(IEnumerable<string> paths)
+        {
+            var todo = paths.Where(p => !string.IsNullOrWhiteSpace(p) && _prefetchTried.TryAdd(p, 0)).ToList();
+            if (todo.Count == 0) return;
+            _ = Task.Run(async () =>
+            {
+                await _prefetchGate.WaitAsync(_backgroundSyncCts.Token).ConfigureAwait(false);
+                try
+                {
+                    await _storeLoaded.Task.ConfigureAwait(false);
+                    foreach (string path in todo)
+                    {
+                        if (_backgroundSyncCts.IsCancellationRequested) return;
+                        try
+                        {
+                            if (!File.Exists(path) || ReadStoredLyrics(path)?.Result is { IsSynced: true }) continue;
+                            if (File.Exists(Path.ChangeExtension(path, ".lrc")) || File.Exists(path + ".lrc")) continue;
+                            await WaitForVideoIdleAsync(_backgroundSyncCts.Token).ConfigureAwait(false);
+                            var query = BuildQuery(path);
+                            if (string.IsNullOrWhiteSpace(query.Title)) continue;
+                            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_backgroundSyncCts.Token);
+                            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                            var found = ProviderBackoff.IsPaused("lyrics:LRCLIB") ? null : await TryLrcLibAsync(query, timeout.Token).ConfigureAwait(false);
+                            if (found is not { IsSynced: true })
+                            {
+                                var normalized = await NormalizeWithItunesAsync(query, timeout.Token).ConfigureAwait(false);
+                                normalized = normalized with { DurationSeconds = query.DurationSeconds ?? normalized.DurationSeconds };
+                                if (normalized != query) found = await TryLrcLibAsync(normalized, timeout.Token).ConfigureAwait(false);
+                            }
+                            if (found is { IsSynced: true, Lines.Count: > 0 })
+                            {
+                                StoreLyrics(path, found, "synced");
+                                _memory[MediaIdentity(path)] = Task.FromResult<LyricsResult?>(found);
+                                Dbg.Log($"[LYRICS] prefetch: synced lyrics for queued '{path}' ({found.Lines.Count} lines)", Dbg.LogLevel.Info);
+                                try { SyncedLyricsPrefetched?.Invoke(path); } catch { }
+                            }
+                            else Dbg.Log($"[LYRICS] prefetch: no synced lyrics for queued '{path}'", Dbg.LogLevel.Info);
+                            await Task.Delay(TimeSpan.FromSeconds(2), _backgroundSyncCts.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (_backgroundSyncCts.IsCancellationRequested) { return; }
+                        catch (Exception ex) { Dbg.Warn("[LYRICS] prefetch failed: " + ex.Message); }
+                    }
+                }
+                catch (OperationCanceledException) { }
+                finally { if (!_backgroundSyncCts.IsCancellationRequested) _prefetchGate.Release(); }
+            });
+        }
+
+        /// <summary>
+        /// [NOI, 2026-11-26] Righe del testo sincronizzato gia' salvato per il brano (niente rete), o null. Le usa l'Automix
+        /// come mappa della voce: esatta, al posto della stima dal suono.
+        /// </summary>
+        public IReadOnlyList<LyricsLine>? StoredSyncedLines(string path)
+        {
+            try { return ReadStoredLyrics(path)?.Result is { IsSynced: true, Lines.Count: > 0 } result ? result.Lines : null; }
+            catch { return null; }
+        }
+
         private StoredLyrics? ReadStoredLyrics(string path)
         {
             try

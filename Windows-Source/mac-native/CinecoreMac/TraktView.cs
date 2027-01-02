@@ -49,7 +49,8 @@ internal sealed class TraktView : Control
     private int _pending;
     private Point _mouse = new(-1, -1);
     private readonly List<(Rect Bounds, string Kind, object? Tag)> _hits = new();
-    private DispatcherTimer? _motion, _rotation;
+    private FrameTimer? _motion;
+    private DispatcherTimer? _rotation;
     private DateTime _openedAt;
 
     // Scorrimento morbido e caroselli.
@@ -489,7 +490,7 @@ internal sealed class TraktView : Control
     // ------------------------------------------------------------------ animazioni
     private void StartMotion()
     {
-        _motion ??= new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => MotionTick());
+        _motion ??= new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => MotionTick());
         if (!_motion.IsEnabled) _motion.Start();
         _rotation ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) =>
         {
@@ -508,11 +509,11 @@ internal sealed class TraktView : Control
     {
         bool moving = false;
         double target = Math.Clamp(_scroll, 0, MaxScroll);
-        if (Math.Abs(_scrollPos - target) > 0.5) { _scrollPos += (target - _scrollPos) * 0.22; moving = true; } else _scrollPos = target;
+        if (Math.Abs(_scrollPos - target) > 0.5) { _scrollPos += (target - _scrollPos) * (_motion?.Ease(.22) ?? .22); moving = true; } else _scrollPos = target;
         foreach (var key in _rowTarget.Keys.ToList())
         {
             double pos = _rowPos.TryGetValue(key, out var p) ? p : 0, goal = _rowTarget[key];
-            if (Math.Abs(pos - goal) > 0.004) { _rowPos[key] = pos + (goal - pos) * 0.2; moving = true; } else _rowPos[key] = goal;
+            if (Math.Abs(pos - goal) > 0.004) { _rowPos[key] = pos + (goal - pos) * (_motion?.Ease(.2) ?? .2); moving = true; } else _rowPos[key] = goal;
         }
         if (_heroFadeAt > 0 && Environment.TickCount64 - _heroFadeAt < HeroFadeMs + 40) moving = true;
         if (_posterArrived.Count > 0) moving = true;

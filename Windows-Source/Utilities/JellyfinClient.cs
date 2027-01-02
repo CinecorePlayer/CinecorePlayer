@@ -296,11 +296,16 @@ namespace CinecorePlayer2025.Utilities
                 product);
         }
 
+        private static bool IsLinkLocal(string address) =>
+            Uri.TryCreate(address, UriKind.Absolute, out var uri) && IPAddress.TryParse(uri.Host, out var ip) &&
+            ip.AddressFamily == AddressFamily.InterNetwork && ip.GetAddressBytes() is [169, 254, ..];
+
         /// <summary>Server Jellyfin che rispondono nella rete locale (annuncio UDP sulla porta 7359).</summary>
         public static async Task<List<Server>> DiscoverAsync(TimeSpan timeout, CancellationToken ct = default)
         {
             var found = new Dictionary<string, Server>(StringComparer.OrdinalIgnoreCase);
-            var clients = new List<UdpClient>();
+            var ranks = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var clients = new List<(UdpClient Udp, bool Routed)>();
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             stop.CancelAfter(timeout);
             try
@@ -312,13 +317,16 @@ namespace CinecorePlayer2025.Utilities
                     try
                     {
                         if (adapter.OperationalStatus != OperationalStatus.Up || adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                        foreach (UnicastIPAddressInformation unicast in adapter.GetIPProperties().UnicastAddresses)
+                        var properties = adapter.GetIPProperties();
+                        // La scheda della rete di casa ha un gateway; quelle virtuali (macchine virtuali, hotspot) no.
+                        bool routed = properties.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+                        foreach (UnicastIPAddressInformation unicast in properties.UnicastAddresses)
                         {
                             if (unicast.Address.AddressFamily != AddressFamily.InterNetwork || unicast.IPv4Mask == null) continue;
                             byte[] ip = unicast.Address.GetAddressBytes(), mask = unicast.IPv4Mask.GetAddressBytes();
                             var broadcast = new IPAddress(ip.Select((b, index) => (byte)(b | ~mask[index])).ToArray());
                             var udp = new UdpClient(new IPEndPoint(unicast.Address, 0)) { EnableBroadcast = true };
-                            clients.Add(udp);
+                            clients.Add((udp, routed));
                             foreach (byte[] question in questions)
                                 foreach (IPAddress target in new[] { broadcast, IPAddress.Broadcast })
                                     try { await udp.SendAsync(question, question.Length, new IPEndPoint(target, DiscoveryPort)).ConfigureAwait(false); } catch { }
@@ -327,7 +335,7 @@ namespace CinecorePlayer2025.Utilities
                     catch { }
                 }
 
-                async Task ReceiveAsync(UdpClient udp)
+                async Task ReceiveAsync(UdpClient udp, bool routed)
                 {
                     while (!stop.IsCancellationRequested)
                     {
@@ -340,13 +348,32 @@ namespace CinecorePlayer2025.Utilities
                             string address = NormalizeAddress(root.TryGetProperty("Address", out var a) ? a.GetString() ?? "" : "");
                             if (id.Length == 0 || address.Length == 0) continue;
                             string name = root.TryGetProperty("Name", out var n) ? n.GetString() ?? "" : "";
-                            lock (found) if (found.ContainsKey(id)) continue;
+                            // Un server con piu' schede annuncia un indirizzo solo, anche quello di una rete virtuale o
+                            // provvisorio (Tailscale: 169.254.x.x). Se e' un indirizzo IP si prova prima quello da cui ha
+                            // risposto davvero; fra piu' risposte vince la scheda della rete di casa.
+                            string announced = address;
+                            if (answer.RemoteEndPoint.Address.AddressFamily == AddressFamily.InterNetwork && Uri.TryCreate(address, UriKind.Absolute, out var told) &&
+                                IPAddress.TryParse(told.Host, out var toldIp) && !toldIp.Equals(answer.RemoteEndPoint.Address))
+                                address = new UriBuilder(told) { Host = answer.RemoteEndPoint.Address.ToString() }.Uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+                            int rank = IsLinkLocal(address) ? 0 : routed ? 2 : 1;
+                            lock (found) if (found.ContainsKey(id) && ranks[id] >= rank) continue;
                             // L'annuncio non dice quale dei due server e': lo si chiede all'indirizzo annunciato. Se li'
                             // risponde un altro server (due server sulla stessa porta), l'annuncio non e' utilizzabile.
                             Server? asked = null;
                             try { asked = await GetServerAsync(address, stop.Token).ConfigureAwait(false); } catch { }
+                            if (address != announced && (asked == null || !string.Equals(asked.Id, id, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                asked = null; address = announced;
+                                rank = Math.Min(rank, IsLinkLocal(address) ? 0 : 1);
+                                try { asked = await GetServerAsync(address, stop.Token).ConfigureAwait(false); } catch { }
+                            }
                             if (asked != null && !string.Equals(asked.Id, id, StringComparison.OrdinalIgnoreCase)) continue;
-                            lock (found) found[id] = asked ?? new Server(id, name.Length > 0 ? name : "Server", address, "", "");
+                            lock (found)
+                                if (!found.ContainsKey(id) || ranks[id] < rank)
+                                {
+                                    found[id] = asked ?? new Server(id, name.Length > 0 ? name : "Server", address, "", "");
+                                    ranks[id] = rank;
+                                }
                         }
                         catch (OperationCanceledException) { break; }
                         catch (ObjectDisposedException) { break; }
@@ -354,12 +381,12 @@ namespace CinecorePlayer2025.Utilities
                     }
                 }
 
-                await Task.WhenAll(clients.Select(ReceiveAsync)).ConfigureAwait(false);
+                await Task.WhenAll(clients.Select(c => ReceiveAsync(c.Udp, c.Routed))).ConfigureAwait(false);
             }
             catch { }
             finally
             {
-                foreach (UdpClient udp in clients)
+                foreach (var (udp, _) in clients)
                     try { udp.Dispose(); } catch { }
             }
             lock (found) return found.Values.ToList();
@@ -447,6 +474,33 @@ namespace CinecorePlayer2025.Utilities
                 if (count < Page || start + count >= total) break;
             }
             return items;
+        }
+
+        /// <summary>Nomi di registi, autori e interpreti di film e serie (id dell'elemento → nomi): il catalogo non li ha e la ricerca li usa.</summary>
+        public static async Task<Dictionary<string, string>> LoadPeopleNamesAsync(Account account, CancellationToken ct)
+        {
+            string? token = TokenOf(account);
+            if (string.IsNullOrEmpty(token)) throw new UnauthorizedException();
+            const int Page = 300;
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int start = 0; ; start += Page)
+            {
+                string path = $"/Items?userId={account.UserId}&Recursive=true&IncludeItemTypes=Movie,Series&Fields=People" +
+                              $"&EnableUserData=false&EnableImages=false&SortBy=SortName&StartIndex={start}&Limit={Page}";
+                using var doc = await SendAsync(HttpMethod.Get, account.Address, path, token, null, ct).ConfigureAwait(false);
+                if (doc == null || !doc.RootElement.TryGetProperty("Items", out var page)) break;
+                int count = 0;
+                foreach (JsonElement element in page.EnumerateArray())
+                {
+                    count++;
+                    if (Text(element, "Id") is not { Length: > 0 } id || !element.TryGetProperty("People", out var people) || people.ValueKind != JsonValueKind.Array) continue;
+                    names[id] = string.Join(" ", people.EnumerateArray()
+                        .Where(p => Text(p, "Type") is "Director" or "Writer" or "Creator" or "Actor" or "GuestStar")
+                        .Select(p => Text(p, "Name")).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().Take(40));
+                }
+                if (count < Page) break;
+            }
+            return names;
         }
 
         private static string? Text(JsonElement element, string name) =>
@@ -864,6 +918,77 @@ namespace CinecorePlayer2025.Utilities
                 ["PlayMethod"] = "DirectPlay"
             };
             (await SendAsync(HttpMethod.Post, account.Address, path, token, body, ct).ConfigureAwait(false))?.Dispose();
+        }
+
+        /// <summary>Miniature gia' pronte di un film (Jellyfin "Trickplay"): fogli JPEG da Columns x Rows immagini, una ogni IntervalMs.</summary>
+        public sealed record Trickplay(Account Account, string ItemId, string SourceId, int Width, int Height, int Columns, int Rows, int Count, int IntervalMs);
+
+        /// <summary>Le miniature del flusso, larghe almeno <paramref name="width"/> se il server ne ha; null se non le ha generate (o e' Emby).</summary>
+        public static async Task<Trickplay?> GetTrickplayAsync(string streamUrl, int width, CancellationToken ct)
+        {
+            if (!TryParseStream(streamUrl, out Account account, out string itemId, out string sourceId)) return null;
+            using var doc = await SendAsync(HttpMethod.Get, account.Address, $"/Users/{account.UserId}/Items/{itemId}?Fields=Trickplay", TokenOf(account), null, ct).ConfigureAwait(false);
+            if (doc == null || !doc.RootElement.TryGetProperty("Trickplay", out var sources) || sources.ValueKind != JsonValueKind.Object) return null;
+            Trickplay? best = null;
+            foreach (var source in sources.EnumerateObject())
+            {
+                if (!string.Equals(source.Name.Replace("-", ""), sourceId.Replace("-", ""), StringComparison.OrdinalIgnoreCase) || source.Value.ValueKind != JsonValueKind.Object) continue;
+                foreach (var size in source.Value.EnumerateObject())
+                {
+                    var t = new Trickplay(account, itemId, sourceId, Number(size.Value, "Width") ?? 0, Number(size.Value, "Height") ?? 0,
+                        Number(size.Value, "TileWidth") ?? 0, Number(size.Value, "TileHeight") ?? 0, Number(size.Value, "ThumbnailCount") ?? 0, Number(size.Value, "Interval") ?? 0);
+                    if (t.Width is < 16 or > 4096 || t.Height is < 16 or > 4096 || t.Columns is < 1 or > 100 || t.Rows is < 1 or > 100 || t.Count < 1 || t.IntervalMs < 100) continue;
+                    if (best == null || (best.Width < width ? t.Width > best.Width : t.Width >= width && t.Width < best.Width)) best = t;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>Librerie video del server con le miniature accese o spente; null se l'account non e' amministratore.</summary>
+        public static async Task<List<(string Id, string Name, bool On)>?> GetTrickplayLibrariesAsync(Account account, CancellationToken ct)
+        {
+            string? token = TokenOf(account);
+            using var me = await SendAsync(HttpMethod.Get, account.Address, $"/Users/{account.UserId}", token, null, ct).ConfigureAwait(false);
+            if (me == null || !me.RootElement.TryGetProperty("Policy", out var policy) || !policy.TryGetProperty("IsAdministrator", out var admin) || admin.ValueKind != JsonValueKind.True) return null;
+            using var doc = await SendAsync(HttpMethod.Get, account.Address, "/Library/VirtualFolders", token, null, ct).ConfigureAwait(false);
+            var result = new List<(string, string, bool)>();
+            if (doc == null) return result;
+            foreach (var library in doc.RootElement.EnumerateArray())
+            {
+                if (Text(library, "ItemId") is not { } id || Text(library, "CollectionType") is "music" or "books" or "boxsets" or "playlists" || !library.TryGetProperty("LibraryOptions", out var options)) continue;
+                result.Add((id, Text(library, "Name") ?? id, options.TryGetProperty("EnableTrickplayImageExtraction", out var on) && on.ValueKind == JsonValueKind.True));
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Accende o spegne la generazione delle miniature di una libreria. Le opzioni si rileggono adesso e tornano identiche a parte
+        /// quella voce. Il server genera (o cancella, da spenta) nella sua attivita' notturna.
+        /// </summary>
+        public static async Task SetTrickplayLibraryAsync(Account account, string libraryId, bool on, CancellationToken ct)
+        {
+            string? token = TokenOf(account);
+            using var doc = await SendAsync(HttpMethod.Get, account.Address, "/Library/VirtualFolders", token, null, ct).ConfigureAwait(false);
+            if (doc == null) return;
+            foreach (var library in doc.RootElement.EnumerateArray())
+            {
+                if (Text(library, "ItemId") != libraryId || !library.TryGetProperty("LibraryOptions", out var current)) continue;
+                var options = System.Text.Json.Nodes.JsonNode.Parse(current.GetRawText())!;
+                options["EnableTrickplayImageExtraction"] = on;
+                using var _ = await SendAsync(HttpMethod.Post, account.Address, "/Library/VirtualFolders/LibraryOptions", token,
+                    new System.Text.Json.Nodes.JsonObject { ["Id"] = libraryId, ["LibraryOptions"] = options }, ct).ConfigureAwait(false);
+                return;
+            }
+        }
+
+        /// <summary>Un foglio di miniature (JPEG), null se il server non lo da'.</summary>
+        public static async Task<byte[]?> GetTrickplaySheetAsync(Trickplay t, int sheet, CancellationToken ct)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{t.Account.Address.TrimEnd('/')}/Videos/{t.ItemId}/Trickplay/{t.Width}/{sheet}.jpg?mediaSourceId={t.SourceId}");
+            request.Headers.TryAddWithoutValidation("Authorization", Authorization(TokenOf(t.Account)));
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is > 24 * 1024 * 1024) return null;
+            return await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         }
 
         /// <summary>Punto di ripresa e stato "visto" di un elemento, come li conosce il server adesso.</summary>

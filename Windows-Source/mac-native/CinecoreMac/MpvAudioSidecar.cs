@@ -114,7 +114,7 @@ internal sealed class MpvAudioSidecar : IDisposable
     public string? OutputFormat { get; private set; }
 
     // Ultima posizione del video (VideoHost) e quando e' arrivata.
-    private double _videoPos = -1; private long _videoAt; private bool _videoPlaying;
+    private double _videoPos = -1; private long _videoAt; private volatile bool _videoPlaying;
     private bool _audioPlaying;
     private double _userOffset, _autoOffset; // ritardo scelto nel menu e quello che compensa il ponte di madVR (positivo = audio dopo)
     private double _offsetSeconds => _userOffset + _autoOffset;
@@ -142,8 +142,9 @@ internal sealed class MpvAudioSidecar : IDisposable
             if (_ctx == IntPtr.Zero) throw new InvalidOperationException("libmpv non disponibile");
             void Opt(string k, string v) => mpv_set_option_string(_ctx, U(k), U(v));
             Opt("vid", "no"); Opt("sid", "no"); Opt("audio-display", "no"); Opt("terminal", "no");
+            if (OperatingSystem.IsWindows()) Opt("audio-stream-silence", "yes");
             Opt("idle", "yes"); Opt("pause", "yes"); Opt("keep-open", "yes");
-            Opt("alang", "it,ita,en,eng");
+            if (AudioTrackPreference.MpvAlang() is { Length: > 0 } alang) Opt("alang", alang);
             Opt("audio-pitch-correction", "no"); // le correzioni di velocita' sono minime: niente scaletempo
             string uid = outputUid ?? MacAudioDevices.ConfiguredOutputUid;
             if (uid.Length > 0) Opt("audio-device", MpvAudioNames.DevicePrefix + uid);
@@ -170,6 +171,8 @@ internal sealed class MpvAudioSidecar : IDisposable
                 Opt("msg-level", "all=v");
             }
             if (startSeconds > 0) Opt("start", startSeconds.ToString("0.###", CultureInfo.InvariantCulture));
+            // YouTube: file a pezzi da 10 MB, se no 403 (vedi MpvEngine).
+            if (file.Contains(".googlevideo.com/", StringComparison.OrdinalIgnoreCase)) { Opt("curl-max-request-size", "10000000"); Opt("stream-lavf-o", "request_size=10000000"); }
             int init = mpv_initialize(_ctx);
             MacAppIcon.RestoreSoon(); // libmpv mette la sua icona all'app
             if (init < 0) throw new InvalidOperationException("mpv audio non inizializzato");
@@ -187,8 +190,21 @@ internal sealed class MpvAudioSidecar : IDisposable
 
     /// <summary>Uscita audio cambiata dal vivo (mpv riapre solo l'uscita, la posizione resta).</summary>
     public void Device(string uid) => _work.Add(() => Set("audio-device", uid.Length > 0 ? MpvAudioNames.DevicePrefix + uid : "auto"));
-    public void Play() => _work.Add(() => { Set("pause", "no"); _audioPlaying = true; });
-    public void Pause() => _work.Add(() => { Set("pause", "yes"); _audioPlaying = false; });
+    public void Play() => SetPlaying(true);
+    public void Pause() => SetPlaying(false);
+    private void SetPlaying(bool playing)
+    {
+        // Il timer non deve annullare il comando mentre aspettiamo il prossimo "pos".
+        _videoPlaying = playing;
+        _videoAt = _clock.ElapsedMilliseconds;
+        _work.Add(() =>
+        {
+            _diffCount = 0;
+            if (_audioPlaying == playing) return;
+            Set("pause", playing ? "no" : "yes");
+            _audioPlaying = playing;
+        });
+    }
     public void Seek(double seconds) => _work.Add(() => { _resyncPending = false; SeekExact(seconds - _offsetSeconds); });
     public void Volume(int percent) => _work.Add(() => Set("volume", Math.Clamp(percent, 0, 100).ToString(CultureInfo.InvariantCulture)));
     /// <summary>Ritardo audio (menu Audio): l'audio atteso e' "video - ritardo"; lo scarto lo riallinea il passo successivo.</summary>

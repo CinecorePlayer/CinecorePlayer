@@ -24,6 +24,8 @@ public sealed partial class HudView : Control
     private const int IdleHideDelayMs = 2000, HideGraceMs = 900, FadeInMs = 280, FadeOutMs = 240;
 
     public static readonly Color Accent = Color.FromRgb(50, 128, 235);          // Theme.DefaultAccent
+    /// <summary>In pausa l'HUD resta; con la schermata in pausa attiva svanisce dopo questi millisecondi di inattivita' (0 = mai).</summary>
+    public int PausedHideDelayMs { get; set; }
     private static readonly FontFamily Inter = new(AppAssets.Root + "Assets/Fonts#Inter");
     private static readonly Typeface SemiBold = new(Inter, FontStyle.Normal, FontWeight.SemiBold);
     private static readonly Typeface Regular = new(Inter, FontStyle.Normal, FontWeight.Normal);
@@ -40,7 +42,7 @@ public sealed partial class HudView : Control
         get => _position;
         set { _position = value; _positionStamp = System.Diagnostics.Stopwatch.GetTimestamp(); }
     }
-    private double ShownPosition => IsPlaying && !_dragTimeline && Duration > 0
+    internal double ShownPosition => IsPlaying && !_dragTimeline && Duration > 0
         ? Math.Min(Duration, _position + Math.Min(0.6, System.Diagnostics.Stopwatch.GetElapsedTime(_positionStamp).TotalSeconds))
         : _position;
     private int _lastProgressPixel = -1, _lastProgressSecond = -1;
@@ -128,25 +130,33 @@ public sealed partial class HudView : Control
     private double _fadeElapsed;
     private DateTime _fadeLast = DateTime.UtcNow;
     private DateTime _lastProgressPaint;
-    private readonly DispatcherTimer _timer;
+    private readonly FrameTimer _timer;
+    private static readonly TimeSpan ActiveInterval = TimeSpan.FromMilliseconds(15);
+    private static readonly TimeSpan IdleInterval = TimeSpan.FromMilliseconds(80);
+    internal string QaTiming => $"opacita={_opacity:0.00} timerMs={_timer.Interval.TotalMilliseconds} disegni={_paintCount}";
+    private int _paintCount;
+    private void SetTickInterval(TimeSpan interval)
+    {
+        if (_timer.Interval != interval) _timer.Interval = interval;
+    }
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
     public HudView()
     {
         ClipToBounds = true;
         Focusable = true;
-        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) => Tick());
+        _timer = new FrameTimer(ActiveInterval, DispatcherPriority.Render, (_, _) => Tick());
         _timer.Start();
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == IsVisibleProperty && IsVisible && !_timer.IsEnabled) { _fadeLast = DateTime.UtcNow; _timer.Start(); }
+        if (change.Property == IsVisibleProperty && IsVisible && !_timer.IsEnabled) { _fadeLast = DateTime.UtcNow; SetTickInterval(ActiveInterval); _timer.Start(); }
     }
 
     /// <summary>Mostra l'HUD subito (nuovo file, tasto premuto).</summary>
-    public void Poke() { if (DiscMenuActive?.Invoke() == true) return; if (!_menuBlock) { _forcedHide = false; _wakeAnchor = null; } _lastMove = DateTime.UtcNow; }
+    public void Poke() { if (DiscMenuActive?.Invoke() == true) return; if (!_menuBlock) { _forcedHide = false; _wakeAnchor = null; } _idleAnchor = null; _lastMove = DateTime.UtcNow; SetTickInterval(ActiveInterval); }
 
     /// <summary>
     /// Menu di un DVD con pulsanti: l'HUD resta chiuso (tasti, Invio e mouse vanno al disco); il puntatore resta visibile.
@@ -181,7 +191,7 @@ public sealed partial class HudView : Control
         bool active = top is Window { IsActive: true };
         // Movimento dentro la finestra che non e' arrivato come evento (es. finestra video di Wine sopra): vale lo stesso.
         if (moved && IsVisible && active && inside is { } p && top != null) PointerActivity(top.TranslatePoint(p, this) ?? p);
-        bool hide = IsVisible && IsPlaying && active && inside != null && !_menuBlock && _opacity <= 0.01f && !InDiscMenu
+        bool hide = IsVisible && (IsPlaying || PausedHideDelayMs > 0) && active && inside != null && !_menuBlock && _opacity <= 0.01f && !InDiscMenu
             && (DateTime.UtcNow - _cursorMoved).TotalMilliseconds >= 400;
         MacCursor.SetHidden(hide);
     }
@@ -196,9 +206,22 @@ public sealed partial class HudView : Control
             if (_menuBlock || _wakeAnchor is not { } anchor || (Math.Abs(at.X - anchor.X) < WakeAfterHidePx && Math.Abs(at.Y - anchor.Y) < WakeAfterHidePx)) return false;
             _forcedHide = false; _wakeAnchor = null;
         }
+        // HUD chiuso a film in corso: si riapre solo a un movimento voluto, come nel player WinForms
+        // (HUD_WAKE_AFTER_AUTOHIDE_PX). Prima bastava un pixel: il mouse appoggiato che vibra e i WM_MOUSEMOVE che Windows
+        // manda quando il puntatore viene nascosto o la finestra video cambia posto riaprivano l'HUD "da solo".
+        if (OperatingSystem.IsWindows() && IsPlaying && !AlwaysVisible && _opacity <= 0.01f && _fadeTarget <= 0f)
+        {
+            if (_idleAnchor is not { } idle) { _idleAnchor = at; return false; }
+            if (Math.Abs(at.X - idle.X) < IdleWakePx && Math.Abs(at.Y - idle.Y) < IdleWakePx) return false;
+        }
+        _idleAnchor = null;
         _lastMove = DateTime.UtcNow;
+        SetTickInterval(ActiveInterval);
         return true;
     }
+
+    private Point? _idleAnchor;
+    private const double IdleWakePx = 14;
 
     private void Tick()
     {
@@ -207,7 +230,7 @@ public sealed partial class HudView : Control
         // CursorTick qui sopra ha gia' rimesso il puntatore. Riparte quando l'HUD torna visibile.
         if (!IsVisible) { _timer.Stop(); return; }
         bool pointerBusy = _dragTimeline || _dragVol;
-        bool keep = !_forcedHide && (AlwaysVisible || !IsPlaying || pointerBusy || _infoOpen || _castOpen || (DateTime.UtcNow - _lastMove).TotalMilliseconds < Math.Max(IdleHideDelayMs, HideGraceMs));
+        bool keep = !_forcedHide && (AlwaysVisible || (!IsPlaying && (PausedHideDelayMs <= 0 || (DateTime.UtcNow - _lastMove).TotalMilliseconds < PausedHideDelayMs)) || pointerBusy || _infoOpen || _castOpen || (DateTime.UtcNow - _lastMove).TotalMilliseconds < Math.Max(IdleHideDelayMs, HideGraceMs));
         // Menu del disco: l'HUD si chiude subito e resta chiuso finche' il puntatore non va sul bordo basso.
         if (keep && !pointerBusy && !_infoOpen && !_castOpen && InDiscMenu) keep = false;
         float target = keep ? 1f : 0f;
@@ -223,7 +246,7 @@ public sealed partial class HudView : Control
             OpacityChanged?.Invoke(_opacity);
             InvalidateVisual();
         }
-        else if (_opacity > 0 && IsPlaying)
+        else if (_opacity > 0 && IsPlaying && !CastVisible)
         {
             // Si ridisegna quando la timeline si sposta di un pixel o cambia il secondo mostrato (non a ogni giro).
             int pixel = Duration > 0 ? (int)(_rcTimeline.Width * Math.Clamp(ShownPosition / Duration, 0, 1) * 2) : -1;
@@ -235,13 +258,19 @@ public sealed partial class HudView : Control
                 InvalidateVisual();
             }
         }
-        if (InfoTick() | CastTick()) InvalidateVisual();
+        bool animating = InfoTick() | CastTick();
+        if (animating) InvalidateVisual();
+        // A comandi scomparsi resta solo il controllo di riserva del mouse sulla finestra video.
+        SetTickInterval(_opacity == 0 && target == 0 && !animating ? IdleInterval : ActiveInterval);
         // Senza HUD si nasconde anche il puntatore, come su Windows: lo fa CursorTick, mai un cursore "nessuno" di Avalonia.
         var cursor = _infoCloseHover ? HandCursor : Cursor.Default;
         if (!ReferenceEquals(Cursor, cursor)) Cursor = cursor;
     }
 
     // ------------------------------------------------------------------ disposizione (RecalcLayout)
+    private const double TimeIconSize = 24;
+    private double _timeEdge;
+
     private void Layout(Size size)
     {
         _scale = Math.Max(.5, Math.Min(1, Math.Min(size.Width / 900, size.Height / 480)));
@@ -252,7 +281,9 @@ public sealed partial class HudView : Control
         _rcBottomPanel = new Rect(12, Math.Max(_rcTopBar.Bottom + 12, h - panelH - 14), Math.Max(1, w - 24), panelH);
 
         double timelineY = Math.Max(_rcTopBar.Bottom + 18, _rcBottomPanel.Top - 24);
-        double timeReserve = Math.Max(64, Math.Max(MeasureText(FormatTime(Duration), TimeFont), MeasureText(FormatTime(Position), TimeFont)) + 36);
+        // Minuti e barra stanno fra il primo e l'ultimo comando della riga sotto: prima sporgevano da tutti e due i lati.
+        _timeEdge = _rcBottomPanel.Left + 26 + (BtnSize - TimeIconSize) / 2;
+        double timeReserve = _timeEdge + Math.Max(MeasureText(FormatTime(Duration), TimeFont), MeasureText(FormatTime(Position), TimeFont)) + 18;
         _rcTimeline = new Rect(timeReserve, timelineY, Math.Max(40, w - timeReserve * 2), TimelineHeight);
         _rcTimelineHit = _rcTimeline.Inflate(new Thickness(16, 32));
 
@@ -299,8 +330,54 @@ public sealed partial class HudView : Control
     private Rect LeftmostTop => _rcTopQuality.Width > 0 ? _rcTopQuality : _rcTopCast.Width > 0 ? _rcTopCast : _rcTopSettings;
 
     // ------------------------------------------------------------------ disegno (PaintHud)
+    // ----- attesa dei dati (scorta di rete finita, cambio di qualita' di uno stream) -----
+    private bool _busy;
+    private FrameTimer? _busyTimer;
+    private readonly System.Diagnostics.Stopwatch _busyClock = new();
+
+    public bool Busy
+    {
+        get => _busy;
+        set
+        {
+            if (_busy == value) return;
+            _busy = value;
+            if (value)
+            {
+                _busyClock.Restart();
+                _busyTimer ??= new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => InvalidateVisual());
+                _busyTimer.Start();
+            }
+            else _busyTimer?.Stop();
+            InvalidateVisual();
+        }
+    }
+
+    private void DrawBusySpinner(DrawingContext ctx, Size size)
+    {
+        // Un menu fermo (Blu-ray, DVD) non manda dati: non e' un'attesa, il cerchio non ci va.
+        if (!_busy || InDiscMenu) return;
+        double t = _busyClock.Elapsed.TotalSeconds;
+        // Entra dopo 150 ms (un'attesa breve non si fa nemmeno vedere) in 200 ms.
+        double appear = Math.Clamp((t - .15) / .2, 0, 1);
+        if (appear <= 0) return;
+        OsdView.DrawShade(ctx, size, new Point(size.Width / 2, size.Height / 2), Math.Min(size.Width, size.Height) * .34, appear * .8);
+        double r = Math.Max(16, Math.Min(size.Width, size.Height) * .03);
+        var c = new Point(size.Width / 2, size.Height / 2);
+        double start = t * 2 * Math.PI * 1.1, sweep = Math.PI * 1.25;
+        var arc = new StreamGeometry();
+        using (var g = arc.Open())
+        {
+            g.BeginFigure(new Point(c.X + r * Math.Cos(start), c.Y + r * Math.Sin(start)), false);
+            g.ArcTo(new Point(c.X + r * Math.Cos(start + sweep), c.Y + r * Math.Sin(start + sweep)), new Size(r, r), 0, true, SweepDirection.Clockwise);
+            g.EndFigure(false);
+        }
+        ctx.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb((byte)(255 * appear), 255, 255, 255)), Math.Max(2.5, r * .16), lineCap: PenLineCap.Round), arc);
+    }
+
     public override void Render(DrawingContext ctx)
     {
+        _paintCount++;
         var size = Bounds.Size;
         // Fondo quasi trasparente: su macOS le zone del tutto trasparenti di una finestra lasciano passare il mouse
         // alla finestra sotto (il video), e l'HUD non saprebbe piu' quando ricomparire.
@@ -308,6 +385,7 @@ public sealed partial class HudView : Control
         ctx.FillRectangle(new SolidColorBrush(VideoVisible && !_blackout ? Color.FromArgb(4, 0, 0, 0) : Colors.Black), new Rect(size));
         Layout(size);
         LayoutPrompts(Math.Round(size.Width / _scale), Math.Round(size.Height / _scale));
+        DrawBusySpinner(ctx, size);
         if (_opacity <= 0.01f)
         {
             // Comandi nascosti: "Salta intro" / "Prossimo episodio" restano da soli.
@@ -319,10 +397,9 @@ public sealed partial class HudView : Control
         DrawVignette(ctx, size, op);
         using var scaled = ctx.PushTransform(Matrix.CreateScale(_scale, _scale));
 
-        // Info aperto: prende il posto della fascia del titolo in alto.
-        if (InfoVisible) DrawInfoSheet(ctx, Math.Round(size.Width / _scale), Math.Round(size.Height / _scale));
-        if (!InfoVisible) DrawTopBar(ctx, op);
-        // Cast aperto: prende il posto di timeline e comandi.
+        DrawTopBar(ctx, op);
+        // Info e Cast aperti: prendono il posto di timeline e comandi.
+        if (InfoVisible) { DrawInfoSheet(ctx, Math.Round(size.Width / _scale), Math.Round(size.Height / _scale)); return; }
         if (CastVisible) { DrawCastSheet(ctx, Math.Round(size.Width / _scale), Math.Round(size.Height / _scale)); return; }
         DrawTimeline(ctx, op);
         DrawTimelinePreview(ctx, op, size);
@@ -357,7 +434,7 @@ public sealed partial class HudView : Control
         if (!VideoVisible) return; // fondo gia' nero
         // La vignettatura è una sfumatura: la stessa mappa va bene in finestra e a schermo intero.
         var px = new PixelSize(640, 360);
-        var kind = CastVisible ? Vignette.Kind.Cast : Vignette.Kind.Normal;
+        var kind = CastVisible || InfoVisible ? Vignette.Kind.Cast : Vignette.Kind.Normal;
         var bitmap = Vignette.Get(kind, px, InvalidateVisual)
                      ?? (kind != Vignette.Kind.Normal ? Vignette.Get(Vignette.Kind.Normal, px, InvalidateVisual) : null);
         if (bitmap == null) return;
@@ -398,7 +475,7 @@ public sealed partial class HudView : Control
             ShadowText(ctx, Title, TitleFont, new Rect(textLeft, _rcTopBar.Top, Math.Max(20, textRight - textLeft), _rcTopBar.Height),
                 Color.FromArgb((byte)(245 * op), 252, 252, 253));
         DrawIcon(ctx, _rcTopSettings, "settings", _hot == _rcTopSettings ? Color.FromRgb(255, 255, 255) : Color.FromRgb(200, 210, 220), op, 18);
-        DrawIcon(ctx, _rcTopInfo, "info", _hot == _rcTopInfo ? Color.FromRgb(255, 255, 255) : Color.FromRgb(200, 210, 220), op, 18);
+        DrawIcon(ctx, _rcTopInfo, "info", _hot == _rcTopInfo || _infoOpen ? Color.FromRgb(255, 255, 255) : Color.FromRgb(200, 210, 220), op, 18);
         if (_rcTopCast.Width > 0) DrawIcon(ctx, _rcTopCast, "person", _hot == _rcTopCast || _castOpen ? Color.FromRgb(255, 255, 255) : Color.FromRgb(200, 210, 220), op, 18);
         if (_rcTopQuality.Width > 0)
         {
@@ -437,12 +514,11 @@ public sealed partial class HudView : Control
         string posText = FormatTime(pos), durText = dur > 0 ? FormatTime(dur) : "";
         var ink = Color.FromArgb((byte)(235 * op), 250, 251, 252);
         double posW = MeasureText(posText, TimeFont), rowH = 22;
-        ShadowText(ctx, posText, TimeFont, new Rect(Math.Max(10, _rcTimeline.Left - posW - 18), cy - rowH / 2, posW + 2, rowH), ink);
+        ShadowText(ctx, posText, TimeFont, new Rect(_timeEdge, cy - rowH / 2, posW + 2, rowH), ink);
         if (durText.Length > 0)
         {
             double durW = MeasureText(durText, TimeFont);
-            double right = Math.Round(Bounds.Width / _scale) - 18;
-            ShadowText(ctx, durText, TimeFont, new Rect(Math.Min(_rcTimeline.Right + 18, right - durW - 2), cy - rowH / 2, durW + 2, rowH), ink);
+            ShadowText(ctx, durText, TimeFont, new Rect(Math.Round(Bounds.Width / _scale) - _timeEdge - durW, cy - rowH / 2, durW + 2, rowH), ink);
         }
     }
 
@@ -502,8 +578,7 @@ public sealed partial class HudView : Control
     private bool OnControl(Point p, bool hidden) => !hidden &&
         (Buttons.Any(r => r.Width > 0 && r.Contains(p)) || _rcTimelineHit.Contains(p) || _rcVolTrack.Inflate(new Thickness(6, 12)).Contains(p) || _rcVolIcon.Contains(p));
 
-    private Rect[] Buttons => _infoOpen ? TopExtras.Concat(ButtonsAll).Where(r => r != _rcTopSettings && r != _rcTopInfo && r.Width > 0).ToArray()
-        : _castOpen ? new[] { _rcTopSettings, _rcTopInfo, _rcTopCast, _rcTopQuality }.Where(r => r.Width > 0).ToArray()
+    private Rect[] Buttons => _infoOpen || _castOpen ? new[] { _rcTopSettings, _rcTopInfo, _rcTopCast, _rcTopQuality }.Where(r => r.Width > 0).ToArray()
         : TopExtras.Concat(ButtonsAll).ToArray();
     private Rect[] TopExtras => new[] { _rcTopCast, _rcTopQuality }.Where(r => r.Width > 0).ToArray();
     private Rect[] ButtonsAll => _showPrevNext
@@ -642,10 +717,10 @@ public sealed partial class HudView : Control
         var p = Base(e);
         if (!_infoOpen && !_castOpen && PromptMouseDown(p)) return;
         if (_infoOpen && InfoSheetBounds.Contains(p)) { if (_infoCloseRect.Contains(p)) InfoCloseRequested?.Invoke(); return; }
-        if (!_infoOpen && _rcTopCast.Width > 0 && _rcTopCast.Contains(p)) { CastClicked?.Invoke(); return; }
-        if (!_infoOpen && _rcTopQuality.Width > 0 && _rcTopQuality.Contains(p)) { QualityClicked?.Invoke(new Point(_rcTopQuality.Right * _scale, _rcTopQuality.Bottom * _scale + 8)); return; }
+        if (_rcTopCast.Width > 0 && _rcTopCast.Contains(p)) { CastClicked?.Invoke(); return; }
+        if (_rcTopQuality.Width > 0 && _rcTopQuality.Contains(p)) { QualityClicked?.Invoke(new Point(_rcTopQuality.Right * _scale, _rcTopQuality.Bottom * _scale + 8)); return; }
         if (CastMouseDown(p)) return;
-        if (_castOpen) { if (_rcTopSettings.Contains(p)) SettingsClicked?.Invoke(); else if (_rcTopInfo.Contains(p)) InfoClicked?.Invoke(); return; }
+        if (_castOpen || _infoOpen) { if (_rcTopSettings.Contains(p)) SettingsClicked?.Invoke(); else if (_rcTopInfo.Contains(p)) InfoClicked?.Invoke(); else if (_infoOpen && _rcTopBar.Contains(p)) DragWindowRequested?.Invoke(e); return; }
         if (VideoClick != null && !OnControl(p, wasHidden) && VideoClick(e.GetPosition(this))) return;
         if (e.ClickCount == 2 && !_rcBottomPanel.Contains(p) && !_rcTopBar.Contains(p)) { FullscreenClicked?.Invoke(); return; }
         if (wasHidden) return; // il primo clic sull'HUD nascosto lo fa solo ricomparire

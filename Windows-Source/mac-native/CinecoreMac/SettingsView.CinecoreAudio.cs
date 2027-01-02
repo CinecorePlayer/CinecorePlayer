@@ -131,6 +131,12 @@ internal sealed partial class SettingsView
         Toggle(Row("Loudness", "Più bassi e alti a volume basso, come i vecchi amplificatori."), s.Loudness, "loudness");
         Toggle(Row("AutoEQ dinamico", "Come il Dynamic EQ dei ricevitori: compensa l’orecchio secondo il volume vero."), s.DynamicEq, "dynamiceq");
 
+        Section("Miglioramento del suono");
+        Choice(Row("Voce in primo piano", "Rinforza la voce al centro dell’immagine stereo, solo quando c’è voce (come i dialoghi chiari dei televisori)."), LevelName(s.Dialogue), "dialogue");
+        Choice(Row("Volume costante", "Modalità notte: i passaggi forti scendono, quelli deboli salgono. Il limiter tiene i picchi."), LevelName(s.Night), "night");
+        Choice(Row("Bassi", "Dinamici: più bassi quando mancano, meno quando ci sono già. Virtuali: armoniche per casse piccole e portatili."), BassName(s.Bass), "bass");
+        Choice(Row("Brillantezza", "Ridà armoniche agli alti dei file compressi (MP3, streaming)."), LevelName(s.Brilliance), "brilliance");
+
         Section("Passaggi fra i brani");
         Toggle(Row("Senza pause (gapless)", "Gli album dal vivo e i concept scorrono senza silenzi fra un brano e l’altro."), s.Gapless, "gapless");
         Choice(Row("Dissolvenza incrociata", "Automix: il passaggio parte e arriva su punti musicali dei due brani, in battute intere se i tempi coincidono, con volume, EQ a tre bande e filtri."),
@@ -151,6 +157,11 @@ internal sealed partial class SettingsView
         Toggle(Row("Mono"), s.Mono, "mono");
         return y - body.Y + 40;
     }
+
+    private static readonly (string Key, string Name)[] EnhanceLevels = { ("Off", "Spento"), ("Low", "Leggero"), ("Medium", "Medio"), ("High", "Forte") };
+    private static readonly (string Key, string Name)[] BassLevels = { ("Off", "Spenti"), ("Low", "Dinamici leggeri"), ("Medium", "Dinamici medi"), ("High", "Dinamici forti"), ("Virtual", "Virtuali (casse piccole)") };
+    private static string LevelName(string key) => EnhanceLevels.FirstOrDefault(l => l.Key == key).Name ?? "Spento";
+    private static string BassName(string key) => BassLevels.FirstOrDefault(l => l.Key == key).Name ?? "Spenti";
 
     private void ChooseAudio(Hit hit)
     {
@@ -206,6 +217,19 @@ internal sealed partial class SettingsView
                 return;
             case "mixintensity":
                 ShowChoices(hit.Bounds, new[] { ("crossfade", "Solo dissolvenza"), ("gentle", "Delicata"), ("balanced", "Bilanciata"), ("dj", "DJ") }.Select(o => (o.Item2, s.AutomixIntensity == o.Item1, (Action)(() => { s.AutomixIntensity = o.Item1; Done(); }))));
+                return;
+            case "dialogue": case "night": case "brilliance":
+            {
+                string current = hit.Key switch { "dialogue" => s.Dialogue, "night" => s.Night, _ => s.Brilliance };
+                ShowChoices(hit.Bounds, EnhanceLevels.Select(o => (o.Name, current == o.Key, (Action)(() =>
+                {
+                    switch (hit.Key) { case "dialogue": s.Dialogue = o.Key; break; case "night": s.Night = o.Key; break; default: s.Brilliance = o.Key; break; }
+                    Done();
+                }))));
+                return;
+            }
+            case "bass":
+                ShowChoices(hit.Bounds, BassLevels.Select(o => (o.Name, s.Bass == o.Key, (Action)(() => { s.Bass = o.Key; Done(); }))));
                 return;
             case "crossfeed":
                 ShowChoices(hit.Bounds, new[] { ("Off", "Spento"), ("Low", "Leggero"), ("Medium", "Medio"), ("High", "Forte") }

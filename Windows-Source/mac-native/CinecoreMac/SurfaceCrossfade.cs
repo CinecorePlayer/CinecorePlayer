@@ -20,7 +20,7 @@ internal sealed class SurfaceCrossfade
 {
     private const double FadeMs = 170, HoldMaxMs = 200, HoldImagesMs = 650, HoldLimitMs = 1100;
     private readonly Control _owner;
-    private readonly DispatcherTimer _frames;
+    private readonly FrameTimer _frames;
     private readonly Stopwatch _held = new(), _sinceFirstPaint = new(), _fade = new();
     private RenderTargetBitmap? _from;
     private Size _size;
@@ -37,7 +37,7 @@ internal sealed class SurfaceCrossfade
     public SurfaceCrossfade(Control owner)
     {
         _owner = owner;
-        _frames = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) =>
+        _frames = new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) =>
         {
             if (!owner.IsVisible || (_fading && _fade.Elapsed.TotalMilliseconds >= FadeMs) || (!_fading && _held.Elapsed.TotalMilliseconds >= HoldLimitMs)) Clear();
             owner.InvalidateVisual();

@@ -35,7 +35,7 @@ internal sealed class GlassChrome
     private readonly Panel _owner;
     private readonly Func<IEnumerable<Visual>> _hiddenInShot;
     private readonly List<Part> _parts = new();
-    private readonly DispatcherTimer _timer;
+    private readonly FrameTimer _timer;
     private MacSurfaceGlass? _glass;
     private string _shownSet = "";
     private long _lastFull;
@@ -52,7 +52,7 @@ internal sealed class GlassChrome
     {
         _owner = owner;
         _hiddenInShot = hiddenInShot;
-        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => Tick());
+        _timer = new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => Tick());
         _timer.Stop();
     }
 
@@ -129,7 +129,7 @@ internal sealed class GlassChrome
         for (Visual? v = _owner; v != null; v = v.GetVisualParent()) opacity *= v.Opacity;
         if (opacity < 0.995) { _glass.Hide(); _shownSet = ""; foreach (var p in _parts) p.Drawn = -1; return; }
         double before = Alpha;
-        Alpha += (Target - Alpha) * 0.28;
+        Alpha += (Target - Alpha) * _timer.Ease(.28);
         if (Math.Abs(Target - Alpha) < 0.02) Alpha = Target;
         if (Math.Abs(before - Alpha) > 0.0001) AlphaChanged?.Invoke(Alpha);
         if (MenuOpen) { _glass.Hide(); _shownSet = ""; SetLook(false); FallbackAlpha(); return; }

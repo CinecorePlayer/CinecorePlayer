@@ -295,6 +295,7 @@ internal static class NetworkStore
         catch { return null; }
     }
 
+    private static readonly object CatalogWrite = new();
     private static void SaveCatalog(string key, List<LibraryItem> items)
     {
         Catalogs[key] = items;
@@ -308,8 +309,11 @@ internal static class NetworkStore
             {
                 string path = CatalogCachePath(key);
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(snapshot));
-                File.Move(path + ".tmp", path, overwrite: true);
+                lock (CatalogWrite)
+                {
+                    File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(snapshot));
+                    File.Move(path + ".tmp", path, overwrite: true);
+                }
             }
             catch { }
         });
@@ -367,8 +371,33 @@ internal static class NetworkStore
                 Resume[item.Path] = (item.ResumeSeconds, item.ResumeDuration, item.ResumeSavedAt);
         JellyfinClient.RememberTitles(account.Address, result.Zip(items).Select(p => (p.First.Path, DisplayTitle(p.Second), p.First.Category == "Movies" ? "Film" : "Serie TV", p.Second.FileName, (int?)null)).ToList());
         Incomplete.Remove(server.Key);
+        // I nomi gia' noti restano finche' il server non li ridà.
+        if (Catalog(server.Key) is { } known)
+        {
+            var names = known.Where(i => i.PeopleNames != null).GroupBy(i => i.Path).ToDictionary(g => g.Key, g => g.First().PeopleNames);
+            foreach (var item in result) if (names.TryGetValue(item.Path, out var people)) item.PeopleNames = people;
+        }
         SaveCatalog(server.Key, result);
+        _ = FillPeopleNamesAsync(server.Key, account, result.Zip(items, (item, source) => (item, item.Category == "TV Series" ? source.SeriesId : source.Id)).ToList(), result);
         return result;
+    }
+
+    /// <summary>Regia, autori e interpreti per la ricerca: richiesta a parte, dopo il catalogo, per non rallentarlo.</summary>
+    private static async Task FillPeopleNamesAsync(string key, JellyfinClient.Account account, List<(LibraryItem Item, string? Id)> entries, List<LibraryItem> catalog)
+    {
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            var names = await JellyfinClient.LoadPeopleNamesAsync(account, limit.Token).ConfigureAwait(false);
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                bool changed = false;
+                foreach (var (item, id) in entries)
+                    if (id != null && names.TryGetValue(id, out var people) && item.PeopleNames != people) { item.PeopleNames = people; changed = true; }
+                if (changed && Catalogs.TryGetValue(key, out var current) && ReferenceEquals(current, catalog)) SaveCatalog(key, catalog);
+            });
+        }
+        catch (Exception ex) { Console.Error.WriteLine("[rete] nomi di regia e cast non letti: " + ex.GetType().Name); }
     }
 
     private static string DisplayTitle(JellyfinClient.Item item)

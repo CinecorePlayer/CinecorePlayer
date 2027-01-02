@@ -72,7 +72,7 @@ internal sealed class WinCaptionButtons : Control
         switch (button)
         {
             case 0: _window.Close(); break;
-            case 1: _window.WindowState = WindowState.Minimized; break;
+            case 1: if (MainWindow.WindowsCaptionHost is not { } host || !host.MinimizeWithFilm(WinNative.Handle(_window))) _window.WindowState = WindowState.Minimized; break;
             case 2: _toggleFullscreen(); break;
         }
     }

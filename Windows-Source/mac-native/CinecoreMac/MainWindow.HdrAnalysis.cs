@@ -10,15 +10,39 @@ namespace CinecoreMac;
 public sealed partial class MainWindow
 {
     private string? _hdrFile;
+    private bool _liveSilent;
 
     private void WireHdrAnalysis()
     {
         _hdr.MenuRequested += (entries, at) => ShowTextMenu(_hdr, entries, at);
-        _hdr.Closed += () => { _hdrFile = null; SetFilmSilent(false); if (_library.IsVisible) _library.Focus(); else { _hud.Focus(); _hud.Poke(); } };
+        _hdr.Closed += () =>
+        {
+            _hdrFile = null; SetFilmSilent(false);
+            // Film finito mentre l'analisi era aperta: chiudendola si chiude anche il film, come a fine film normale.
+            if (_hdrFilmEnded) { _hdrFilmEnded = false; CloseFile(); return; }
+            if (_library.IsVisible) _library.Focus(); else { _hud.Focus(); _hud.Poke(); }
+        };
         _hdr.DurationProvider = () => _hud.Duration;
         _hdr.IsPlayingProvider = () => _hud.IsPlaying;
-        _hdr.TogglePlay = () => { if (HdrFileIsPlaying()) TogglePlay(); };
-        _hdr.Seek = seconds => { if (HdrFileIsPlaying()) SeekTo(seconds); };
+        _hdr.TogglePlay = () =>
+        {
+            if (!HdrFileIsPlaying()) return;
+            // Dopo la fine: play riparte dall'inizio.
+            if (_hdrFilmEnded) { _hdrFilmEnded = false; SeekTo(0); _video.Play(); _hud.IsPlaying = true; return; }
+            TogglePlay();
+        };
+        _hdr.Seek = seconds => { if (!HdrFileIsPlaying()) return; _hdrFilmEnded = false; SeekTo(seconds); };
+    }
+
+    private bool _hdrFilmEnded;
+
+    /// <summary>Fine del film con l'analisi aperta: fermo sull'ultimo fotogramma, la scheda resta misurabile.</summary>
+    private void HoldFilmEndForHdr()
+    {
+        _hdrFilmEnded = true;
+        _hud.IsPlaying = false;
+        _video.Pause();
+        SeekTo(Math.Max(0, _hud.Duration - 0.25));
     }
 
     /// <summary>
@@ -27,6 +51,20 @@ public sealed partial class MainWindow
     /// </summary>
     private void SetFilmSilent(bool silent)
     {
+        // [NOI, 2026-11-24] Prima prova senza riaprire il film (volume a zero dal vivo): la riapertura teneva il film
+        // fermo 5-7 s sulla schermata di caricamento ogni volta che si apriva o chiudeva l'analisi.
+        if (silent)
+        {
+            if (_liveSilent) return;
+            if (_video.IsRunning && !VideoHostClient.Silent && _video.SilenceLive(true)) { _liveSilent = true; return; }
+        }
+        else if (_liveSilent)
+        {
+            _liveSilent = false;
+            _video.SilenceLive(false);
+            ApplyVolume();
+            if (!VideoHostClient.Silent) return;
+        }
         if (VideoHostClient.Silent == silent) return;
         VideoHostClient.Silent = silent;
         if (!_video.IsRunning || _file is not { } file) return;
@@ -44,8 +82,14 @@ public sealed partial class MainWindow
     {
         string? path = _afterDemo?.File ?? _file;
         // Ogni video salvato sul Mac: HDR (PQ, HLG, Dolby Vision) e anche SDR (scala BT.1886 a 100 nit).
+        if (path != null && MacDisc.TryResolve(path, out _)) return AnalysableDiscFile(path) != null ? path : null;
         return path != null && !IsStream(path) && (_afterDemo != null ? File.Exists(path) : _probe is { HasVideo: true }) ? path : null;
     }
+
+    /// <summary>Blu-ray in chiaro (cartella o disco): il flusso del film. Cifrati e DVD non si leggono da fuori: null.</summary>
+    private static string? AnalysableDiscFile(string path) =>
+        MacDisc.TryResolve(path, out var disc) && disc.Kind == DiscKind.Bluray && !MacDisc.IsProtectedBluray(disc)
+        ? MacDisc.ProbePath(disc) is { } m2ts && File.Exists(m2ts) ? m2ts : null : null;
 
     private static bool IsHdrProbe(ProbeData? p) => p is { HasVideo: true } &&
         (p.Transfer is "smpte2084" or "arib-std-b67" || p.DolbyVisionProfile > 0);
@@ -54,6 +98,8 @@ public sealed partial class MainWindow
 
     internal void OpenHdrAnalysis(string? path, string? title)
     {
+        string? opened = path;
+        if (path != null && AnalysableDiscFile(path) is { } m2ts) path = m2ts;
         if (string.IsNullOrWhiteSpace(path) || IsStream(path) || !File.Exists(path))
         {
 #if CINECORE_WINDOWS
@@ -64,12 +110,12 @@ public sealed partial class MainWindow
             _osd.Show(path != null && IsStream(path) ? $"Analisi HDR: serve un video salvato {Here} (non in streaming)" : $"Analisi HDR: apri prima un video salvato {Here}", 2600);
             return;
         }
-        _hdrFile = path;
+        _hdrFile = opened; // il file aperto nel player (per un disco la cartella, non il flusso analizzato)
         _hud.ResetPanels();
-        _hdr.PositionProvider = string.Equals(_file, path, StringComparison.Ordinal) && _video.IsRunning ? () => HdrFileIsPlaying() ? _hud.Position : 0 : null;
+        _hdr.PositionProvider = string.Equals(_file, opened, StringComparison.Ordinal) && _video.IsRunning ? () => HdrFileIsPlaying() ? _hud.Position : 0 : null;
         string? backdrop = null;
-        try { backdrop = CinecorePlayer2025.Utilities.MovieMetadataService.GetCachedBackdropPath(path); } catch { }
-        _hdr.Open(path, string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(path) : title!, backdrop);
+        try { backdrop = CinecorePlayer2025.Utilities.MovieMetadataService.GetCachedBackdropPath(opened ?? path); } catch { }
+        _hdr.Open(path, string.IsNullOrWhiteSpace(title) ? FileDisplayTitle(path) : title!, backdrop);
         // Dopo l'apertura (la scheda ha gia' il film in riproduzione come sorgente della posizione).
         if (HdrFileIsPlaying()) SetFilmSilent(true);
     }

@@ -60,6 +60,10 @@ internal sealed class MpvFrameGrabber : IDisposable
             ("hwdec", Environment.GetEnvironmentVariable("CINECORE_GRAB_HWDEC") is { Length: > 0 } hw ? hw : "d3d11va-copy,nvdec-copy"), ("hr-seek", "no"), ("keep-open", "always"), ("cache", "no"),
             ("demuxer-readahead-secs", "0"), ("load-scripts", "no"), ("config", "no"), ("input-default-bindings", "no"),
             ("vf", filter),
+            // [NOI, 2026-11-24] Senza zimg: nei film Dolby Vision (profilo 8) zimg convertiva i fotogrammi come IPT e le
+            // misure HDR uscivano sempre a 10.000 nit (Babylon: 10.000 / 1.414 di media contro 391 / 34 di ffmpeg).
+            // Con swscale i valori sono identici a quelli di ffmpeg, al pixel.
+            ("sws-allow-zimg", "no"),
         };
         // Senza attese fra un fotogramma e l'altro: frame-step costa solo la decodifica (StepTo).
         if (untimed) options.Add(("untimed", "yes"));

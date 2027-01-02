@@ -26,6 +26,16 @@ public sealed class ProbeData
     public double Fps;
     public string AudioCodec = "", AudioProfile = "", AudioLayout = "";
     public int AudioChannels, AudioRate, AudioKbps;
+    /// <summary>Tutte le tracce audio, nell'ordine del file: la scheda Info descrive quella che si sta ascoltando.</summary>
+    public List<AudioStream> AudioStreams = new();
+    public sealed record AudioStream(string Codec, string Profile, string Layout, int Channels, int Rate, int Kbps, int Index, int Bits, string Language);
+    public int VideoIndex, VideoLevel, DolbyVisionLevel, DolbyVisionCompat, SubtitleCount;
+    public double Aspect;
+    public bool Interlaced;
+    // Dal primo fotogramma (ReadHdrAsync): schermo di masterizzazione e luminosita' dichiarata, in nit. 0 = non c'e'.
+    public double MasterPeak, MasterFloor;
+    public int MaxCll, MaxFall;
+    public bool Hdr10Plus;
 }
 
 /// <summary>Dati di riproduzione dal VideoHost (riga "media" e statistiche).</summary>
@@ -34,6 +44,8 @@ public sealed class RuntimeInfo
     public string Renderer = "", RendererVersion = "", VideoDecoder = "", VideoOut = "";
     public int OutWidth, OutHeight, AudioOutChannels, AudioOutRate, AudioOutBits;
     public bool AudioOutFloat;
+    /// <summary>Il motore ha una traccia audio ma nessuna uscita aperta.</summary>
+    public bool NoAudioOut;
     public int Dropped = -1;
 
     public void ParseMedia(string line)
@@ -56,6 +68,7 @@ public sealed class RuntimeInfo
                 case "abits": int.TryParse(v, out AudioOutBits); break;
                 case "afloat": AudioOutFloat = v == "1"; break;
                 case "rver": RendererVersion = v; break;
+                case "ao": NoAudioOut = v == "none"; break;
             }
         }
     }
@@ -82,6 +95,34 @@ public static class MediaProbe
             return Parse(json);
         }
         catch (Exception ex) { Console.Error.WriteLine("ffprobe: " + ex.Message); return null; }
+    }
+
+    /// <summary>Metadati HDR del primo fotogramma: masterizzazione, MaxCLL/MaxFALL, HDR10+. Solo per i video HDR10.</summary>
+    public static async Task<bool> ReadHdrAsync(string file, ProbeData p)
+    {
+        if (p.Transfer != "smpte2084" || MacTools.Ffprobe is not { } exe) return false;
+        try
+        {
+            var psi = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            foreach (var a in new[] { "-v", "quiet", "-print_format", "json", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames", file }) psi.ArgumentList.Add(a);
+            using var proc = Process.Start(psi);
+            if (proc == null) return false;
+            using var timeout = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20));
+            string json;
+            try { json = await proc.StandardOutput.ReadToEndAsync(timeout.Token); await proc.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException) { try { proc.Kill(); } catch { } return false; }
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("frames", out var frames) || frames.GetArrayLength() == 0 || !frames[0].TryGetProperty("side_data_list", out var side)) return false;
+            foreach (var sd in side.EnumerateArray())
+            {
+                string type = Str(sd, "side_data_type");
+                if (type.StartsWith("Mastering display", StringComparison.OrdinalIgnoreCase)) { p.MasterPeak = Rate(Str(sd, "max_luminance")); p.MasterFloor = Rate(Str(sd, "min_luminance")); }
+                else if (type.StartsWith("Content light", StringComparison.OrdinalIgnoreCase)) { p.MaxCll = Int(sd, "max_content"); p.MaxFall = Int(sd, "max_average"); }
+                else if (type.Contains("2094-40", StringComparison.Ordinal)) p.Hdr10Plus = true;
+            }
+            return true;
+        }
+        catch (Exception ex) { Console.Error.WriteLine("ffprobe hdr: " + ex.Message); return false; }
     }
 
     private static string Str(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
@@ -136,6 +177,10 @@ public static class MediaProbe
             bool attached = s.TryGetProperty("disposition", out var d) && Int(d, "attached_pic") == 1;
             bool isDefault = s.TryGetProperty("disposition", out var d2) && Int(d2, "default") == 1;
             if (type == "video" && !attached && video == null) video = s;
+            if (type == "audio")
+                r.AudioStreams.Add(new(Str(s, "codec_name"), Str(s, "profile"), Str(s, "channel_layout"), Int(s, "channels"), Int(s, "sample_rate"), StreamKbps(s), Int(s, "index"),
+                    Int(s, "bits_per_raw_sample") is > 0 and var bits ? bits : Int(s, "bits_per_sample"), s.TryGetProperty("tags", out var at) ? Str(at, "language") : ""));
+            if (type == "subtitle") r.SubtitleCount++;
             if (type == "audio") { firstAudio ??= s; if (isDefault && audio == null) audio = s; }
         }
         audio ??= firstAudio;
@@ -151,9 +196,14 @@ public static class MediaProbe
             int raw = Int(v, "bits_per_raw_sample");
             r.VideoBits = raw > 0 ? raw : Regex.Match(r.PixFmt, @"p(\d{2})") is { Success: true } m ? int.Parse(m.Groups[1].Value) : r.PixFmt.Length > 0 ? 8 : 0;
             r.VideoKbps = StreamKbps(v);
+            r.VideoIndex = Int(v, "index"); r.VideoLevel = Int(v, "level");
+            r.Interlaced = Str(v, "field_order") is "tt" or "bb" or "tb" or "bt";
+            r.Aspect = Str(v, "display_aspect_ratio").Split(':') is { Length: 2 } dar && double.TryParse(dar[0], out double dw) && double.TryParse(dar[1], out double dh) && dw > 0 && dh > 0
+                ? dw / dh : r.Height > 0 ? (double)r.Width / r.Height : 0;
             if (v.TryGetProperty("side_data_list", out var side))
                 foreach (var sd in side.EnumerateArray())
-                    if (Str(sd, "side_data_type").Contains("DOVI", StringComparison.OrdinalIgnoreCase)) r.DolbyVisionProfile = Math.Max(1, Int(sd, "dv_profile"));
+                    if (Str(sd, "side_data_type").Contains("DOVI", StringComparison.OrdinalIgnoreCase)) 
+                    { r.DolbyVisionProfile = Math.Max(1, Int(sd, "dv_profile")); r.DolbyVisionLevel = Int(sd, "dv_level"); r.DolbyVisionCompat = Int(sd, "dv_bl_signal_compatibility_id"); }
         }
         if (audio is { } a)
         {
@@ -167,145 +217,169 @@ public static class MediaProbe
 }
 
 /// <summary>
-/// Contenuto della scheda Info: stessa scelta e stesso ordine di InfoOverlay.Sections() su Windows
-/// (File, Video, Visualizzazione, Audio, Uscita audio, Sistema), stessi testi e formati.
+/// Contenuto della scheda Info: quattro argomenti (video, audio, riproduzione, file), ognuno con un titolo che dice la
+/// cosa importante e poche righe che si leggono da sole. Si scrive solo quello che si sa: niente valori dedotti.
 /// </summary>
 public static class InfoBuilder
 {
     // Formato italiano senza dati di cultura (l'app gira in modalita' globalizzazione invariante).
     internal static readonly NumberFormatInfo It = new() { NumberDecimalSeparator = ",", NumberGroupSeparator = ".", NumberGroupSizes = new[] { 3 } };
 
+    /// <summary>
+    /// Lo stato di adesso: traccia audio (-1 non si sa), audio esterno, bitstream, bitrate misurati per traccia, ritardo,
+    /// volume oltre il 100%, cosa fa il motore all'immagine, e per la rete provenienza, scorta e velocita'.
+    /// </summary>
+    public sealed record Now(int Ordinal, string? External, bool Bitstream, int AudioTracks, int SubtitleTracks, string TrackName,
+        Dictionary<int, int> Live, int LiveSeparateAudio, int LiveLow, int LivePeak,
+        int DelayMs, int BoostDb, string Picture, string Stream, double BufferSeconds, int NetKbps);
+
     public static (string Title, string Summary, IReadOnlyList<(string Title, IReadOnlyList<(string Label, string Value)> Cells)> Sections)
-        Build(string title, string? file, ProbeData? p, RuntimeInfo rt, double durationSec, (double X, double Y) windowCenter,
-            int liveVideoKbps = 0, int liveAudioKbps = 0)
+        Build(string title, string? file, ProbeData? p, RuntimeInfo rt, double durationSec, (double X, double Y) windowCenter, Now now)
     {
         p ??= new ProbeData();
-        // --- campi come InfoOverlay.Stats
-        string fps = p.Fps > 0 ? (Math.Abs(p.Fps - 23.976) < 0.01 ? "23.976" : Math.Abs(p.Fps - 29.97) < 0.01 ? "29.970" : p.Fps.ToString("0.###", CultureInfo.InvariantCulture)) + " fps" : "";
-        string codec = VideoCodecName(p.VideoCodec);
-        string resolution = p.Width > 0 && p.Height > 0 ? $"{p.Width}×{p.Height}" : "";
-        string resTag = p.Width <= 0 || p.Height <= 0 ? "" : p.Width >= 3200 || p.Height >= 2000 ? "4K" : p.Width >= 1800 || p.Height >= 1000 ? "1080p" : p.Width >= 1200 || p.Height >= 700 ? "720p" : "SD";
-        string resolutionCell = resolution.Length == 0 ? resTag : resTag.Length > 0 && !resolution.Contains(resTag) ? $"{resolution} ({resTag})" : resolution;
-        string primaries = p.Primaries switch { "bt2020" => "BT.2020", "bt709" => "BT.709", "smpte170m" => "SMPTE 170M", "" or "unknown" or "reserved" => "", var x => x.ToUpperInvariant() };
-        string transfer = p.Transfer switch { "smpte2084" => "PQ", "arib-std-b67" => "HLG", "bt709" => "BT.709", "" or "unknown" or "reserved" => "", var x => x.ToUpperInvariant() };
-        string fileName = file != null ? Path.GetFileName(file) : "";
-        bool dolbyVision = p.DolbyVisionProfile > 0 || fileName.Contains(".DV.", StringComparison.OrdinalIgnoreCase) || fileName.Contains(" DV ", StringComparison.OrdinalIgnoreCase)
-            || fileName.Contains("DoVi", StringComparison.OrdinalIgnoreCase) || fileName.Contains("Dolby Vision", StringComparison.OrdinalIgnoreCase);
-        string dynamicRange = !p.HasVideo ? "" : transfer == "HLG" ? "HLG" : transfer == "PQ" ? (dolbyVision ? "Dolby Vision" : "HDR10") : "SDR";
-
-        var videoOut = new List<string>();
-        int ow = rt.OutWidth > 0 ? rt.OutWidth : p.Width, oh = rt.OutHeight > 0 ? rt.OutHeight : p.Height;
-        if (ow > 0 && oh > 0) videoOut.Add($"{ow}×{oh}");
-        if (fps.Length > 0) videoOut.Add(fps);
-
-        string audioName = AudioCodecName(p.AudioCodec, p.AudioProfile);
-        bool objectBased = p.AudioProfile.Contains("Atmos", StringComparison.OrdinalIgnoreCase) || p.AudioProfile.Contains("DTS:X", StringComparison.OrdinalIgnoreCase);
-        string channels = p.AudioChannels > 0 ? PrettyChannels(p.AudioChannels) : "";
-        string sampling = p.AudioRate > 0 ? (p.AudioRate / 1000.0).ToString("0.#", It) + " kHz" : "";
-        string audioTag = audioName.Length is > 0 and <= 22 ? audioName : "";
-
-        var audioOut = new List<string>();
-        if (rt.AudioOutRate > 0)
+        static string Join(params string[] parts) => string.Join(", ", parts.Where(x => !string.IsNullOrWhiteSpace(x)));
+        bool mpv = rt.Renderer.StartsWith("mpv", StringComparison.OrdinalIgnoreCase);
+        var sections = new List<(string, IReadOnlyList<(string, string)>)>();
+        void Add(string head, params (string Kind, string Text)[] lines)
         {
-            audioOut.Add("PCM " + (rt.AudioOutRate / 1000.0).ToString("0.0", It) + " kHz");
-            if (rt.AudioOutBits > 0) audioOut.Add(rt.AudioOutBits + " bit" + (rt.AudioOutFloat ? " float" : ""));
-            if (rt.AudioOutChannels > 0) audioOut.Add(rt.AudioOutChannels + "ch");
+            if (head.Length > 0) sections.Add((head, lines.Where(l => !string.IsNullOrWhiteSpace(l.Text)).ToList()));
         }
+        string Here(int kbps) => kbps > 0 ? Kbps(kbps) + " " + L10n.T("in questo punto") : "";
+        string Average(int kbps, bool about = false) => kbps > 0 ? (about ? L10n.T("Circa") + " " : "") + Kbps(kbps) + " " + L10n.T("in media") : "";
 
-        string audioDecoder = p.AudioCodec.Length == 0 ? "" :
-            rt.Renderer.StartsWith("mpv", StringComparison.OrdinalIgnoreCase) ? "mpv" : "LAV Audio";
-
-        string decoder = rt.VideoDecoder.Trim();
-        string decodeText = "";
-        if (decoder.Length > 0 && !decoder.Equals("inactive", StringComparison.OrdinalIgnoreCase))
-        {
-            string lower = decoder.ToLowerInvariant();
-            string how = lower.Contains("d3d11") ? "D3D11" + (lower.Contains("native") ? " nativo" : lower.Contains("cb") ? " copy-back" : "")
-                : lower.Contains("dxva2n") ? "DXVA2 nativo" : lower.Contains("dxva2") ? "DXVA2 copy-back" : lower.Contains("avcodec") ? "software (CPU)" : decoder;
-            decodeText = rt.Renderer.StartsWith("mpv", StringComparison.OrdinalIgnoreCase)
-                ? "mpv   " + (lower.Contains("videotoolbox") ? "VideoToolbox (hardware)" : "software (CPU)")
-                : "LAV Video   " + how;
-        }
-
-        string renderer = rt.Renderer.StartsWith("madvr", StringComparison.OrdinalIgnoreCase) ? "madVR"
-            : rt.Renderer.StartsWith("mpcvr", StringComparison.OrdinalIgnoreCase) ? "MPC Video Renderer"
-            : rt.Renderer.StartsWith("mpv", StringComparison.OrdinalIgnoreCase) ? "MPV (libmpv)" : rt.Renderer;
-        if (renderer.Length > 0 && rt.RendererVersion.Length > 0) renderer += " " + rt.RendererVersion;
-
+        // Bitrate: quello dichiarato; altrimenti il totale meno le tracce audio, detto "circa".
         double duration = p.Duration > 1 ? p.Duration : durationSec;
-        string durationText = !(duration > 1) ? "" : duration >= 3600 ? $"{(int)(duration / 3600)}h {(int)(duration % 3600 / 60):00}m" : $"{(int)(duration / 60)}m {(int)(duration % 60):00}s";
-
-        // Medie: quella dichiarata dal contenitore; senza, il contenitore meno l'audio (stima).
-        int audioAvg = p.AudioKbps, videoAvg = p.VideoKbps;
-        bool videoEstimated = false;
         bool web = file != null && (file.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || file.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
         long size = p.SizeBytes > 0 ? p.SizeBytes : file != null && File.Exists(file) ? new FileInfo(file).Length : 0;
         // Una playlist HLS "pesa" pochi kB: dimensione e bitrate complessivo sarebbero 0 MB e 2 kbps. Meglio niente.
         bool playlist = p.Format.Contains("hls", StringComparison.OrdinalIgnoreCase);
         if (playlist || (web && size < 1024 * 1024)) size = 0;
-        int containerKbps = playlist ? 0 : p.OverallKbps > 0 ? p.OverallKbps : size > 0 && duration > 1 ? (int)Math.Round(size * 8.0 / 1000.0 / duration) : 0;
-        if (containerKbps < 16) containerKbps = 0;
-        if (videoAvg <= 0 && containerKbps > 0 && audioAvg > 0) { videoAvg = containerKbps - audioAvg; videoEstimated = videoAvg > 0; }
-        string videoAvgText = videoAvg > 0 ? Kbps(videoAvg) + (videoEstimated ? " (stima)" : "") : "";
+        int total = playlist ? 0 : p.OverallKbps > 0 ? p.OverallKbps : size > 0 && duration > 1 ? (int)Math.Round(size * 8.0 / 1000.0 / duration) : 0;
+        if (total < 16) total = 0;
+        int liveVideo = p.HasVideo ? now.Live.GetValueOrDefault(p.VideoIndex) : 0;
+        int videoAvg = p.VideoKbps;
+        bool about = false;
+        // MP4 a pezzi: il bitrate dichiarato puo' essere quello del solo primo pezzo. Se il totale lo smentisce, si calcola.
+        if (total > 0 && videoAvg > 0 && p.AudioStreams.All(a => a.Kbps > 0) && videoAvg < (total - p.AudioStreams.Sum(a => a.Kbps)) * 6 / 10) videoAvg = 0;
+        if (videoAvg <= 0 && total > 0)
+        {
+            // Una traccia che non dichiara il suo bitrate si conta con quello misurato; senza nessuno dei due non si stima.
+            var known = p.AudioStreams.Select(a => a.Kbps > 0 ? a.Kbps : now.Live.GetValueOrDefault(a.Index)).ToList();
+            if (known.All(k => k > 0)) { videoAvg = Math.Max(0, total - known.Sum()); about = videoAvg > 0; }
+        }
 
-        string sizeText = size <= 0 ? "" : size / 1024d / 1024d / 1024d >= 1 ? (size / 1024d / 1024d / 1024d).ToString("0.0#", It) + " GB" : (size / 1024d / 1024d).ToString("0", It) + " MB";
+        // --- video
+        if (p.HasVideo)
+        {
+            string quality = p.Width <= 0 || p.Height <= 0 ? "" : p.Width >= 7000 ? "8K" : p.Width >= 3200 || p.Height >= 2000 ? "4K"
+                : p.Width >= 1800 || p.Height >= 1000 ? "1080p" : p.Width >= 1200 || p.Height >= 700 ? "720p" : p.Height + "p";
+            string range = p.DolbyVisionProfile > 0 ? "Dolby Vision" : p.Hdr10Plus ? "HDR10+" : p.Transfer switch { "smpte2084" => "HDR10", "arib-std-b67" => "HLG", _ => "SDR" };
+            string gamut = p.Primaries switch { "bt2020" => "BT.2020", "bt709" => "BT.709", "smpte432" => "P3", "smpte170m" or "bt470bg" => "BT.601", _ => "" };
+            string chroma = p.PixFmt.Contains("444") || p.PixFmt.StartsWith("gbr", StringComparison.Ordinal) ? "4:4:4" : p.PixFmt.Contains("422") ? "4:2:2" : p.PixFmt.Contains("420") || p.PixFmt.StartsWith("p010", StringComparison.Ordinal) || p.PixFmt == "nv12" ? "4:2:0" : "";
+            string full = p.ColorRange == "pc" ? L10n.T("livelli completi") : "";
+            string level = p.VideoLevel <= 0 ? "" : p.VideoCodec == "hevc" ? (p.VideoLevel / 30.0).ToString("0.0", CultureInfo.InvariantCulture)
+                : p.VideoCodec == "h264" ? (p.VideoLevel / 10.0).ToString("0.0", CultureInfo.InvariantCulture) : p.VideoCodec == "av1" ? $"{2 + (p.VideoLevel >> 2)}.{p.VideoLevel & 3}" : "";
+            string profile = p.VideoProfile is "" or "unknown" ? "" : " " + p.VideoProfile;
+            string dv = p.DolbyVisionProfile <= 0 ? "" : L10n.T("Dolby Vision profilo") + " " + p.DolbyVisionProfile + (p.DolbyVisionProfile is 8 or 10 && p.DolbyVisionCompat > 0 ? "." + p.DolbyVisionCompat : "")
+                + (p.DolbyVisionLevel > 0 ? ", " + L10n.T("livello") + " " + p.DolbyVisionLevel : "");
+            string mastered = p.MasterPeak > 0 ? L10n.T("Masterizzato a") + " " + p.MasterPeak.ToString("N0", It) + " nit" : "";
+            string light = p.MaxCll > 0 ? Join("MaxCLL " + p.MaxCll.ToString("N0", It), p.MaxFall > 0 ? "MaxFALL " + p.MaxFall.ToString("N0", It) : "") : "";
+            Add(string.Join(" ", new[] { quality, range }.Where(x => x.Length > 0)),
+                liveVideo > 0 ? ("rate", Here(liveVideo)) : ("", ""),
+                ("", now.LivePeak > now.LiveLow ? L10n.T("Fra") + " " + Kbps(now.LiveLow) + " " + L10n.T("e") + " " + Kbps(now.LivePeak) + " " + L10n.T("finora") : ""),
+                ("", Average(videoAvg, about)),
+                ("", Join(p.Width > 0 ? $"{p.Width}×{p.Height}" : "", p.Aspect > 0 ? p.Aspect.ToString("0.00", It) + ":1" : "", p.Fps > 0 ? p.Fps.ToString("0.###", It) + " fps" + (p.Interlaced ? " " + L10n.T("interlacciato") : "") : "")),
+                ("", Join(VideoCodecName(p.VideoCodec) + profile, level.Length > 0 ? L10n.T("livello") + " " + level : "")),
+                ("", Join((p.VideoBits > 0 ? p.VideoBits + " bit " : "") + chroma, gamut, full)),
+                ("", dv), ("", mastered), ("", light));
+        }
+
+        // --- audio: la traccia che si sente, non la prima del file
+        string outRate = rt.AudioOutRate > 0 ? "PCM " + (rt.AudioOutRate / 1000.0).ToString("0.#", It) + " kHz" : "";
+        string output = rt.NoAudioOut ? L10n.T("L’uscita audio non risponde") : now.Bitstream ? L10n.T("Esce in bitstream, lo decodifica l’amplificatore")
+            : outRate.Length > 0 ? L10n.T("Esce in") + " " + Join(outRate, rt.AudioOutBits > 0 ? rt.AudioOutBits + " bit" : "",
+                rt.AudioOutChannels > 0 ? PrettyChannels(rt.AudioOutChannels, "") : "") : "";
+        string adjust = Join(now.DelayMs != 0 ? L10n.T("Ritardo") + " " + now.DelayMs.ToString("+0;−0", It) + " ms" : "", now.BoostDb != 0 ? L10n.T("volume") + " +" + now.BoostDb + " dB" : "");
+        if (now.External is { Length: > 0 } external)
+            Add(L10n.T("Audio esterno"), ("", Here(now.LiveSeparateAudio)), ("", external.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? "" : Path.GetFileName(external)),
+                ("", output), ("", MacSystem.DefaultOutputDeviceName()), ("", adjust));
+        else if (p.AudioCodec.Length > 0)
+        {
+            var track = now.Ordinal >= 0 && now.Ordinal < p.AudioStreams.Count ? p.AudioStreams[now.Ordinal]
+                : p.AudioStreams.FirstOrDefault() ?? new ProbeData.AudioStream(p.AudioCodec, p.AudioProfile, p.AudioLayout, p.AudioChannels, p.AudioRate, p.AudioKbps, -1, 0, "");
+            int live = now.LiveSeparateAudio > 0 ? now.LiveSeparateAudio : now.Live.GetValueOrDefault(track.Index);
+            var others = p.AudioStreams.Where(a => a != track).Select(a => a.Kbps > 0 ? a.Kbps : now.Live.GetValueOrDefault(a.Index)).Where(k => k > 0).ToList();
+            Add(AudioCodecName(track.Codec, track.Profile),
+                ("", Here(live)), ("", Average(track.Kbps)),
+                ("", Join(track.Channels > 0 ? PrettyChannels(track.Channels, track.Layout) : "", track.Rate > 0 ? (track.Rate / 1000.0).ToString("0.#", It) + " kHz" : "", track.Bits > 0 ? track.Bits + " bit" : "")),
+                ("", p.AudioStreams.Count > 1 && now.Ordinal >= 0 ? L10n.T("Traccia") + " " + (now.Ordinal + 1) + " " + L10n.T("di") + " " + p.AudioStreams.Count + (track.Language is "" or "und" ? "" : ", " + track.Language) : ""),
+                ("", others.Count > 0 && others.Count <= 6 ? L10n.T("Altre tracce") + " " + Join(others.Select(Kbps).ToArray()) : others.Count > 6 ? L10n.T("Altre tracce") + " " + Kbps(others.Sum()) + " " + L10n.T("in tutto") : ""),
+                ("", output), ("", MacSystem.DefaultOutputDeviceName()), ("", adjust));
+        }
+
+        // --- riproduzione
+        string engine = rt.Renderer.StartsWith("madvr", StringComparison.OrdinalIgnoreCase) ? "madVR"
+            : rt.Renderer.StartsWith("mpcvr", StringComparison.OrdinalIgnoreCase) ? "MPC Video Renderer" : mpv ? "MPV" : rt.Renderer;
+        // mpv dice "mpv v0.41.0-690-g1ac687d79": basta il numero.
+        string version = Regex.Match(rt.RendererVersion, @"\d+(\.\d+)+").Value;
+        if (p.HasVideo && engine.Length > 0)
+            Add(engine,
+                ("", rt.Dropped < 0 ? "" : rt.Dropped == 0 ? L10n.T("Nessun fotogramma perso") : rt.Dropped == 1 ? L10n.T("1 fotogramma perso")
+                    : rt.Dropped.ToString("N0", It) + " " + L10n.T("fotogrammi persi")),
+                ("", Decoding(rt.VideoDecoder)),
+                ("", rt.VideoOut.Length > 0 && !rt.VideoOut.StartsWith("mpv", StringComparison.OrdinalIgnoreCase) ? L10n.T("Al renderer in") + " " + Join(rt.VideoOut, rt.OutWidth > 0 && (rt.OutWidth != p.Width || rt.OutHeight != p.Height) ? $"{rt.OutWidth}×{rt.OutHeight}" : "") : ""),
+                ("", now.Picture.Length > 0 ? char.ToUpperInvariant(now.Picture[0]) + now.Picture[1..] : ""),
+                ("", MacSystem.DisplayMode(windowCenter.X, windowCenter.Y) is { Length: > 0 } mode ? L10n.T("Schermo") + " " + mode.Replace(" · ", ", ") : ""),
+                ("", version.Length > 0 ? L10n.T("Versione") + " " + version : ""));
+
+        // --- file o flusso di rete
         string ext = file != null && !web ? Path.GetExtension(file).TrimStart('.').ToUpperInvariant() : "";
-        // Indirizzi web: l'"estensione" e' un pezzo dell'URL; vale il formato letto da ffprobe.
-        string container = web ? WebContainer(p.Format)
-            : ext switch { "MKV" => "Matroska", "MP4" or "M4V" => "MP4", "TS" or "M2TS" => "MPEG-TS", "" => p.Format, _ => ext };
+        string container = web ? WebContainer(p)
+            : ext switch { "MKV" => "Matroska", "MP4" or "M4V" => "MP4", "TS" or "M2TS" => "MPEG-TS", "" => "", _ => ext };
+        double gb = size / 1024d / 1024d / 1024d;
+        string sizeText = size <= 0 ? "" : gb >= 1 ? gb.ToString("0.0#", It) + " GB" : (size / 1024d / 1024d).ToString("0", It) + " MB";
+        string origin = now.Stream.Length > 0 ? L10n.T(now.Stream) : file != null ? L10n.T(Origin(file)) : "";
+        int liveAll = now.Live.Values.Sum() + (now.External == null ? now.LiveSeparateAudio : 0);
+        static string Count(int n, string one, string many) => n <= 0 ? "" : n + " " + L10n.T(n == 1 ? one : many);
+        Add(sizeText.Length > 0 ? sizeText : container.Length > 0 ? container : origin,
+            ("", Here(liveAll)), ("", Average(total)),
+            ("", now.BufferSeconds >= 0 ? L10n.T("Scorta di") + " " + now.BufferSeconds.ToString("0", It) + " s" + (now.NetKbps > 0 ? ", " + L10n.T("scarica a") + " " + Kbps(now.NetKbps) : "") : ""),
+            ("", sizeText.Length > 0 ? container : ""),
+            ("", Join(Count(Math.Max(p.AudioStreams.Count, now.AudioTracks), "traccia audio", "tracce audio"), Count(Math.Max(p.SubtitleCount, now.SubtitleTracks), "sottotitolo", "sottotitoli"))),
+            ("", Count(p.Chapters.Count, "capitolo", "capitoli")),
+            ("", sizeText.Length > 0 || container.Length > 0 ? origin : ""));
 
-        var sections = new List<(string, IReadOnlyList<(string, string)>)>();
-        void Add(string name, params (string Label, string Value)[] cells)
-        {
-            var list = cells.Where(c => !string.IsNullOrWhiteSpace(c.Value)).ToList();
-            if (list.Count > 0) sections.Add((name, list));
-        }
-        Add("File",
-            ("Contenitore", container),
-            ("Dimensione", sizeText),
-            ("Durata", durationText),
-            ("Bitrate complessivo", containerKbps > 0 ? Kbps(containerKbps) : ""),
-            ("Origine", file != null ? Origin(file) : ""));
-        if (p.HasVideo || rt.VideoDecoder.Length > 0)
-        {
-            Add("Video",
-                ("Codec", string.Join("   ", new[] { codec, p.VideoBits > 0 ? p.VideoBits + " bit" : "" }.Where(x => x.Length > 0))),
-                ("Risoluzione", resolutionCell),
-                ("Frequenza fotogrammi", fps),
-                ("Colore", string.Join("   ", new[] { dynamicRange, primaries, transfer }.Where(x => x.Length > 0).Distinct())),
-                ("Bitrate medio", videoAvgText),
-                ("Bitrate attuale", liveVideoKbps > 0 ? Kbps(liveVideoKbps) : ""));
-            Add("Visualizzazione",
-                ("Renderer", renderer),
-                ("Decodifica", decodeText),
-                ("Uscita", string.Join("   ", videoOut)),
-                ("Fotogrammi persi", rt.Dropped >= 0 ? rt.Dropped.ToString("N0", It) : ""),
-                ("Schermo", MacSystem.DisplayMode(windowCenter.X, windowCenter.Y)));
-        }
-        // Senza traccia audio non c'è nulla da dire sull'uscita.
-        string device = p.AudioCodec.Length > 0 || rt.AudioOutRate > 0 ? MacSystem.DefaultOutputDeviceName() : "";
-        Add("Audio",
-            ("Codec", audioName),
-            ("Sorgente", string.Join("   ", new[] { objectBased ? "" : channels, sampling, audioAvg > 0 ? Kbps(audioAvg) : "" }.Where(x => x.Length > 0))),
-            ("Bitrate attuale", liveAudioKbps > 0 ? Kbps(liveAudioKbps) : ""),
-            ("Uscita", string.Join("   ", audioOut)),
-            ("Decodifica", audioDecoder),
-            ("Dispositivo", device));
-
-        string summary = string.Join("    ", new[] { resolutionCell, dynamicRange, audioTag, durationText }.Where(x => !string.IsNullOrWhiteSpace(x)));
-        return (title, summary, sections);
+        string length = !(duration > 1) ? "" : duration >= 3600 ? $"{(int)(duration / 3600)}h {(int)(duration % 3600 / 60):00}m" : $"{(int)(duration / 60)}m {(int)(duration % 60):00}s";
+        return (title, length, sections);
     }
 
-    private static string WebContainer(string format) =>
-        format.Contains("hls", StringComparison.OrdinalIgnoreCase) ? "HLS"
-        : format.Contains("dash", StringComparison.OrdinalIgnoreCase) ? "DASH"
-        : format.Contains("webm", StringComparison.OrdinalIgnoreCase) || format.Contains("matroska", StringComparison.OrdinalIgnoreCase) ? "WebM"
-        : format.Contains("mp4", StringComparison.OrdinalIgnoreCase) ? "MP4"
-        : format.Contains("mpegts", StringComparison.OrdinalIgnoreCase) ? "MPEG-TS" : format.ToUpperInvariant();
+    /// <summary>
+    /// Chi decodifica il video. LAV dice "dxva2n", "d3d11 cb direct", "avcodec"; mpv "h264 (d3d11va)" o "(software)".
+    /// Prima ogni decodifica hardware di mpv diversa da VideoToolbox risultava "software".
+    /// </summary>
+    private static string Decoding(string decoder)
+    {
+        string d = decoder.ToLowerInvariant();
+        if (d.Length == 0 || d == "inactive") return "";
+        if (d.Contains("software") || d.Contains("avcodec")) return L10n.T("Decodifica sul processore");
+        string api = d.Contains("videotoolbox") ? "VideoToolbox" : d.Contains("d3d11") ? "D3D11" : d.Contains("d3d12") ? "D3D12" : d.Contains("dxva2") ? "DXVA2"
+            : d.Contains("nvdec") ? "NVDEC" : d.Contains("cuvid") ? "NVIDIA CUVID" : d.Contains("vulkan") ? "Vulkan" : d.Contains("quicksync") || d.Contains("qsv") ? "Quick Sync" : "";
+        return api.Length > 0 ? L10n.T("Decodifica sulla scheda video") + " (" + api + ")" : "";
+    }
+
+    private static string WebContainer(ProbeData p)
+    {
+        string format = p.Format.ToLowerInvariant();
+        // ffprobe chiama "matroska,webm" tutti e due: e' WebM solo con i suoi codec.
+        if (format.Contains("matroska") || format.Contains("webm"))
+            return p.VideoCodec is "vp8" or "vp9" or "av1" or "" && p.AudioCodec is "opus" or "vorbis" or "" ? "WebM" : "Matroska";
+        return format.Contains("hls") ? "HLS" : format.Contains("dash") ? "DASH" : format.Contains("mp4") ? "MP4"
+            : format.Contains("mpegts") ? "MPEG-TS" : p.Format.ToUpperInvariant();
+    }
 
     private static string Kbps(int kbps) => kbps >= 1000 ? (kbps / 1000d).ToString("0.0", It) + " Mbps" : kbps.ToString("0", It) + " kbps";
 
-    private static string PrettyChannels(int ch) => ch switch { 1 => "1.0", 2 => "2.0", 3 => "2.1", 4 => "4.0", 5 => "4.1", 6 => "5.1", 7 => "6.1", 8 => "7.1", _ => $"{ch}ch" };
+    private static string PrettyChannels(int ch, string layout) => Regex.Match(layout, @"^\d\.\d(\.\d)?") is { Success: true } m ? m.Value : ch switch { 1 => "1.0", 2 => "2.0", 3 => "2.1", 4 => "4.0", 5 => "4.1", 6 => "5.1", 7 => "6.1", 8 => "7.1", _ => $"{ch}ch" };
 
     private static string VideoCodecName(string c) => c switch
     {
@@ -393,6 +467,7 @@ internal static class MacSystem
             if (!EnumDisplaySettings(device, -1 /* ENUM_CURRENT_SETTINGS */, ref mode)) return "";
             double hz = MacDisplayRate.CurrentHz(display);
             if (hz <= 0) hz = mode.Frequency;
+            if (Math.Abs(hz - Math.Round(hz)) < 0.004) hz = Math.Round(hz); // 164,999: e' 165
             return $"{mode.Width}×{mode.Height} · {hz.ToString("0.###", InfoBuilder.It)} Hz";
         }
         catch { return ""; }

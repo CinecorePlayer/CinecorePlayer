@@ -11,13 +11,13 @@ internal static class PlatformPaths
 {
 #if CINECORE_WINDOWS
     /// <summary>Impostazioni e archivi dell'app (%APPDATA%\Cinecore).</summary>
-    public static string CinecoreData => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cinecore");
+    public static string CinecoreData => Path.Combine(CinecorePlayer2025.Utilities.AppDataPaths.Get(Environment.SpecialFolder.ApplicationData), "Cinecore");
     /// <summary>Dati condivisi con l'app Windows (%APPDATA%\CinecorePlayer2025).</summary>
-    public static string LegacyData => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CinecorePlayer2025");
+    public static string LegacyData => Path.Combine(CinecorePlayer2025.Utilities.AppDataPaths.Get(Environment.SpecialFolder.ApplicationData), "CinecorePlayer2025");
     /// <summary>Cache rigenerabili (%LOCALAPPDATA%\Cinecore\Cache).</summary>
-    public static string CinecoreCaches => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cinecore", "Cache");
+    public static string CinecoreCaches => Path.Combine(CinecorePlayer2025.Utilities.AppDataPaths.Get(Environment.SpecialFolder.LocalApplicationData), "Cinecore", "Cache");
     /// <summary>Registri delle sessioni (%LOCALAPPDATA%\Cinecore\Logs).</summary>
-    public static string CinecoreLogs => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Cinecore", "Logs");
+    public static string CinecoreLogs => Path.Combine(CinecorePlayer2025.Utilities.AppDataPaths.Get(Environment.SpecialFolder.LocalApplicationData), "Cinecore", "Logs");
     public static string Pictures => Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
 #else
     private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

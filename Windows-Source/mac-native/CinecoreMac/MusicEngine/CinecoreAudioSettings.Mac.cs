@@ -35,6 +35,11 @@ namespace CinecorePlayer2025.Audio
         // AutoEQ dinamico (come il Dynamic EQ dei ricevitori): curve isofoniche secondo il livello d'ascolto vero.
         public bool DynamicEq { get; set; }
         public int DynamicEqOffset { get; set; } = 10;
+        // Miglioramento del PCM (CinecoreAudioEnhance.cs): "Off", "Low", "Medium", "High" (bassi anche "Virtual").
+        public string Dialogue { get; set; } = nameof(EnhanceLevel.Off);
+        public string Night { get; set; } = nameof(EnhanceLevel.Off);
+        public string Bass { get; set; } = nameof(BassEnhance.Off);
+        public string Brilliance { get; set; } = nameof(EnhanceLevel.Off);
         public string ReplayGain { get; set; } = "off"; // off | track | album
         public double ReplayGainPreampDb { get; set; }  // per i brani senza tag: 0 = nessuna modifica
         // Taratura dei VU meter: "auto" (segue la loudness del brano) oppure dBFS per 0 VU ("-18", "-14", "-10").
@@ -48,9 +53,13 @@ namespace CinecorePlayer2025.Audio
         {
             if (seconds < 0 && CrossfadeSeconds >= 0) CrossfadeBeforeAutomix = CrossfadeSeconds;
             CrossfadeSeconds = seconds;
+            // [NOI, 2026-11-26 sera] Automix e mix manuale si escludono (richiesta dell'utente): l'Automix spegne il mix manuale.
+            if (seconds < 0) ManualMixEnabled = false;
         }
         // Brani di seguito senza pausa (stessa uscita), quando la dissolvenza non interviene.
         public bool Gapless { get; set; } = true;
+        // [NOI, 2026-11-26] Mix manuali salvati (Editor transizione): spento, i passaggi seguono Automix o dissolvenza.
+        public bool ManualMixEnabled { get; set; } = true;
         // Automix: il brano successivo parte dal primo suono e quello che finisce non aspetta la sua coda muta.
         public bool AutomixTrimSilence { get; set; } = true;
         // Automix anche fra brani consecutivi di un album, se il brano sfuma o finisce in silenzio.
@@ -103,7 +112,11 @@ namespace CinecorePlayer2025.Audio
             return new AudioDspSettings(EqEnabled, bands, PreampDb,
                 Enum.TryParse<ClipProtection>(Protection, out var p) ? p : ClipProtection.Limiter, Math.Clamp(CeilingDbTp, -6, 0),
                 mode, Math.Clamp(Balance, -100, 100) / 100.0, Math.Clamp(Width, 0, 200) / 100.0, Mono,
-                Enum.TryParse<CrossfeedLevel>(Crossfeed, out var cf) ? cf : CrossfeedLevel.Off, Loudness, DynamicEq, Math.Clamp(DynamicEqOffset, 0, 15));
+                Enum.TryParse<CrossfeedLevel>(Crossfeed, out var cf) ? cf : CrossfeedLevel.Off, Loudness, DynamicEq, Math.Clamp(DynamicEqOffset, 0, 15),
+                Enum.TryParse<EnhanceLevel>(Dialogue, out var dl) ? dl : EnhanceLevel.Off,
+                Enum.TryParse<EnhanceLevel>(Night, out var nl) ? nl : EnhanceLevel.Off,
+                Enum.TryParse<BassEnhance>(Bass, out var bl) ? bl : BassEnhance.Off,
+                Enum.TryParse<EnhanceLevel>(Brilliance, out var br) ? br : EnhanceLevel.Off);
         }
 
         private static string FilePath => (Environment.GetEnvironmentVariable("CINECORE_SETTINGS") is { Length: > 0 } qa

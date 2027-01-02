@@ -186,6 +186,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(string? file)
     {
         _file = file;
+        FrameTimer.Host = this;
 #if CINECORE_WINDOWS
         Title = "Cinecore Player 2026";
 #else
@@ -237,10 +238,11 @@ public sealed partial class MainWindow : Window
         _settings.InputLayer = settingsInputs;
         _metadata.InputLayer = metadataInputs;
         var surface = new Grid();
-        foreach (var view in new Control[] { _dvdMenu, _pauseScreen, _hud, _loading, _subtitleSearch, _library, libraryInputs, _gate, _spotlight, spotlightInputs, _settings, settingsInputs, _metadata, metadataInputs, _report, _hdr, _components, _web, _wled, _goTo, _youtube, _audioSync, _trakt, _scrobble, _update, _photoViewer, _photoEdit, _manualMix, _automations, _layerFades, _textMenu, _menu, _pairing, _osd, _splash })
+        _mpvStatsPanel.Child = _mpvStatsText;
+        foreach (var view in new Control[] { _dvdMenu, _pauseScreen, _hud, _mpvStatsPanel, _loading, _subtitleSearch, _library, libraryInputs, _gate, _spotlight, spotlightInputs, _settings, settingsInputs, _metadata, metadataInputs, _report, _hdr, _components, _web, _wled, _goTo, _watch, _youtube, _audioSync, _trakt, _scrobble, _update, _photoViewer, _photoEdit, _manualMix, _automations, _layerFades, _textMenu, _menu, _pairing, _osd, _splash })
             surface.Children.Add(view);
         // Schede a pagina intera: entrata e uscita in dissolvenza (prima comparivano e sparivano di colpo).
-        _layerFades.Watch(_settings, _metadata, _report, _hdr, _components, _web, _wled, _goTo, _youtube, _trakt, _scrobble, _update, _manualMix, _automations);
+        _layerFades.Watch(_settings, _metadata, _report, _hdr, _components, _web, _wled, _goTo, _watch, _youtube, _trakt, _scrobble, _update, _manualMix, _automations);
         _layerFades.Follow(_settings, settingsInputs);
         _layerFades.Follow(_metadata, metadataInputs);
         // Solo dissolvenza: Sincronizzazione audio e Sottotitoli si scalano da sole (WizardSheet.Fit); libreria e
@@ -251,13 +253,15 @@ public sealed partial class MainWindow : Window
         // La finestra trasparente compariva a pezzi (prima un riquadro, poi lo splash): resta invisibile finche' il
         // primo fotogramma completo non e' pronto (vedi InitWindowsPlatform).
         Opacity = 0;
+        surface.Children.Insert(0, _filmStill);
+        surface.Children.Add(_pipOverlay = new VideoPipControls(this));
         AddFullscreenVeil(surface);
         Content = AddWindowsCaption(surface);
 #else
         Content = surface;
 #endif
         // Livelli a pagina intera che lasciano libera la barra della musica (resta sempre visibile e usabile).
-        _barAwareLayers = new Control[] { _subtitleSearch, _spotlight, spotlightInputs, _settings, settingsInputs, _metadata, metadataInputs, _report, _hdr, _components, _web, _wled, _goTo, _youtube, _audioSync, _trakt, _scrobble, _update, _manualMix, _automations, _pairing };
+        _barAwareLayers = new Control[] { _subtitleSearch, _spotlight, spotlightInputs, _settings, settingsInputs, _metadata, metadataInputs, _report, _hdr, _components, _web, _wled, _goTo, _watch, _youtube, _audioSync, _trakt, _scrobble, _update, _manualMix, _automations, _pairing };
         _spotlight.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) spotlightInputs.IsVisible = _spotlight.IsVisible; };
         WireSpotlight();
         _settings.ScreenChoices = ScreenChoices;
@@ -307,7 +311,7 @@ public sealed partial class MainWindow : Window
         WireMediaKeys();
         WireManualMix();
         WireAutomations();
-        WireAmplifier();
+        if (!_qaPlayback) WireAmplifier();
         _settings.AmplifierChanged += ReloadAmplifier;
         MacEngine.Changed += () =>
         {
@@ -323,6 +327,7 @@ public sealed partial class MainWindow : Window
         _photoViewer.Deleted += _ => _library.PhotoDeletedOutside();
         _photoViewer.Closed += () => _library.Focus();
         _photoViewer.MenuRequested += (entries, at) => { ShowTextMenu(_photoViewer, entries, at, alignRight: true); if (!_textMenu.IsOpen) _photoViewer.MenuClosed(); };
+        _photoViewer.PointMenuRequested += (entries, at) => { ShowTextMenu(_photoViewer, entries, at); if (!_textMenu.IsOpen) _photoViewer.MenuClosed(); };
         _textMenu.Closed += () => { if (_photoViewer.IsOpen) _photoViewer.MenuClosed(); };
         _photoEdit.Closed += saved => { if (_photoViewer.IsOpen) _photoViewer.PhotoEdited(saved); else _library.PhotoEdited(saved); };
         _scrobble.Closed += () => { if (_library.IsVisible) _library.Focus(); else _hud.Focus(); };
@@ -362,7 +367,13 @@ public sealed partial class MainWindow : Window
             if (_video.IsRunning && _file != null) { _videoQueue.Add(item); _osd.Show("Aggiunto alla coda: " + item.Title, 2200); }
             else { _library.PauseMusic(); ShowLibrary(false); StartVideo(item.Path, item.Title); }
         };
-        _library.PlayRequested += (item, resumeAt) => { _videoQueue.Clear(); _library.PauseMusic(); ShowLibrary(false); StartVideo(item.Path, item.Title); _resumeOnReady = resumeAt > 1 ? resumeAt : null; };
+        _library.PlayRequested += (item, resumeAt) =>
+        {
+            _videoQueue.Clear(); _library.PauseMusic(); ShowLibrary(false);
+            _startResumes = resumeAt > 1;
+            try { StartVideo(item.Path, item.Title); } finally { _startResumes = false; }
+            _resumeOnReady = resumeAt > 1 ? resumeAt : null;
+        };
         _library.SettingsRequested += OpenSettings;
         _library.PairingRequested += RequestPairing;
         // Tasto destro su un punto vuoto della libreria: il menu del player, come su Windows.
@@ -424,7 +435,7 @@ public sealed partial class MainWindow : Window
         _hud.PreviewRequested += sec =>
         {
             _timelinePreview.FrameWidth = (int)Math.Round(256 * Math.Min(2, RenderScaling));
-            _timelinePreview.SetSource(MediaPath(_file), _probe, _hud.Duration);
+            _timelinePreview.SetSource(MediaPath(_file), _probe, _hud.Duration, _file != null && IsStream(_file) ? _file : null);
             _timelinePreview.Request(sec, _hud.Duration);
         };
         _hud.PreviewDismissed += () => _timelinePreview.Dismiss();
@@ -453,6 +464,30 @@ public sealed partial class MainWindow : Window
             // Traccia del film scelta mentre c'era quella esterna: dopo la riapertura si sceglie quella.
             if (_audioOrdinalOnReady is int wanted && list.Where(t => t.Group == 1).ElementAtOrDefault(wanted) is { Index: var index, Selected: false } && list.Any(t => t.Group == 1))
             { _audioOrdinalOnReady = null; _video.Send("select " + index); return; }
+            // Film riaperto: la traccia audio scelta l'ultima volta. Prima dei sottotitoli, che seguono la lingua dell'audio
+            // (il VideoHost rimanda l'elenco dopo la scelta).
+            if (_audioMemorySession != _video.SessionId && list.Any(t => t.Group == 1))
+            {
+                _audioMemorySession = _video.SessionId;
+                if (_keepAudio == null && _video.ExternalAudio == null && _file is { } reopened && !IsWebVideo(reopened))
+                {
+                    var audio = list.Where(t => t.Group == 1).ToList();
+                    int at = FilmTrackStore.Find(StreamIdentity(reopened), audio.Select(t => t.Name).ToList(), LanguageKey);
+                    if (at >= 0 && !audio[at].Selected)
+                    {
+                        Console.Error.WriteLine("[traccia] audio dell'ultima volta: " + audio[at].Name);
+                        _video.Send("select " + audio[at].Index);
+                        return;
+                    }
+                    // Mai scelta per questo film: la lingua di "Audio all'apertura", uguale con ogni motore.
+                    if (at < 0 && AudioTrackPreference.Pick(list) is { Selected: false } preferred)
+                    {
+                        Console.Error.WriteLine("[traccia] audio all'apertura: " + preferred.Name);
+                        _video.Send("select " + preferred.Index);
+                        return;
+                    }
+                }
+            }
             bool kept = _keepSubtitle != null || _keepAudio != null;
             RestoreTrackChoice();
             // Film nuovo: sottotitoli forzati se ci sono (nella lingua dell'audio), altrimenti spenti. Una volta per
@@ -487,11 +522,11 @@ public sealed partial class MainWindow : Window
         _hud.ScanStepRequested += dir => StepScan(dir, fromHud: true);
         _hud.SeekRequested += SeekTo;
         _hud.FullscreenClicked += ToggleFullscreen;
-        _hud.OpacityChanged += _ => ApplyWindowButtonsAlpha();
+        _hud.OpacityChanged += _ => { ApplyWindowButtonsAlpha(); UpdatePauseScreen(); };
         _hud.CloseClicked += () => Close();
         _hud.OpenClicked += () => ShowLibrary(true);
-        _hud.MuteClicked += () => { if (TryAmplifierVolume(toggleMute: true)) return; _muted = !_muted; _hud.IsMuted = _muted; ApplyVolume(); };
-        _hud.VolumeChanged += v => { if (TryAmplifierVolume(value: v)) return; _volume = v; _muted = false; ApplyVolume(); RememberFilmVolume(); };
+        _hud.MuteClicked += ToggleFilmMute;
+        _hud.VolumeChanged += SetFilmVolume;
         _hud.DragWindowRequested += e => { if (!IsFullscreen) BeginMoveDrag(e); };
         // Scheda Info: il pulsante "i" la apre e la chiude, la freccia, Esc e su la chiudono.
         _hud.InfoClicked += () => { if (_hud.InfoOpen) _hud.CloseInfo(); else _hud.OpenInfo(); };
@@ -505,14 +540,22 @@ public sealed partial class MainWindow : Window
         _hud.NextEpisodeClicked += OpenNextEpisodeFromPrompt;
         _hud.QualityClicked += ShowQualityMenu;
         _hud.InfoProvider = BuildInfo;
+        _hud.InfoFilmProvider = InfoFilm;
         _infoRefresh = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => { if (_hud.InfoOpen) RefreshInfoAsync(); });
         _infoRefresh.Start();
-        _video.Media += line => PostVideoEvent(() => { _runtime.ParseMedia(line); RefreshQualityLabel(); _hud.InfoChanged(); });
-        _video.Dropped += n => PostVideoEvent(() => { _runtime.Dropped = n; WatchMadVrStutter(n + (_qaDropsSim += _qaDropsPerSec)); });
+        _video.Media += line => PostVideoEvent(() => { bool mute = _runtime.NoAudioOut; _runtime.ParseMedia(line); if (_runtime.NoAudioOut && !mute) _osd.Show("L’uscita audio non risponde: il film va senza audio", 6000); RefreshQualityLabel(); _hud.InfoChanged(); });
+        _video.Buffering += on => PostVideoEvent(() => { _hud.Busy = on; if (on) Console.Error.WriteLine("[rete] scorta finita: attesa dei dati"); });
+        _video.Network += (seconds, kbps) => PostVideoEvent(() => { _netSeconds = seconds; _netKbps = kbps; });
+        _video.Dropped += n => PostVideoEvent(() =>
+        {
+            _runtime.Dropped = n;
+            if (_mpvStatsPanel.IsVisible && _video.MpvStatistics is { } text) _mpvStatsText.Text = text;
+            WatchMadVrStutter(n + (_qaDropsSim += _qaDropsPerSec));
+        });
 
         _video.Position += (pos, dur, playing) => PostVideoEvent(() =>
         {
-            _lastKnownPos = pos;
+            _lastKnownPos = pos; _lastPosAt = WatchNow;
             _hud.Position = pos; _hud.IsPlaying = playing;
             // La durata del VideoHost vale solo se c'e': prima dell'avvio manda 0, e la si conosce gia' (libreria, ffprobe).
             if (dur > 0) _hud.Duration = dur;
@@ -530,16 +573,26 @@ public sealed partial class MainWindow : Window
             UpdateIntroOutroPrompts(pos);
             JellyfinPlaybackProgress(pos, dur, playing);
             // Diario (WatchHistoryStore di Windows): il registro scrive al piu' ogni 20 s, e subito al 90%.
-            if (playing && !dvdMenu && _file is { } watching && !IsWebVideo(watching) && pos >= 1) { string title = _hud.Title, identity = StreamIdentity(watching); _ = System.Threading.Tasks.Task.Run(() => CinecorePlayer2025.Engines.WatchHistoryStore.RecordProgress(identity, title, pos, dur)); }
+            if (!_qaPlayback && playing && !dvdMenu && _file is { } watching && !IsWebVideo(watching) && pos >= 1) { string title = _hud.Title, identity = StreamIdentity(watching); _ = System.Threading.Tasks.Task.Run(() => CinecorePlayer2025.Engines.WatchHistoryStore.RecordProgress(identity, title, pos, dur)); }
         });
         _video.Ready += r => PostVideoEvent(() =>
         {
             if (_videoReady) return;
             _videoReady = true;
+#if CINECORE_WINDOWS
+            // Il VideoHost resta nascosto finche' non riceve la posizione di adesso: la finestra puo' essersi spostata
+            // durante il caricamento.
+            if (Engine != "mpv")
+            {
+                _lastRect = VideoRect();
+                _video.SetRect(_lastRect.X, _lastRect.Y, _lastRect.Width, _lastRect.Height);
+                _videoNeedsOrder = true; _nextStackCheck = 0;
+            }
+#endif
             _wineRecoveryTried = false;
             OfferDvdResume();
             ApplyVolume();
-            BeginAmplifierSafeStart();
+            if (!_qaPlayback) BeginAmplifierSafeStart();
             if (_audioOffsetMs != 0) _video.Send("audio-offset " + _audioOffsetMs);
             if (_cropAspect > 0) _video.Send("crop " + _cropAspect.ToString(System.Globalization.CultureInfo.InvariantCulture));
             _sentScale = 1;
@@ -556,12 +609,13 @@ public sealed partial class MainWindow : Window
             double startPosition = _initialPosition;
             _hud.IsPlaying = !_pauseOnAudioReady;
             if (_pauseOnAudioReady) _video.Pause();
+            else _video.StartSidecarAudio();
             _pauseOnAudioReady = false;
             _hud.VideoVisible = true;
             FinishLoadingWhenDrawn();
             Console.Error.WriteLine($"[tempi] film pronto in {_startClock.ElapsedMilliseconds} ms");
             if (_file is { } playing && IsStream(playing)) JellyfinPlaybackOpened(startPosition);
-            if (_file is { } started && !IsWebVideo(started)) { string startedTitle = _hud.Title, identity = StreamIdentity(started); _ = System.Threading.Tasks.Task.Run(() => CinecorePlayer2025.Engines.WatchHistoryStore.RecordStarted(identity, startedTitle)); }
+            if (!_qaPlayback && _file is { } started && !IsWebVideo(started)) { string startedTitle = _hud.Title, identity = StreamIdentity(started); _ = System.Threading.Tasks.Task.Run(() => CinecorePlayer2025.Engines.WatchHistoryStore.RecordStarted(identity, startedTitle)); }
             _hud.InvalidateVisual();
             SyncVideoRect();
             // La finestra di Wine compariva sopra: l'HUD torna davanti (ordine, senza rubare il primo piano ad altre app).
@@ -632,6 +686,9 @@ public sealed partial class MainWindow : Window
             }
             // Playlist di video: a fine film parte il successivo.
             if (_videoQueue.Count > 0) { var next = _videoQueue[0]; _videoQueue.RemoveAt(0); SaveResumePoint(); StartVideo(next.Path, next.Title); return; }
+            // [NOI, 2026-11-24] Analisi HDR/SDR aperta su questo film: si resta sull'ultimo fotogramma (prima il film si
+            // chiudeva e la scheda restava su "In attesa del fotogramma" con la timeline a zero e il play spento).
+            if (_hdr.IsOpen && HdrFileIsPlaying()) { HoldFilmEndForHdr(); return; }
             CloseFile();
         });
         // Il film non si apre (file sparito dal server, formato non letto): lo si dice invece di restare sul nero.
@@ -641,6 +698,15 @@ public sealed partial class MainWindow : Window
             // Come Windows (SafeStop con ritorno alla home + messaggio a schermo): si torna alla libreria e la
             // capsula in alto al centro dice cosa e' successo, invece di una scritta nella barra del titolo.
             Console.Error.WriteLine("[video] apertura non riuscita: " + message);
+            // YouTube ogni tanto rifiuta (403) un indirizzo appena dato: se ne chiede uno nuovo, una volta sola.
+            if (_file != null && IsWebVideo(_file) && _webPage is { } page && _webRetried != page)
+            {
+                string? title = _titleOverride;
+                CloseFile();
+                _webRetried = page;
+                OpenWebAddress(page, title);
+                return;
+            }
             FailVideoStartup();
         });
 
@@ -678,11 +744,13 @@ public sealed partial class MainWindow : Window
             if (_file != null)
             {
                 string startup = _file;
+                _startupFilesAt = Environment.TickCount64;
                 _file = null; // OpenFiles chiuderebbe un "file in corso" che non e' mai partito
-                OpenFiles(new[] { startup });
+                OpenFiles(StartupFiles.Count > 1 ? StartupFiles : new[] { startup });
                 if (Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") == null) CinecorePlayer2025.Utilities.MusicScrobbler.Start();
             }
-            else _splash.Start(() => _library.StartupContentReady);
+            else if (!_openedFromOutside) _splash.Start(() => _library.StartupContentReady);
+            ReadyForFiles = true;
             RunQaScript();
             _hud.Focus();
             if (Environment.GetEnvironmentVariable("CINECORE_LIBRARY") is { Length: > 0 } libraryTest)
@@ -702,6 +770,8 @@ public sealed partial class MainWindow : Window
             if (_closing) return;
             e.Cancel = true;
             SaveWindowPlacement();
+            AmplifierFilmLeave(); // chiudendo il programma a film aperto il volume di questo film andava perso
+            CloseWatchTogether();
             _remoteSnapshotTimer?.Stop();
             _audioOutputWatch?.Stop();
             StopRemoteAudioSync();
@@ -710,12 +780,19 @@ public sealed partial class MainWindow : Window
             var introOutroStopped = Task.Run(IntroOutroScanService.Shutdown);
             _manualMix.Close();
             try { CinecorePlayer2025.Utilities.MusicScrobbler.Stop(); } catch { }
-            _closing = true; MacWled.RestoreOnExit(); MacDisplayRate.Restore(); System.Threading.Tasks.Task.Run(() => MacDisc.ReleaseMounts()); _menu.Close(); _splash.Dismiss(); _follow.Stop(); _revealTimerField?.Stop(); SaveResumePoint();
-            _video.Dispose();
+            _closing = true;
+            MacWled.RestoreOnExit();
+            _ = Task.Run(() => MacDisc.ReleaseMounts());
+            _menu.Close(); _splash.Dismiss(); _follow.Stop(); _revealTimerField?.Stop();
+            SaveResumePoint();
+            HideVideoWindowNow();
             Hide();
+            _video.Dispose();
             // Prima lascia terminare il grafo e ripristinare il profilo temporaneo; uccidere subito wineserver
             // interrompeva anche questa pulizia. La finestra scompare subito, l'attesa non blocca il thread UI.
-            await _video.Stopped;
+            // Il cambio di frequenza interrompe la presentazione: fallo a video già fermo.
+            try { await _video.Stopped; }
+            finally { MacDisplayRate.Restore(); }
             await introOutroStopped;
             await System.Threading.Tasks.Task.Run(VideoHostClient.StopWine);
             _remote?.Dispose();
@@ -790,7 +867,7 @@ public sealed partial class MainWindow : Window
         bool page = _library.IsVisible || _settings.IsOpen || !_hud.IsVisible;
         // PiP: niente pulsanti di sistema sopra il video (il riquadro di Windows non li ha).
         // Mini player della musica: tutta la finestra e' vetro e i pulsanti di sistema ci finivano sotto, sfocati.
-        MacWindowChrome.SetWindowButtonsAlpha(this, _fsTransition || _beforeMini != null ? 0 : page ? 1 : Math.Clamp(_hud.HudOpacity, 0f, 1f));
+        MacWindowChrome.SetWindowButtonsAlpha(this, _fsTransition || _beforePip != null || _beforeMini != null ? 0 : page ? 1 : Math.Clamp(_hud.HudOpacity, 0f, 1f));
     }
 
     private void RefreshWindowChrome()
@@ -805,6 +882,7 @@ public sealed partial class MainWindow : Window
     /// <summary>La libreria sopra il player (il film, se c'e', continua sotto); chiudendola torna l'HUD.</summary>
     private void ShowLibrary(bool show)
     {
+        if (show) ExitVideoPip();
         if (show) { if (_menu.IsOpen) _menu.Close(); _hud.ResetPanels(); _timelinePreview.Dismiss(); SaveResumePoint(); _library.Reload(); }
         _library.IsVisible = show;
         _hud.IsVisible = !show;
@@ -829,16 +907,23 @@ public sealed partial class MainWindow : Window
     /// <summary>Il percorso da dare a FFmpeg (anteprime, vetro del menu): per un flusso l'indirizzo con il token, solo in memoria.</summary>
     private static string? MediaPath(string? file) => file != null && IsStream(file) ? CinecorePlayer2025.Utilities.JellyfinClient.WithAccess(file) : file;
 
+    private static readonly bool _qaPlayback = Environment.GetEnvironmentVariable("CINECORE_QA_PLAYBACK") == "1"
+        && Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null;
+
     /// <summary>
     /// "Continua a guardare": il punto in cui ci si e' fermati. File locali nel registro delle riprese di Windows
     /// (PlaybackResumeStore, che toglie i titoli finiti); titoli Jellyfin al server, che tiene la ripresa per tutti i dispositivi.
     /// </summary>
     private void SaveResumePoint()
     {
+        if (_qaPlayback) return;
         if (_file is not { } file || IsWebVideo(file)) return;
         file = StreamIdentity(file);
         double pos = _hud.Position, dur = _hud.Duration;
         if (dur <= 0 || pos <= 0) return;
+        // [NOI, 2026-11-27] Fermato nei titoli di coda (capitolo "Credits" o fine rilevata): il film e' finito.
+        if (string.Equals(_automationCreditsPath, _file, StringComparison.OrdinalIgnoreCase) && !double.IsNaN(_automationCreditsStart)
+            && _automationCreditsStart > dur * 0.75 && pos >= _automationCreditsStart) pos = dur;
         { string title = _hud.Title; _ = System.Threading.Tasks.Task.Run(() => CinecorePlayer2025.Engines.WatchHistoryStore.RecordProgress(file, title, pos, dur, force: true)); }
         try
         {
@@ -886,6 +971,22 @@ public sealed partial class MainWindow : Window
 
     private static bool IsStream(string path) => path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>[NOI, 2026-11-24] Titolo di un file che non e' in libreria (aperto da Esplora file, trascinato, dal
+    /// telefono): titolo gia' noto a TMDb o nome pulito (anno, qualita', gruppi tolti; serie come "Serie • S01E02").
+    /// Prima era il nome del file cosi' com'era.</summary>
+    internal static string FileDisplayTitle(string path)
+    {
+        string raw = Path.GetFileNameWithoutExtension(path) ?? path;
+        if (IsStream(path) || !LibraryStore.IsVideoPath(path)) return raw;
+        try
+        {
+            string best = CinecorePlayer2025.Utilities.MovieMetadataService.GetBestKnownDisplayTitle(path);
+            if (!string.IsNullOrWhiteSpace(best)) return best.Trim();
+        }
+        catch { }
+        return raw;
+    }
+
     private double _lastKnownPos;
     private bool _closing;
     private int _restarts;
@@ -898,6 +999,7 @@ public sealed partial class MainWindow : Window
     {
         _hud.IsPlaying = false;
         _hud.VideoVisible = false;
+        if (_mpvStatsPanel.IsVisible) ShowMpvStats(false);
         _hud.InvalidateVisual();
         if (_closing || _file == null || _stopping || VideoHostClient.ShuttingDown) return;
         if (!_loadingFinishing && _loading.IsVisible)
@@ -947,7 +1049,7 @@ public sealed partial class MainWindow : Window
         DispatcherTimer.RunOnce(() => { if (!_closing && session == _video.SessionId) action(); }, delay);
     }
 
-    /// <summary>La finestra sotto cui sta il video: sempre il player (il PiP del video non c'e' piu', 2026-11-22).</summary>
+    /// <summary>La finestra sotto cui sta il video: il player, anche in modalità compatta.</summary>
     internal Avalonia.Controls.TopLevel VideoOwner => this;
 
     private PixelRect VideoRect()
@@ -958,7 +1060,7 @@ public sealed partial class MainWindow : Window
             IntPtr hwnd = WinNative.Handle(this);
             if (hwnd != IntPtr.Zero)
             {
-                var client = WindowState == WindowState.FullScreen ? WinNative.ClientScreenRect(hwnd) : WinNative.VisibleRect(hwnd);
+                var client = _beforePip != null || WindowState == WindowState.FullScreen ? WinNative.ClientScreenRect(hwnd) : WinNative.VisibleRect(hwnd);
                 var area = new PixelRect(client.Left, client.Top, Math.Max(1, client.Width), Math.Max(1, client.Height));
                 // Animazione con hideVideo: il video aspetta fuori schermo (gia' alla misura giusta) che la foto arrivi.
                 return _morphHideVideo ? new PixelRect(-32000, -32000, area.Width, area.Height) : area;
@@ -1070,6 +1172,10 @@ public sealed partial class MainWindow : Window
 
     private void SyncVideoRect()
     {
+#if CINECORE_WINDOWS
+        // Ridotta a icona la finestra sta a -32000 e misura pochi pixel: il motore rifaceva tutto due volte per niente.
+        if (WinNative.IsIconic(WinNative.Handle(this))) return;
+#endif
         // Durante la costruzione del grafo il VideoHost non consuma comandi: evita di accodare i rettangoli
         // intermedi. Al ready basta mandare la geometria corrente.
         if (!_video.IsRunning || !_videoReady) return;
@@ -1154,8 +1260,9 @@ public sealed partial class MainWindow : Window
         _resumeOnReady = null;
         _pauseOnAudioReady = false;
         // Un flusso di rete non ha un nome di file: il titolo arriva dalla libreria.
-        _hud.Title = title ?? _library.ItemFor(identity)?.Title ?? (MacDisc.TryResolve(file, out var titleDisc) ? titleDisc.Label : null) ?? (IsStream(file) ? CinecorePlayer2025.Utilities.JellyfinClient.RememberedFileName(file) ?? "Video di rete" : Path.GetFileNameWithoutExtension(file));
+        _hud.Title = title ?? _library.ItemFor(identity)?.Title ?? (MacDisc.TryResolve(file, out var titleDisc) ? titleDisc.Label : null) ?? (IsStream(file) ? CinecorePlayer2025.Utilities.JellyfinClient.RememberedFileName(file) ?? "Video di rete" : FileDisplayTitle(file));
         _hud.Position = 0; _hud.InfoLine = ""; _hud.IsPlaying = false; _hud.VideoVisible = false;
+        if (_mpvStatsPanel.IsVisible) ShowMpvStats(false);
         if (identity != _castFor) PrepareCast(identity);
         ResetIntroOutro(file);
         // Durata nota dall'inizio: dalla libreria o dal server (poi la conferma ffprobe e il VideoHost).
@@ -1172,7 +1279,9 @@ public sealed partial class MainWindow : Window
             Console.Error.WriteLine($"[video] apertura scaduta ({_renderer}, pronto={_videoReady}, fotogramma={_firstFrameSeen})");
             FailVideoStartup();
         // YouTube in 4K AV1 con madVR arriva anche a 15-17 s: con 18 s di limite a volte tornava alla libreria.
-        }, TimeSpan.FromSeconds(MacDisc.TryResolve(file, out _) ? 45 : _renderer is "madvr" or "mpcvr" && MacEngine.FirstStart ? 90 : IsWebVideo(file) ? 45 : IsStream(file) ? 18 : 15));
+        // [NOI, 2026-11-24] madVR e MPC-VR a programma appena aperto (file aperto da Esplora file): processo, filtri e
+        // impostazioni partono da zero e i 15 s non bastavano (registri del 24/11: due aperture scadute di fila).
+        }, TimeSpan.FromSeconds(MacDisc.TryResolve(file, out var timedDisc) ? MacDisc.IsProtectedBluray(timedDisc) ? 120 : 45 : _renderer is "madvr" or "mpcvr" && MacEngine.FirstStart ? 90 : IsWebVideo(file) ? 45 : _renderer is "madvr" or "mpcvr" ? 40 : IsStream(file) ? 18 : 15));
         SetLoadingRaised(true);
         _startClock.Restart();
         _runtime = new RuntimeInfo();
@@ -1184,7 +1293,7 @@ public sealed partial class MainWindow : Window
         if (file != _probedFile)
         {
             // Analisi del file (ffprobe per macOS) in parallelo all'avvio del video.
-            _probe = null; _probedFile = file;
+            _probe = null; _probedFile = file; _hud.Busy = false; _netSeconds = -1; _netKbps = 0;
             string? webAudio = WebAudioFor(file);
             _probeTask = Task.Run(async () =>
             {
@@ -1199,12 +1308,23 @@ public sealed partial class MainWindow : Window
                     probe.AudioCodec = audioProbe.AudioCodec; probe.AudioProfile = audioProbe.AudioProfile;
                     probe.AudioChannels = audioProbe.AudioChannels; probe.AudioLayout = audioProbe.AudioLayout;
                     probe.AudioRate = audioProbe.AudioRate; probe.AudioKbps = audioProbe.AudioKbps;
+                    probe.AudioStreams = audioProbe.AudioStreams;
+                    // Il peso del video da solo non e' quello di tutto: si sommano i due flussi.
+                    // (Il bitrate dichiarato da questi MP4 a pezzi vale solo per il primo pezzo: 1 Mbps su un film da 9.)
+                    if (probe.OverallKbps > 0) probe.VideoKbps = probe.OverallKbps;
+                    if (audioProbe.OverallKbps > 0 && probe.AudioStreams.Count == 1) probe.AudioStreams[0] = probe.AudioStreams[0] with { Kbps = audioProbe.OverallKbps };
+                    probe.OverallKbps += audioProbe.OverallKbps; probe.SizeBytes += audioProbe.SizeBytes;
                 }
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (_probedFile != file) return;
                     _probe = probe; RefreshQualityLabel(); _hud.InfoChanged();
                     MatchDisplayRate();
+                    if (probe != null) _ = Task.Run(async () =>
+                    {
+                        // Dati HDR scritti nei fotogrammi: una lettura in piu', dopo, per non rallentare l'avvio.
+                        if (await MediaProbe.ReadHdrAsync(probeTarget, probe)) Dispatcher.UIThread.Post(() => { if (_probedFile == file && _hud.InfoOpen) RefreshInfoAsync(); });
+                    });
                     if (probe?.Duration > 0 && (_hud.Duration <= 0 || !_hud.VideoVisible)) _hud.Duration = probe.Duration;
                 });
                 return probe;
@@ -1222,6 +1342,11 @@ public sealed partial class MainWindow : Window
             await Task.Yield(); // le richieste di ripresa vengono assegnate dal chiamante dopo StartVideo
             await _video.Stopped;
             if (_closing || token != _loadToken) return;
+#if CINECORE_WINDOWS
+            // Apertura diretta: sovrapponi l'avvio del processo a sonda, cambio Hz e preset.
+            var prepare = renderer is "madvr" or "mpcvr" && VideoHostClient.StandbyEnabled
+                ? Task.Run(() => VideoHostClient.PrepareStandby(renderer, 0)) : Task.CompletedTask;
+#endif
             // Cambio frequenza PRIMA di avviare il motore: il VideoHost (madVR, MPC-VR) si sincronizza sulla frequenza
             // misurata all'avvio e con un cambio a film avviato madVR si fermava sul primo fotogramma.
             await MatchDisplayRateBeforeStart(file);
@@ -1233,10 +1358,18 @@ public sealed partial class MainWindow : Window
             _hud.Position = _initialPosition;
             UpdateWindowButtons();
             var preset = await ChoosePresetAsync(file, renderer);
+#if CINECORE_WINDOWS
+            await prepare;
+#endif
             if (_closing || token != _loadToken) return;
             ApplyPreset(preset);
             var r = _lastRect = VideoRect();
+#if CINECORE_WINDOWS
+            _video.InitialInset = VideoInset();
+#endif
             _video.ExternalAudio = WebAudioFor(file) ?? ExternalTrackFor(file);
+            _video.ExternalAudioOrdinal = WebAudioFor(file) == null && _video.ExternalAudio != null ? Math.Max(0, ExternalAudioStore.Get(StreamIdentity(file))?.TargetOrdinal ?? 0) : 0;
+            _video.TrackKey = StreamIdentity(file);
             await _video.StartAsync(file, renderer, r.X, r.Y, r.Width, r.Height, _initialPosition);
             if (token != _loadToken || _closing) return;
             _dvdMenu.Attach(_video.ActiveDvdNav, () => _video.DvdEnginePosition);
@@ -1287,8 +1420,13 @@ public sealed partial class MainWindow : Window
 
     private void FailVideoStartup()
     {
+        string message = "Non riesco ad aprire questo titolo";
+#if CINECORE_WINDOWS
+        // Blu-ray protetto: il motivo vero al posto del messaggio generico.
+        if (_file is { } file && MacDisc.TryResolve(file, out var disc) && MacDisc.IsProtectedBluray(disc)) message = MacDisc.ProtectionFailure ?? message;
+#endif
         CloseFile();
-        _osd.Show("Non riesco ad aprire questo titolo", 6500);
+        _osd.Show(message, 6500);
     }
 
     // madVR in risparmio energetico: avviso a schermo con la scelta di passare a MPV o MPC-VR (mai un cambio da solo).
@@ -1329,6 +1467,7 @@ public sealed partial class MainWindow : Window
     // "Resta su madVR" non lo ripropone piu'. Le statistiche arrivano una volta al secondo dal VideoHost.
     private readonly System.Collections.Generic.Queue<(long Tick, int Dropped)> _dropSamples = new();
     private int _dropToken = -1;
+    private long _dropSettleAt;
     private int _qaDropsPerSec, _qaDropsSim; // prova (QA "drops-sim:N"): N fotogrammi persi finti al secondo
     private bool _stutterWarned, _stutterPrompt;
     private const int StutterDrops = 30;        // fotogrammi persi...
@@ -1336,16 +1475,24 @@ public sealed partial class MainWindow : Window
 
     private void WatchMadVrStutter(int dropped)
     {
+        bool auto = _presetMode == "auto" && _autoChoice != null;
         if (_stutterWarned || _renderer != "madvr" || !_hud.IsPlaying || !_videoReady || _library.IsVisible || _hud.RendererPromptVisible
-            || _dropToken != _loadToken || MacSettings.Get("madvr-stutter-ask", "1") != "1")
+            || _dropToken != _loadToken || !auto && MacSettings.Get("madvr-stutter-ask", "1") != "1")
         {
-            _dropSamples.Clear(); _dropToken = _loadToken; return;
+            // Dopo l'avvio e dopo una pausa madVR perde qualche fotogramma mentre si aggancia: i primi secondi non contano.
+            _dropSamples.Clear(); _dropToken = _loadToken; _dropSettleAt = Environment.TickCount64 + 4000; return;
         }
         long now = Environment.TickCount64;
+        if (now < _dropSettleAt) return;
         _dropSamples.Enqueue((now, dropped));
         while (now - _dropSamples.Peek().Tick > StutterWindowMs) _dropSamples.Dequeue();
         var first = _dropSamples.Peek();
         if (now - first.Tick < StutterWindowMs - 2000 || dropped - first.Dropped < StutterDrops) return;
+        // Distribuiti su piu' secondi: un singolo inceppamento (disco, altra app) non fa cambiare livello.
+        var samples = _dropSamples.ToArray();
+        if (auto && samples.Zip(samples.Skip(1), (a, b) => b.Dropped > a.Dropped).Count(x => x) < 5) return;
+        if (auto && LowerAutoPreset()) { _dropSamples.Clear(); return; }
+        if (MacSettings.Get("madvr-stutter-ask", "1") != "1") return;
         _stutterWarned = _stutterPrompt = true;
         _dropSamples.Clear();
         Console.Error.WriteLine($"[motore] madVR perde fotogrammi: {dropped - first.Dropped} in {(now - first.Tick) / 1000.0:0.#} s");
@@ -1404,6 +1551,7 @@ public sealed partial class MainWindow : Window
             covered |= layer.IsVisible && layer is not Canvas;
         }
         covered |= _settings.IsOpen;
+        _library.BehindBar = _manualMix.IsVisible ? _manualMix.PaintBehindBar : null;
         _library.OverlayAboveBar = covered && reserve > 0;
     }
 
@@ -1431,13 +1579,56 @@ public sealed partial class MainWindow : Window
     /// la musica suona in Musica, le foto si aprono in Foto, i video (e i dischi) partono nel player e gli altri scelti
     /// insieme vanno in coda. Funziona anche con l'app gia' aperta.
     /// </summary>
+    private bool _openedFromOutside;
+
+    /// <summary>File passati all'avvio (tutti: il costruttore riceve solo il primo).</summary>
+    public System.Collections.Generic.IReadOnlyList<string> StartupFiles { get; init; } = Array.Empty<string>();
+    /// <summary>Finestra aperta e file dell'avvio gia' partiti: da qui si possono consegnare quelli arrivati dopo.</summary>
+    public static volatile bool ReadyForFiles;
+
+    private readonly System.Collections.Generic.List<string> _shellBatch = new();
+    private long _shellBatchAt = long.MinValue / 2;
+
+    /// <summary>
+    /// File da un altro avvio del programma. Piu' file scelti insieme in Esplora file arrivano uno per processo, a poca
+    /// distanza: il primo parte subito, i successivi dello stesso tipo si aggiungono (prima vinceva l'ultimo).
+    /// </summary>
+    public void OpenFilesFromShell(System.Collections.Generic.IReadOnlyList<string> paths)
+    {
+        static int Kind(string p) => CinecorePlayer2025.Utilities.MediaFileKinds.IsAudioPath(p) ? 1 : LibraryStore.IsPhotoPath(p) ? 2 : LibraryStore.IsPlayableVideoPath(p) ? 3 : 0;
+        if (paths.Count == 0) return;
+        long now = Environment.TickCount64;
+        if (!_shellStartupSeen) { _shellStartupSeen = true; if (StartupFiles.Count > 0) { _shellBatch.AddRange(StartupFiles); _shellBatchAt = _startupFilesAt; } }
+        int kind = Kind(paths[0]);
+        bool together = now - _shellBatchAt < 1500 && _shellBatch.Count > 0 && kind != 0 && Kind(_shellBatch[0]) == kind;
+        _shellBatchAt = now;
+        if (!together) { _shellBatch.Clear(); _shellBatch.AddRange(paths); OpenFiles(paths); return; }
+        var added = paths.Where(p => !_shellBatch.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (added.Count == 0) return;
+        _shellBatch.AddRange(added);
+        if (kind == 3)
+            foreach (var more in added) _videoQueue.Add(_library.ItemFor(more) ?? new LibraryItem { Path = more, Title = FileDisplayTitle(more) });
+        else
+        {
+            // Musica e foto si riaprono con l'elenco completo, una volta sola quando non ne arrivano altri.
+            int count = _shellBatch.Count;
+            DispatcherTimer.RunOnce(() => { if (!_closing && _shellBatch.Count == count) OpenFiles(_shellBatch.ToList()); }, TimeSpan.FromMilliseconds(400));
+        }
+    }
+    private bool _shellStartupSeen;
+    private long _startupFilesAt;
+
     public void OpenFiles(System.Collections.Generic.IReadOnlyList<string> paths)
     {
         var list = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         if (list.Count == 0) return;
+        _spotlightReturnPath = null; // un file aperto da fuori non deve riportare a Spotlight chiudendo il film
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
         string first = list[0];
+        // Aperto dal Finder ad app appena avviata: niente splash (serve solo a coprire il caricamento della libreria),
+        // si va dritti al contenuto. Le playlist .wpl aspettano la libreria (piu' sotto).
+        if (!WplPlaylist.IsPlaylistFile(first)) { _openedFromOutside = true; if (_splash.IsVisible) _splash.Dismiss(); }
         if (MacAudioCd.IsAudioCd(first)) { OpenAudioCd(first); return; }
         // Playlist di Windows Media Player (.wpl): diventa una playlist della libreria e parte.
         if (WplPlaylist.IsPlaylistFile(first))
@@ -1458,14 +1649,25 @@ public sealed partial class MainWindow : Window
         }
         if (LibraryStore.IsPhotoPath(first))
         {
+            if (_beforeMini != null) ToggleMiniPlayer();
+            if (_settings.IsOpen) _settings.Close();
+            if (_spotlight.IsOpen) _spotlight.Close();
+            if (_metadata.IsOpen) _metadata.Close();
+            if (_report.IsVisible) _report.Close();
+            if (_hdr.IsVisible) _hdr.Close();
+            if (_trakt.IsOpen) _trakt.Close();
+            if (_youtube.IsOpen) _youtube.Close();
+            if (_goTo.IsOpen) _goTo.Close();
+            if (_photoViewer.IsVisible) _photoViewer.Close();
+            if (_menu.IsOpen) _menu.Close();
             if (_file != null) CloseFile();
             ShowLibrary(true);
             _library.OpenExternalPhotos(list.Where(LibraryStore.IsPhotoPath).ToList());
             return;
         }
         StartVideo(first);
-        foreach (var more in list.Skip(1).Where(p => LibraryStore.IsVideoPath(p) || MacDisc.TryResolve(p, out _)))
-            _videoQueue.Add(_library.ItemFor(more) ?? new LibraryItem { Path = more, Title = Path.GetFileNameWithoutExtension(more) });
+        foreach (var more in list.Skip(1).Where(p => LibraryStore.IsPlayableVideoPath(p) || MacDisc.TryResolve(p, out _)))
+            _videoQueue.Add(_library.ItemFor(more) ?? new LibraryItem { Path = more, Title = FileDisplayTitle(more) });
     }
 
     /// <summary>"Chiudi file": il video si ferma e torna alla libreria, come su Windows.</summary>
@@ -1473,6 +1675,7 @@ public sealed partial class MainWindow : Window
 
     private void CloseFile(bool skipDemo)
     {
+        ExitVideoPip();
         CancelWebResolve();
         _pauseScreen.Hide();
         // Chiudere la demo (Esc, S) la salta: parte il film.
@@ -1493,12 +1696,14 @@ public sealed partial class MainWindow : Window
         ScheduleTraktDiarySync();
         _dvdMenu.Attach(null, () => 0);
         _stopping = true;
+        HideVideoWindowNow();
         _video.Dispose();
         _stopping = false;
-        _file = null; _probedFile = null; _probe = null;
+        _file = null; _probedFile = null; _probe = null; _hud.Busy = false; _netSeconds = -1; _netKbps = 0;
         RestoreDisplayRate();
         _hud.Title = ""; _hud.InfoLine = ""; _hud.Position = 0; _hud.Duration = 0;
         _hud.IsPlaying = false; _hud.VideoVisible = false;
+        if (_mpvStatsPanel.IsVisible) ShowMpvStats(false);
         StopImageSizing();
         _hud.Poke();
         _hud.InvalidateVisual();
@@ -1506,6 +1711,22 @@ public sealed partial class MainWindow : Window
         // Film partito da Spotlight: alla chiusura si torna a Spotlight sullo stesso titolo, non alla Home.
         if (_spotlightReturnPath is { } back) { _spotlightReturnPath = null; OpenSpotlight(back); }
         ScheduleStandby(2500);
+    }
+
+    /// <summary>
+    /// La finestra del film (separata dal player) si nasconde subito: il motore puo' metterci secondi a chiudere il grafo
+    /// e intanto il film restava a schermo da solo, senza il player.
+    /// </summary>
+    private void HideVideoWindowNow()
+    {
+#if CINECORE_WINDOWS
+        try
+        {
+            IntPtr video = VideoWindowHandle();
+            if (video != IntPtr.Zero) WinNative.ShowWindowAsync(video, 0);
+        }
+        catch { }
+#endif
     }
 
     private int _standbyToken;
@@ -1555,7 +1776,7 @@ public sealed partial class MainWindow : Window
 
     // Cambio di motore: le tracce si ritrovano per nome (gli indici cambiano da un motore all'altro), poi per lingua.
     private string? _keepSubtitle, _keepAudio;
-    private long _subsDefaultSession = -1;
+    private long _subsDefaultSession = -1, _audioMemorySession = -1;
 
     /// <summary>Sottotitoli all'avvio: i forzati nella lingua dell'audio (o i primi, se le lingue non sono indicate), altrimenti nessuno.</summary>
     private void ApplyDefaultSubtitles()
@@ -1563,6 +1784,13 @@ public sealed partial class MainWindow : Window
         var subs = _tracks.Where(t => t.Group == 2 && !IsSubtitleOffOption(t.Name)).ToList();
         var forced = subs.Where(s => IsForcedSubtitle(s.Name)).ToList();
         string? audioLang = _tracks.Where(t => t.Group == 1 && t.Selected).Select(t => LanguageKey(t.Name)).FirstOrDefault();
+        // Lingua scelta in "Sottotitoli all'apertura" e audio in un'altra lingua: sottotitoli completi.
+        if (AudioTrackPreference.PickSubtitle(_tracks, audioLang, IsForcedSubtitle, IsSubtitleOffOption) is { } full)
+        {
+            if (!full.Selected) _video.Send($"select {full.Index} sub");
+            Console.Error.WriteLine("[sottotitoli] all'avvio: " + full.Name);
+            return;
+        }
         static bool Same(string? a, string? b) => a != null && b != null && (a == b || a.StartsWith(b, StringComparison.Ordinal) || b.StartsWith(a, StringComparison.Ordinal));
         (int Index, int Group, bool Selected, string Name)? pick = null;
         foreach (var s in forced) if (Same(LanguageKey(s.Name), audioLang)) { pick = s; break; }
@@ -1727,13 +1955,21 @@ public sealed partial class MainWindow : Window
     private bool _manualMixOpening;
     private void WireManualMix()
     {
+        _manualMix.BackdropChanged += _library.InvalidateVisual;
         _manualMix.Closed += () => { if (_library.IsVisible) _library.Focus(); else _hud.Focus(); };
         _manualMix.Saved += (from, to, mix) =>
         {
             if (mix == null) CinecorePlayer2025.Audio.ManualMixStore.Remove(from, to);
             else CinecorePlayer2025.Audio.ManualMixStore.Set(from, to, mix);
+            // Un mix salvato deve suonare: si accende il mix manuale, che esclude l'Automix (come nel menu della barra).
+            if (mix is { Disabled: false } && CinecorePlayer2025.Audio.CinecoreAudioSettings.Current is { } audio && !audio.ManualMixEnabled)
+            {
+                audio.ManualMixEnabled = true;
+                if (audio.CrossfadeSeconds < 0) audio.SetCrossfade(0);
+                CinecorePlayer2025.Audio.CinecoreAudioSettings.Save();
+            }
             _library.ManualMixChanged(from, to);
-            _osd.Show(mix == null ? "Passaggio: automix" : "Passaggio salvato", 2200);
+            _osd.Show(mix == null ? "Passaggio: automix" : mix.Disabled ? "Mix manuale disattivato" : "Passaggio salvato", 2200);
         };
         _library.ManualMixRequested += async (from, to) =>
         {
@@ -1979,6 +2215,7 @@ public sealed partial class MainWindow : Window
         // Voci sempre al loro posto, bloccate finche' non si possono usare (richiesta dell'utente, 14/11).
         bool inDvdMenu = _video.ActiveDvdNav is { InMenu: true };
         var goTo = new MenuEntry("Vai a…", "time", OpenGoTo) { Enabled = hasEngine && !inDvdMenu };
+        var watchTogether = WatchTogetherMenuEntry(hasEngine && !inDvdMenu && _file != null);
         var loop = new MenuEntry("Loop brano", "repeat", () =>
         {
             _loopFile = _loopFile != null && _loopFile == _file ? null : _file;
@@ -2022,7 +2259,7 @@ public sealed partial class MainWindow : Window
             new MenuEntry("Audio esterno e sincronizzazione…", "sync", OpenAudioSync) { Enabled = isVideo && !inDvdMenu },
             // Una sincronizzazione salvata (ritardo, curva o traccia esterna) si spegne da qui, senza aprire la scheda.
             new MenuEntry("Disattiva sincronizzazione audio", "sync", DisableAudioSync)
-                { Visible = !music && _file is { } syncFile && !IsStream(syncFile) && CinecorePlayer2025.Utilities.ExternalAudioStore.Get(syncFile) != null },
+                { Visible = !music && _file is { } syncFile && !IsWebVideo(syncFile) && CinecorePlayer2025.Utilities.ExternalAudioStore.Get(StreamIdentity(syncFile)) != null },
             audioDelay,
             new MenuEntry("Ricorda il volume di ogni film", "volume", () => MacSettings.RememberFilmVolume = !MacSettings.RememberFilmVolume)
                 { Checked = MacSettings.RememberFilmVolume, Enabled = !music },
@@ -2074,7 +2311,7 @@ public sealed partial class MainWindow : Window
         try { hasServerAccount = CinecorePlayer2025.Utilities.JellyfinClient.Accounts.Count > 0; } catch { }
         if (hasServerAccount)
             videoRoot.Children!.Add(new MenuEntry("Qualità Jellyfin ed Emby", "quality") { Children = BuildStreamQualityEntries() });
-        // [2026-11-22] Niente piu' PiP del video (scelta dell'utente): resta solo il mini player della musica.
+        if (isVideo) videoRoot.Children!.Insert(0, new MenuEntry("Picture in Picture    Ctrl+P", "pip", ToggleVideoPip) { Checked = _beforePip != null });
         if (isVideo)
         {
             var crop = new MenuEntry("Ritaglio", "fullscreen") { Children = new() { new MenuEntry("Nessuno", null, () => SetVideoCrop(0)) { Checked = _cropAspect <= 0 }, MenuEntry.Sep() } };
@@ -2107,7 +2344,8 @@ public sealed partial class MainWindow : Window
             videoRoot.Children!.Add(new MenuEntry("Statistiche MPC-VR", "info", () => _video.Send("key ctrl+j")) { Enabled = hasEngine });
         if (Engine == "mpv")
         {
-            videoRoot.Children!.Add(new MenuEntry("Statistiche mpv", "info", () => _video.Send("key ctrl+j")) { Enabled = hasEngine });
+            videoRoot.Children!.Add(new MenuEntry("Statistiche mpv", "info", ToggleRendererStats) { Enabled = hasEngine, Checked = _mpvStatsPanel.IsVisible });
+            videoRoot.Children.Add(new MenuEntry("Statistiche native mpv", "info", () => _video.Send("key ctrl+j")) { Enabled = hasEngine });
             videoRoot.Children.Add(new MenuEntry("Impostazioni MPV…", "settings", () => OpenSettings("MPV")));
         }
         else
@@ -2166,7 +2404,7 @@ public sealed partial class MainWindow : Window
         if (streamQuality.Visible) { videoRoot.Children ??= new(); videoRoot.Children.RemoveAll(c => c.Text == "Qualità Jellyfin ed Emby"); videoRoot.Children.Insert(0, streamQuality); videoRoot.Children.Insert(1, MenuEntry.Sep()); }
         var playback = new MenuEntry("Riproduzione", "play") { Children = new()
         {
-            goTo, chapters, DvdMenuEntry() ?? new MenuEntry("") { Visible = false }, DiscTitlesMenu() ?? new MenuEntry("") { Visible = false },
+            goTo, watchTogether, chapters, DvdMenuEntry() ?? new MenuEntry("") { Visible = false }, DiscTitlesMenu() ?? new MenuEntry("") { Visible = false },
             MenuEntry.Sep(), queue, loop, MenuEntry.Sep(), BeforeFilmMenu(),
         } };
         return new()
@@ -2235,9 +2473,32 @@ public sealed partial class MainWindow : Window
         return _infoSnapshot;
     }
 
+    private readonly TextBlock _mpvStatsText = new()
+    {
+        Foreground = Brushes.White, FontSize = 14, LineHeight = 22,
+        FontFamily = new FontFamily(AppAssets.Root + "Assets/Fonts#Inter")
+    };
+    private readonly Border _mpvStatsPanel = new()
+    {
+        Background = new SolidColorBrush(Color.FromArgb(210, 3, 5, 9)),
+        Margin = new Thickness(28, 86, 0, 0), Padding = new Thickness(16, 10),
+        CornerRadius = new CornerRadius(10), IsHitTestVisible = false, IsVisible = false,
+        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top
+    };
+
+    private void ShowMpvStats(bool visible)
+    {
+        _video.ShowMpvStatistics(visible);
+        _mpvStatsText.Text = visible ? _video.MpvStatistics ?? "mpv …" : null;
+        _mpvStatsPanel.IsVisible = visible;
+    }
+
     private void ToggleRendererStats()
     {
-        if (_video.IsRunning) _video.Send("key ctrl+j");
+        if (!_video.IsRunning) return;
+        if (Engine == "mpv") ShowMpvStats(!_mpvStatsPanel.IsVisible);
+        else _video.Send("key ctrl+j");
     }
 
     private async void RefreshInfoAsync()
@@ -2249,10 +2510,10 @@ public sealed partial class MainWindow : Window
         var probe = _probe; var runtime = _runtime;
         double duration = _hud.Duration;
         var center = (Position.X + Width / 2, Position.Y + Height / 2);
-        int liveVideo = _liveVideoKbps, liveAudio = _liveAudioKbps;
+        var now = InfoNow(file);
         try
         {
-            var data = await Task.Run(() => InfoBuilder.Build(title, file, probe, runtime, duration, center, liveVideo, liveAudio));
+            var data = await Task.Run(() => InfoBuilder.Build(title, file, probe, runtime, duration, center, now));
             if (session == _video.SessionId && !_closing) { _infoSnapshot = data; _hud.InfoChanged(); }
         }
         catch (Exception ex) { Console.Error.WriteLine("info: " + ex.GetType().Name); }
@@ -2305,6 +2566,7 @@ public sealed partial class MainWindow : Window
     private void SeekTo(double seconds)
     {
         if (_hud.Duration > 0) seconds = Math.Clamp(seconds, 0, _hud.Duration);
+        if (!double.IsFinite(seconds)) return;
         _hud.Position = Math.Max(0, seconds);
         _dropSamples.Clear();
         _video.Seek(Math.Max(0, seconds));
@@ -2350,6 +2612,22 @@ public sealed partial class MainWindow : Window
         _volumeBoostDb = db;
         _volumeBoostFile = _file;
         return true;
+    }
+
+    private void ToggleFilmMute()
+    {
+        if (TryAmplifierVolume(toggleMute: true)) return;
+        _hud.IsMuted = _muted = !_muted;
+        ApplyVolume();
+    }
+
+    private void SetFilmVolume(float value)
+    {
+        if (TryAmplifierVolume(value: value)) return;
+        _hud.Volume = _volume = Math.Clamp(value,0f,1f);
+        _hud.IsMuted = _muted = false;
+        ApplyVolume();
+        RememberFilmVolume();
     }
 
     private void ApplyVolume()
@@ -2399,8 +2677,8 @@ public sealed partial class MainWindow : Window
     private double _revealBand, _revealShift;
     private const double RevealNudge = 14;
     private bool _revealed;
-    private DispatcherTimer? _revealTimerField;
-    private DispatcherTimer _revealTimer => _revealTimerField ??= new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => RevealTick());
+    private FrameTimer? _revealTimerField;
+    private FrameTimer _revealTimer => _revealTimerField ??= new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => RevealTick());
 
     private void RevealTick()
     {
@@ -2412,13 +2690,14 @@ public sealed partial class MainWindow : Window
         }
         // Basta un piccolo scarto per non farsi toccare dalla barra (l'altezza della barra serve solo a capire quando risale).
         double target = _revealed ? RevealNudge : 0;
-        _revealShift = Math.Abs(target - _revealShift) < .5 ? target : _revealShift + (target - _revealShift) * .3;
+        _revealShift = Math.Abs(target - _revealShift) < .5 ? target : _revealShift + (target - _revealShift) * _revealTimer.Ease(.3);
         _library.TopShift = _revealShift;
         if ((!IsFullscreen || !_library.IsVisible) && _revealShift == 0) _revealTimer.Stop();
     }
 
     private void ToggleFullscreen()
     {
+        if (_beforePip != null) { LeaveVideoPipAnimated(); return; }
         // Dal mini player si torna prima al player intero (la finestra piccola senza cornice non va a schermo intero).
         if (_beforeMini != null) { ToggleMiniPlayer(); return; }
 #if CINECORE_WINDOWS
@@ -2447,6 +2726,9 @@ public sealed partial class MainWindow : Window
         if (FocusManager?.GetFocusedElement() is TextBox && e.Key is not (Key.Escape or Key.Enter or Key.Tab or Key.Up or Key.Down or Key.Left or Key.Right or Key.PageUp or Key.PageDown) && !(e.Key >= Key.F1 && e.Key <= Key.F24)
             && !e.KeyModifiers.HasFlag(PlatformKeys.Command) && !_menu.IsOpen)
             return;
+        if (e.Key == Key.P && e.KeyModifiers == KeyModifiers.Control && !_menu.IsOpen && !_library.IsVisible && !_settings.IsOpen && !_hdr.IsOpen)
+        { ToggleVideoPip(); e.Handled = true; return; }
+        if (_beforePip != null && e.Key == Key.Escape) { LeaveVideoPipAnimated(); e.Handled = true; return; }
         // Menu aperto: i tasti sono suoi (Esc, frecce, Invio) e non arrivano al player.
         if (_menu.IsOpen) { _menu.HandleKey(e.Key); e.Handled = true; return; }
         if (_metadata.IsOpen)
@@ -2461,6 +2743,7 @@ public sealed partial class MainWindow : Window
         if (_web.IsOpen) { _web.HandleKey(e); return; }
         if (_wled.IsOpen) { _wled.HandleKey(e); return; }
         if (_goTo.IsOpen) { _goTo.HandleKey(e); return; }
+        if (_watch.IsOpen) { _watch.HandleKey(e); return; }
         if (_youtube.IsOpen) { _youtube.HandleKey(e); return; }
         if (_gate.IsOpen && !_settings.IsOpen && !_menu.IsOpen) { _gate.HandleKey(e); if (e.Handled) return; }
         if (_audioSync.IsOpen) { _audioSync.HandleKey(e); return; }
@@ -2508,7 +2791,7 @@ public sealed partial class MainWindow : Window
             case Key.Left when _hud.CastOpen: _hud.MoveCast(-1); break;
             case Key.Right when _hud.CastOpen: _hud.MoveCast(+1); break;
             case Key.Escape when _hud.InfoOpen: _hud.CloseInfo(); break;
-            case Key.Up when _hud.InfoOpen: _hud.CloseInfo(); break;
+            case Key.Up or Key.Down when _hud.InfoOpen: _hud.CloseInfo(); break;
             case Key.Back when _hud.InfoOpen: _hud.CloseInfo(); break;
 #if CINECORE_WINDOWS
             case Key.Up or Key.Down or Key.Left or Key.Right when _video.WinDvd is { Buttons: > 0 } winDvd:

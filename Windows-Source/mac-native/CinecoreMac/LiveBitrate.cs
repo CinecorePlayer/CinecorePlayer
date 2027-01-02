@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
@@ -18,12 +19,14 @@ internal static class LiveBitrate
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     /// <summary>
-    /// kbps del flusso <paramref name="selector"/> ("v:0", "a:1"…) di <paramref name="source"/> tra
-    /// <paramref name="position"/> e due secondi dopo. 0 se non si puo' misurare (flusso non ricercabile, errore, tempo scaduto).
+    /// kbps di ogni traccia di <paramref name="source"/> (chiave: numero della traccia nel file) fra
+    /// <paramref name="position"/> e due secondi dopo, in una lettura sola. Vuoto se non si puo' misurare (flusso non
+    /// ricercabile, errore, tempo scaduto).
     /// </summary>
-    public static async Task<int> SampleAsync(string source, string selector, double position, CancellationToken ct)
+    public static async Task<Dictionary<int, int>> SampleAsync(string source, double position, CancellationToken ct)
     {
-        if (MacTools.Ffprobe is not { } exe || string.IsNullOrEmpty(source)) return 0;
+        var none = new Dictionary<int, int>();
+        if (MacTools.Ffprobe is not { } exe || string.IsNullOrEmpty(source)) return none;
         var psi = new ProcessStartInfo(exe)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -39,14 +42,14 @@ internal static class LiveBitrate
             : from.ToString("0.###", Inv) + "%" + (from + WindowSeconds + 1).ToString("0.###", Inv);
         foreach (string arg in new[]
         {
-            "-v", "error", "-select_streams", selector, "-read_intervals", interval,
-            "-show_entries", "format=start_time:packet=pts_time,size", "-of", "csv", source,
+            "-v", "error", "-read_intervals", interval,
+            "-show_entries", "format=start_time:packet=stream_index,pts_time,size", "-of", "csv", source,
         })
             psi.ArgumentList.Add(arg);
         try
         {
             using var proc = Process.Start(psi);
-            if (proc == null) return 0;
+            if (proc == null) return none;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             // In rete (YouTube 4K) il solo salto alla posizione costa ~15 s: la misura arriva piu' di rado, ma arriva.
             bool network = source.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || source.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
@@ -61,47 +64,49 @@ internal static class LiveBitrate
             catch (OperationCanceledException)
             {
                 try { proc.Kill(); } catch { }
-                return 0;
+                return none;
             }
             _ = errors;
             return Kbps(output, from);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return 0;
+            return none;
         }
     }
 
     /// <summary>Somma i pacchetti presentati nella finestra; le posizioni dell'app partono da zero, quelle del file da start_time.</summary>
-    internal static int Kbps(string csv, double from)
+    internal static Dictionary<int, int> Kbps(string csv, double from)
     {
         double start = 0;
-        var packets = new System.Collections.Generic.List<(double Pts, long Size)>();
+        var streams = new Dictionary<int, List<(double Pts, long Size)>>();
         foreach (string raw in csv.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var cells = raw.Split(',');
             if (cells[0] == "format" && cells.Length >= 2 && double.TryParse(cells[1], NumberStyles.Float, Inv, out double s)) start = s;
-            else if (cells[0] == "packet" && cells.Length >= 3
-                && double.TryParse(cells[1], NumberStyles.Float, Inv, out double pts)
-                && long.TryParse(cells[2], NumberStyles.Integer, Inv, out long size))
-                packets.Add((pts, size));
+            else if (cells[0] == "packet" && cells.Length >= 4 && int.TryParse(cells[1], out int index)
+                && double.TryParse(cells[2], NumberStyles.Float, Inv, out double pts)
+                && long.TryParse(cells[3], NumberStyles.Integer, Inv, out long size))
+            {
+                if (!streams.TryGetValue(index, out var list)) streams[index] = list = new();
+                list.Add((pts, size));
+            }
         }
-        double lo = from + start, hi = lo + WindowSeconds;
-        long bytes = 0;
-        int counted = 0;
-        foreach (var (pts, size) in packets)
-            if (pts >= lo && pts < hi) { bytes += size; counted++; }
-        // HLS (YouTube, alcuni server): ffprobe non salta alla posizione e legge dall'inizio della playlist. Si
-        // misurano i primi due secondi letti: pacchetti veri dello stesso flusso, non la media dichiarata.
-        if (counted < 3 && packets.Count >= 3)
+        var result = new Dictionary<int, int>();
+        foreach (var (index, packets) in streams)
         {
-            double first = packets.Min(p => p.Pts);
-            bytes = 0; counted = 0;
-            foreach (var (pts, size) in packets)
-                if (pts >= first && pts < first + WindowSeconds) { bytes += size; counted++; }
+            double lo = from + start;
+            var inside = packets.Where(p => p.Pts >= lo && p.Pts < lo + WindowSeconds).ToList();
+            // HLS (YouTube, alcuni server): ffprobe non salta alla posizione e legge dall'inizio della playlist. Si
+            // misurano i primi due secondi letti: pacchetti veri dello stesso flusso, non la media dichiarata.
+            if (inside.Count < 3 && packets.Count >= 3)
+            {
+                double first = packets.Min(p => p.Pts);
+                inside = packets.Where(p => p.Pts < first + WindowSeconds).ToList();
+            }
+            // Troppo pochi pacchetti (fine del file, sottotitoli): nessun numero piuttosto che uno sbagliato.
+            if (inside.Count >= 3) result[index] = (int)Math.Round(inside.Sum(p => p.Size) * 8.0 / 1000.0 / WindowSeconds);
         }
-        // Troppo pochi pacchetti (fine del file, flusso che non si sposta): nessun numero piuttosto che uno sbagliato.
-        if (counted < 3) return 0;
-        return (int)Math.Round(bytes * 8.0 / 1000.0 / WindowSeconds);
+        return result;
     }
 }

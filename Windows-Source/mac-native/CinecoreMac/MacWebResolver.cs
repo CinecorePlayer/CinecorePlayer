@@ -21,7 +21,7 @@ internal static class MacWebResolver
     public sealed record Resolved(string Video, string? Audio, string? Title, int Height = 0, int[]? Heights = null, WebFormat[]? Formats = null);
 
     /// <summary>Un formato di YouTube; <paramref name="Index"/> e' la posizione nell'elenco di yt-dlp (dal peggiore al migliore).</summary>
-    public sealed record WebFormat(string Id, string Url, int Quality, bool HasVideo, bool HasAudio, bool Hdr, bool Https, int Index, double Kbps = 0);
+    public sealed record WebFormat(string Id, string Url, int Quality, bool HasVideo, bool HasAudio, bool Hdr, bool Https, int Index, double Kbps = 0, double AvailableAt = 0);
 
     /// <summary>Non piu' usato per scegliere: ogni video parte in Automatica (resta per lo script QA "web-max").</summary>
     public static int MaxHeight
@@ -53,15 +53,23 @@ internal static class MacWebResolver
     /// YouTube risponde 403 a una parte dei flussi diretti (cambia da sessione a sessione e da formato a formato):
     /// si chiedono i primi byte, come fara' il lettore, e si scarta chi rifiuta.
     /// </summary>
-    private static bool Reachable(string url, CancellationToken ct)
+    private static bool Reachable(WebFormat format, CancellationToken ct)
     {
+        string url = format.Url;
+        // Alcuni indirizzi valgono solo dopo la durata della pubblicita' (available_at di yt-dlp): prima il server risponde
+        // 403 e il formato buono sembrava rifiutato.
+        double wait = format.AvailableAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+        if (wait > 0) { ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(Math.Min(wait + 1.5, 40))); ct.ThrowIfCancellationRequested(); }
+        // Si chiedono gli ultimi byte: certi indirizzi danno solo il primo minuto, poi il video si fermava o restava muto.
+        var size = System.Text.RegularExpressions.Regex.Match(url, @"[?&]clen=(\d+)");
+        long end = size.Success && long.TryParse(size.Groups[1].Value, out long length) && length > 1024 ? length - 1 : 1023;
         // Due tentativi: un 403 isolato capita anche sui flussi buoni (si sceglieva l'audio a 48 kbps).
         for (int attempt = 0; attempt < 2; attempt++)
         {
             try
             {
                 using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, url);
-                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 1023);
+                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(end - 1023, end);
                 // Come il lettore vero (LAV Splitter e mpv leggono con FFmpeg).
                 request.Headers.TryAddWithoutValidation("User-Agent", "Lavf/61.7.100");
                 using var response = Probe.Send(request, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, ct);
@@ -78,7 +86,7 @@ internal static class MacWebResolver
     {
         foreach (var batch in ordered.Chunk(3))
         {
-            var ok = batch.AsParallel().WithCancellation(ct).Select(f => Reachable(f.Url, ct)).ToArray();
+            var ok = batch.AsParallel().WithCancellation(ct).Select(f => Reachable(f, ct)).ToArray();
             for (int i = 0; i < batch.Length; i++) if (ok[i]) return batch[i];
             Console.Error.WriteLine("[web] formati rifiutati da YouTube: " + string.Join(",", batch.Where((_, i) => !ok[i]).Select(f => f.Id)));
         }
@@ -164,6 +172,16 @@ internal static class MacWebResolver
             if (info.Formats is not { Length: > 0 }) return info;
             Cache[url] = (DateTime.UtcNow, info);
             if (Pick(info, quality, ct) is { } picked) return picked;
+            // Riserva: gli indirizzi di un altro client di YouTube, senza attesa.
+            Console.Error.WriteLine("[web] indirizzi rifiutati dal server, provo un altro client");
+            var other = args.SkipLast(1).Concat(new[] { "--extractor-args", "youtube:player_client=visionos", url }).ToArray();
+            (exit, stdout, _) = ProcessLauncher.Run(ytdlp, other, false, 60000, ct);
+            if (exit == 0 && ParseYouTubeInfo(stdout) is { Formats.Length: > 0 } spare && Pick(spare, quality, ct) is { } saved)
+            {
+                Cache[url] = (DateTime.UtcNow, spare);
+                return saved;
+            }
+            Cache.TryRemove(url, out _);
             error = "YouTube rifiuta tutti i flussi di questo video";
             return null;
         }
@@ -216,7 +234,8 @@ internal static class MacWebResolver
                 .Append(h).Where(n => n > 0).Distinct().OrderByDescending(n => n).ToArray();
             var choices = formats.Select((f, i) => new WebFormat(Field(f, "format_id") ?? i.ToString(), Field(f, "url")!, Video(f) ? Height(f) : 0,
                 Video(f), Audio(f), Field(f, "dynamic_range") is { } dr && dr.StartsWith("HDR", StringComparison.OrdinalIgnoreCase),
-                Field(f, "protocol") is "https" or "http", i, Rate(f))).ToArray();
+                Field(f, "protocol") is "https" or "http", i, Rate(f),
+                f.TryGetProperty("available_at", out var at) && at.ValueKind == JsonValueKind.Number ? at.GetDouble() : 0)).ToArray();
             return new Resolved(path, Field(audio, "url"), Field(root, "title"), h, heights, choices);
         }
         catch (JsonException) { return null; }

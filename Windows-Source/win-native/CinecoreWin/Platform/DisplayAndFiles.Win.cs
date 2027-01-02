@@ -71,6 +71,9 @@ internal static class MacDisplayRate
         if (RationalDisplayModeSwitcher.GetFrameRate(fps).Numerator == 0) return null;
         double before = RationalDisplayModeSwitcher.CurrentHz(device);
         if (RationalDisplayModeSwitcher.MatchesCadence(before, fps)) return null;
+        // [NOI, 2027-01-01] Il cambio di modo lascia lo schermo nero per qualche secondo, all'inizio e alla fine del film.
+        // Vale la pena a 50/60 Hz (TV, proiettori); da 100 Hz in su lo scarto di un fotogramma e' al massimo 10 ms.
+        if (before >= 99) return null;
         bool ok = Switcher.SwitchToMatching(device, fps);
         double after = RationalDisplayModeSwitcher.CurrentHz(device);
         return ok ? $"schermo {device} da {before:0.###} a {after:0.###} Hz per {fps:0.###} fps"

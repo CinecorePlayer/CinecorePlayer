@@ -165,6 +165,9 @@ internal sealed class DvdNavigatorMode
     /// <summary>Riga di stato per l'app, solo quando cambia.</summary>
     public void ReportState()
     {
+        // Saltando subito a un titolo l'evento del dominio puo' mancare: si restava su "avvertenze" e salti e capitoli
+        // venivano ignorati. Il dominio vero lo dice il Navigator.
+        try { if (_info.GetCurrentDomain(out DvdDomain now) >= 0 && now != _domain) { _domain = now; _durationTitle = -2; } } catch { }
         string domain = _domain switch
         {
             DvdDomain.Title => "title", DvdDomain.VideoManagerMenu => "menu", DvdDomain.VideoTitleSetMenu => "menu",
@@ -188,6 +191,34 @@ internal sealed class DvdNavigatorMode
         else Out.Line($"info DVD: salto rifiutato (0x{hr:X8})");
     }
 
+    // ----- titolo scelto ("Titoli del disco", "Dritto al film", ripresa dal punto) -----
+    private int _wantTitle, _wantTries;
+    private double _wantSeconds;
+
+    public void StartAt(int title, double seconds) { _wantTitle = title; _wantSeconds = Math.Max(0, seconds); _wantTries = 0; }
+
+    /// <summary>
+    /// A disco avviato va sul titolo chiesto. Durante le avvertenze il disco puo' vietarlo: si riprova a ogni giro, al
+    /// massimo per un minuto, e finche' e' vietato si vedono le avvertenze come su un lettore da tavolo.
+    /// </summary>
+    public void TryStartAt()
+    {
+        if (_wantTitle <= 0) return;
+        int whole = (int)_wantSeconds;
+        int hr;
+        IDvdCmd? command;
+        if (whole > 0)
+        {
+            var time = new DvdHMSFTimeCode { bHours = (byte)(whole / 3600), bMinutes = (byte)(whole / 60 % 60), bSeconds = (byte)(whole % 60) };
+            hr = _control.PlayAtTimeInTitle(_wantTitle, time, DvdCmdFlags.Flush, out command);
+        }
+        else hr = _control.PlayTitle(_wantTitle, DvdCmdFlags.Flush, out command);
+        Release(command);
+        if (hr >= 0) { Out.Line($"info DVD: titolo {_wantTitle} da {whole} s"); _wantTitle = 0; }
+        else if (_wantTries++ == 0) Out.Line($"info DVD: titolo {_wantTitle} per ora vietato dal disco (0x{hr:X8})");
+        else if (_wantTries > 240) { Out.Line("info DVD: titolo rifiutato dal disco"); _wantTitle = 0; }
+    }
+
     private static void Release(IDvdCmd? command) { if (command != null) try { Marshal.ReleaseComObject(command); } catch { } }
     private static int Done(int hr, IDvdCmd? command) { Release(command); return hr; }
 
@@ -208,6 +239,9 @@ internal sealed class DvdNavigatorMode
                     };
                     hr = Done(_control.ShowMenu(id, DvdCmdFlags.Flush, out IDvdCmd? m), m);
                     if (hr < 0 && id == DvdMenuId.Root) hr = Done(_control.ShowMenu(DvdMenuId.Title, DvdCmdFlags.Flush, out IDvdCmd? t), t);
+                    break;
+                case "play": // titolo e secondi: ripresa dal punto salvato
+                    if (p.Length > 3 && int.TryParse(p[2], out int wanted) && double.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double from)) StartAt(wanted, from);
                     break;
                 case "resume": hr = Done(_control.Resume(DvdCmdFlags.Flush, out IDvdCmd? r), r); break;
                 case "move":

@@ -58,7 +58,9 @@ internal static class MacSettings
     public static string Renderer { get => Get("renderer", "Auto"); set => Set("renderer", value); }
     /// <summary>Uscita audio "Auto (bitstream se conviene)": Dolby e DTS passano originali al ricevitore. Sul Mac spento
     /// di serie, perche' tiene l'uscita in esclusiva durante il film (gli altri suoni del Mac tacciono). Su Windows acceso di serie.</summary>
-    public static bool Bitstream { get => Get("bitstream", OperatingSystem.IsWindows()); set => Set("bitstream", value); }
+    private static readonly bool QaPcm = Environment.GetEnvironmentVariable("CINECORE_QA_PCM") == "1"
+        && Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null;
+    public static bool Bitstream { get => !QaPcm && Get("bitstream", OperatingSystem.IsWindows()); set => Set("bitstream", value); }
     public static bool StartFullscreen { get => Get("startFullscreen", false); set => Set("startFullscreen", value); }
     public static string ThemeMode { get => Get("themeMode", "system"); set => Set("themeMode", value); }
     public static string Accent { get => Get("accent", ""); set => Set("accent", value); }
@@ -84,8 +86,8 @@ internal static class MacSettings
     }
     public static bool MadVrLowPowerLight => MadVrLowPower == "light";
     /// <summary>Uscita audio scelta (UID di CoreAudio e nome); vuoti = predefinita del Mac, che segue i cambi di macOS.</summary>
-    public static string AudioDeviceUid { get => Get("audioDeviceUid", ""); set => Set("audioDeviceUid", value); }
-    public static string AudioDeviceName { get => Get("audioDeviceName", ""); set => Set("audioDeviceName", value); }
+    public static string AudioDeviceUid { get => (QaPcm ? Environment.GetEnvironmentVariable("CINECORE_QA_OUTPUT_ID") : null) ?? Get("audioDeviceUid", ""); set => Set("audioDeviceUid", value); }
+    public static string AudioDeviceName { get => (QaPcm ? Environment.GetEnvironmentVariable("CINECORE_QA_OUTPUT_NAME") : null) ?? Get("audioDeviceName", ""); set => Set("audioDeviceName", value); }
     /// <summary>Ricorda il volume di ogni film (menu Audio, come Windows).</summary>
     public static bool RememberFilmVolume { get => Get("rememberFilmVolume", true); set => Set("rememberFilmVolume", value); }
 

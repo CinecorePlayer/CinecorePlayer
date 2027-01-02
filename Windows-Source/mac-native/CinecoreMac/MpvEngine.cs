@@ -21,6 +21,7 @@ namespace CinecoreMac;
 /// </summary>
 internal sealed class MpvEngine : IDisposable
 {
+    private double _audioDelayMs;
     // ------------------------------------------------------------------ libmpv
     private const string Lib = "libmpv";
     [DllImport(Lib)] private static extern IntPtr mpv_create();
@@ -192,6 +193,7 @@ internal sealed class MpvEngine : IDisposable
     public static TopLevel? Owner { get; set; }
 
     private IntPtr _window;
+    internal IntPtr PipSurface => _window;
     private readonly string _videoWindowTitle = $"Cinecore MPV Video {Guid.NewGuid():N}";
 
     /// <summary>La finestra video in uso (per il fotogramma della transizione a schermo intero), o zero.</summary>
@@ -382,7 +384,12 @@ internal sealed class MpvEngine : IDisposable
 
     /// <summary>Indirizzo dell'audio separato (video e audio divisi, come su YouTube), aggiunto e scelto all'apertura.</summary>
     public string? ExternalAudio { get; set; }
+    /// <summary>Quale traccia audio del file esterno (ordinale fra le sue tracce audio).</summary>
+    public int ExternalAudioOrdinal { get; set; }
 
+#if CINECORE_WINDOWS
+    internal double InitialMargin { get; set; }
+#endif
     public void Start(string file, double startSeconds = 0, string? outputUid = null)
     {
         EnsureResolver();
@@ -473,6 +480,12 @@ internal sealed class MpvEngine : IDisposable
         // Server spento o irraggiungibile: errore dopo 12 s invece di 30 (resta la schermata di caricamento).
         Opt("curl-connect-timeout", "12");
         Opt("network-timeout", "12");
+        // Salti su un film di rete: il FFmpeg di mpv riusa la connessione e per farlo si scarica tutto il file fino in
+        // fondo (minuti di attesa). Oltre 64 KB si chiede il punto al server. multiple_requests serve: senza, FFmpeg
+        // riusa una connessione gia' chiusa e il film finisce di colpo.
+        Opt("stream-lavf-o", Environment.GetEnvironmentVariable("CINECORE_MPV_LAVFO") ?? "multiple_requests=1,short_seek_size=65536");
+        // Rete piu' lenta del film: si riparte con 3 secondi pronti (con 1 si rifermava subito).
+        Opt("cache-pause-wait", "3");
         // Impostazioni › MPV (come Windows, MpvPlaybackSettings): vo, hwdec, scaler, HDR, deband, audio, sottotitoli.
         // Predefiniti: vo=gpu-next, hwdec=videotoolbox, target-colorspace-hint=yes (HDR in EDR), cache 400 MiB/30 s.
         foreach (var (name, value) in ComponentSettings.MpvOptions()) Opt(name, value);
@@ -482,6 +495,8 @@ internal sealed class MpvEngine : IDisposable
         string audioUid = outputUid ?? MacAudioDevices.ConfiguredOutputUid;
 #if CINECORE_WINDOWS
         Opt("ao", "wasapi");
+        Opt("audio-stream-silence", "yes");
+        if (InitialMargin > 0) Opt("video-margin-ratio-top", InitialMargin.ToString("0.#####", CultureInfo.InvariantCulture));
         if (audioUid.Length > 0) Opt("audio-device", "wasapi/" + audioUid);
 #else
         if (audioUid.Length > 0) Opt("audio-device", "coreaudio/" + audioUid);
@@ -489,7 +504,7 @@ internal sealed class MpvEngine : IDisposable
         // Niente slang (come Windows): con slang=it mpv accendeva i sottotitoli italiani completi a ogni film anche con
         // l'audio italiano. E subs-fallback=no: altrimenti mpv accende comunque la traccia marcata "default" (spesso i
         // sottotitoli completi). All'avvio restano solo i forzati nella lingua dell'audio (subs-fallback-forced).
-        Opt("alang", "it,ita,en,eng");
+        if (AudioTrackPreference.MpvAlang() is { Length: > 0 } alang) Opt("alang", alang);
         Opt("subs-fallback", "no");
         Opt("terminal", "no");
         // Shader della GPU compilati una volta sola (la prima apertura spendeva ~2,5 s a crearli).
@@ -530,6 +545,17 @@ internal sealed class MpvEngine : IDisposable
             Opt("demuxer-lavf-probesize", "65536");
             Opt("network-timeout", "0");
         }
+        // Blu-ray con i menu (MacBlurayNav): la stessa diretta, in MPEG-TS. Il flusso dei pulsanti (IG) e' gia' tolto
+        // dal navigatore, cosi' l'analisi finisce appena ha video e audio.
+        else if (file.Contains("/bdnav/", StringComparison.Ordinal))
+        {
+            Opt("cache", "no");
+            Opt("demuxer-readahead-secs", "1");
+            Opt("demuxer-lavf-format", "mpegts");
+            Opt("demuxer-lavf-probesize", "1000000");
+            Opt("demuxer-lavf-analyzeduration", "1");
+            Opt("network-timeout", "0");
+        }
         int init = mpv_initialize(_ctx);
         MacAppIcon.RestoreSoon(); // libmpv mette la sua icona all'app
         if (init < 0) throw new InvalidOperationException("mpv: " + Marshal.PtrToStringUTF8(mpv_error_string(init)));
@@ -541,7 +567,7 @@ internal sealed class MpvEngine : IDisposable
         });
         _events = new Thread(EventLoop) { IsBackground = true, Name = "mpv events" };
         _events.Start();
-        bool stream = (file.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || file.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) && !file.Contains("/dvdnav/", StringComparison.Ordinal);
+        bool stream = (file.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || file.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) && !file.Contains("/dvdnav/", StringComparison.Ordinal) && !file.Contains("/bdnav/", StringComparison.Ordinal);
         _line("info mpv: apro il file");
         // Blu-ray (MacDisc.MpvUrl): libbluray dal disco o dalla cartella, titolo principale.
         if (file.StartsWith("cinecore-bd:", StringComparison.Ordinal))
@@ -550,8 +576,14 @@ internal sealed class MpvEngine : IDisposable
             SetProperty("bluray-device", parts[0]);
             file = "bd://" + (parts.Length > 1 ? parts[1] : ""); // bd://mpls/N per un titolo scelto
         }
+        // YouTube risponde 403 a chi chiede un file grande tutto insieme: si chiede a pezzi da 10 MB.
+        if (file.Contains(".googlevideo.com/", StringComparison.OrdinalIgnoreCase))
+        {
+            SetProperty("curl-max-request-size", "10000000");
+            SetProperty("stream-lavf-o", "request_size=10000000");
+        }
         Command("loadfile", stream ? CinecorePlayer2025.Utilities.JellyfinClient.PlaybackUrl(file) : file);
-        _poll = new Timer(_ => Poll(), null, 250, 250);
+        _poll = new Timer(_ => QueuePoll(), null, 250, 250);
     }
 
     private void Command(params string[] args) => CommandResult(args);
@@ -571,6 +603,8 @@ internal sealed class MpvEngine : IDisposable
     /// <summary>I codec ammessi in passthrough per l’uscita aperta.</summary>
     public string SpdifCodecs { get; private set; } = "";
     public string? OutputFormat { get; private set; }
+    internal volatile bool ShowStatistics;
+    internal volatile string? Statistics;
 
     private void SetProperty(string name, string value) { if (_ctx != IntPtr.Zero) mpv_set_property_string(_ctx, U(name), U(value)); }
 
@@ -585,51 +619,152 @@ internal sealed class MpvEngine : IDisposable
         try { return Marshal.PtrToStringUTF8(p); } finally { mpv_free(p); }
     }
 
-    private int _pollCount;
-    private bool _hwRetried;
+    private long _frameSince;
+    private int _audioRescue;
+
+    /// <summary>
+    /// Il primo fotogramma c'e' ma il film non parte: mpv aspetta un'uscita audio che non si avvia (bitstream rifiutato
+    /// dall'uscita digitale, dispositivo scollegato) e aspetterebbe per sempre. Prima si ripiega sul PCM, poi si parte
+    /// senza audio. La rete lenta non c'entra: li' il primo fotogramma non e' ancora arrivato.
+    /// </summary>
+    private void WatchAudioStart()
+    {
+        try
+        {
+            if (_audioRescue >= 2 || Long("video-params/w") <= 0 || (Text("aid") ?? "no") == "no") return;
+            long now = Environment.TickCount64;
+            if (_frameSince == 0) { _frameSince = now; return; }
+            if (now - _frameSince < 1500 || _work.IsAddingCompleted) return;
+            _frameSince = now;
+            bool toPcm = _audioRescue++ == 0 && !string.IsNullOrEmpty(Text("audio-spdif"));
+            if (!toPcm) _audioRescue = 2;
+            string output = (Text("current-ao") ?? "nessuna") + " " + (Text("audio-out-params/format") ?? "");
+            _work.Add(() =>
+            {
+                if (_readySent || _stopping) return;
+                _line("info mpv: audio fermo (" + output.Trim() + "), " + (toPcm ? "passo al PCM" : "parto senza audio"));
+                if (toPcm) { SetProperty("audio-spdif", ""); SetProperty("audio-exclusive", "no"); CommandResult("ao-reload"); }
+                else SetProperty("aid", "no");
+            });
+        }
+        catch { }
+    }
+
+    private int _pollCount, _seekPolls, _stillPolls;
+    private double _stillAt = -1;
+    private bool _audioFailed;
+
+    /// <summary>L'uscita audio non si e' aperta: mpv ha tolto lui la traccia (il film ne ha, nessuno l'ha spenta).</summary>
+    private bool AudioFailed()
+    {
+        if (_audioFailed) return string.IsNullOrEmpty(Text("current-ao"));
+        if (VideoHostClient.Silent || (Text("aid") ?? "no") != "no" || !string.IsNullOrEmpty(Text("current-ao"))) return false;
+        for (long i = 0, n = Long("track-list/count"); i < n; i++)
+            if (Text($"track-list/{i}/type") == "audio") return _audioFailed = true;
+        return false;
+    }
+
+    /// <summary>
+    /// All'apertura l'app conferma la traccia audio. Con l'uscita guasta era un secondo tentativo inutile che faceva
+    /// rileggere il film da capo e lo lasciava fermo sul primo fotogramma. Piu' avanti la scelta dell'utente si rispetta.
+    /// </summary>
+    private bool AudioJustFailed()
+    {
+        if (_pollCount > 12 || !AudioFailed()) return false;
+        _line("info mpv: uscita audio non disponibile, il film va senza audio");
+        return true;
+    }
+
+    /// <summary>In riproduzione ma fermo da due secondi, senza rete ne' salti in corso: con l'uscita audio guasta mpv resta
+    /// ad aspettarla. Si toglie l'audio e si riparte dallo stesso punto.</summary>
+    private void WatchStill(double position, double duration, bool idle)
+    {
+        if (idle || position != _stillAt || duration > 0 && duration - position < 2) { _stillAt = position; _stillPolls = 0; return; }
+        if (++_stillPolls != 8 || !string.IsNullOrEmpty(Text("current-ao")) || Flag("eof-reached")) return;
+        _line("info mpv: fermo senza uscita audio, riparto senza audio");
+        _audioFailed = true;
+        SetProperty("aid", "no");
+        Command("seek", position.ToString("0.###", CultureInfo.InvariantCulture), "absolute+exact");
+    }
+    private bool _waiting;
+    private long _reportHwAt;
+    private int _pollPending;
+
+    // Una sola lettura pendente, sul thread dei comandi insieme alla distruzione del contesto.
+    private void QueuePoll()
+    {
+        if (_stopping || Interlocked.Exchange(ref _pollPending, 1) != 0) return;
+        try
+        {
+            _work.Add(() =>
+            {
+                try { Poll(); }
+                finally { Volatile.Write(ref _pollPending, 0); }
+            });
+        }
+        catch (InvalidOperationException) { } // coda chiusa durante Stop
+    }
 
     private void Poll()
     {
-        if (_stopping || !_readySent) return;
+        if (_stopping) return;
+        if (!_readySent) { WatchAudioStart(); return; }
         try
         {
             OutputFormat = Text("audio-out-params/format");
             double pos = Double("time-pos"), dur = Double("duration");
             bool paused = Flag("pause");
             _line(string.Create(CultureInfo.InvariantCulture, $"pos {pos:0.000} {dur:0.000} {(paused ? "paused" : "playing")}"));
+            // Rete piu' lenta del film: mpv si ferma da solo ad aspettare, qui lo si dice all'app.
+            // Anche un salto che aspetta i dati dal server (piu' di mezzo secondo) e' un'attesa di rete.
+            _seekPolls = Flag("seeking") && Flag("demuxer-via-network") ? _seekPolls + 1 : 0;
+            bool waiting = !paused && (Flag("paused-for-cache") || _seekPolls > 2);
+            WatchStill(pos, dur, paused || waiting || _seekPolls > 0);
+            if (waiting != _waiting) { _waiting = waiting; _line(waiting ? "buffering 1" : "buffering 0"); }
             if (++_pollCount % 4 == 0)
             {
-                string stats = "stats persi=" + Long("frame-drop-count").ToString(CultureInfo.InvariantCulture);
+                if (Flag("demuxer-via-network"))
+                    _line(string.Create(CultureInfo.InvariantCulture, $"net {Double("demuxer-cache-duration"):0.0} {Long("cache-speed") * 8 / 1000}"));
+                long dropped = Long("frame-drop-count");
+                string stats = "stats persi=" + dropped.ToString(CultureInfo.InvariantCulture);
+                // Le statistiche native di mpv ricompongono l'OSD video ogni secondo.
+                // Questo riepilogo usa il timer già attivo e viene disegnato da Avalonia.
+                if (ShowStatistics)
+                {
+                    Statistics = $"mpv    {Long("width")} × {Long("height")}    {Text("video-codec-name")}    {Text("hwdec-current")}\n" +
+                        $"{Double("container-fps"):0.###} fps    {Double("display-fps"):0.###} Hz    A/V {Double("avsync") * 1000:+0;-0;0} ms\n" +
+                        $"{L10n.T("Frame persi")}  {dropped}    Decoder  {Long("decoder-frame-drop-count")}    {L10n.T("In ritardo")}  {Long("vo-delayed-frame-count")}\n" +
+                        $"{Text("audio-codec-name")}    {OutputFormat}    {Text("current-ao")}    {Long("audio-out-params/samplerate")} Hz";
+                }
                 if (Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null)
                 {
                     stats += string.Create(CultureInfo.InvariantCulture,
                         $" pos={pos:0.000} sorgenteFps={Double("container-fps"):0.###} videoFps={Double("estimated-vf-fps"):0.###} schermoHz={Double("display-fps"):0.###} decoderPersi={Long("decoder-frame-drop-count")} ritardati={Long("vo-delayed-frame-count")} hwdec={Text("hwdec-current") ?? "no"}");
-                    Console.Error.WriteLine("[qa-mpv] " + stats);
+                    Console.Error.WriteLine("[qa-mpv] " + stats + string.Create(CultureInfo.InvariantCulture,
+                        $" audio={OutputFormat} ao={Text("current-ao")} avMs={Double("avsync") * 1000:0.0} audioPts={Double("audio-pts"):0.000}"));
                 }
                 _line(stats);
             }
+            if (_reportHwAt != 0 && Environment.TickCount64 >= _reportHwAt)
+            {
+                _reportHwAt = 0;
+                _line("info mpv: decodifica " + (Text("hwdec-current") ?? "no"));
+                ReportMedia();
+            }
+            if (_pollCount != 6) return;
             // VideoToolbox a volte non parte alla prima apertura (sessione rifiutata) e mpv resta in software, con 5-7
             // volte la CPU: un secondo tentativo, una volta sola, poco dopo l'avvio.
             // [2026-11-22] Su Windows il secondo tentativo usa il decoder scelto in Componenti (prima chiedeva videotoolbox,
             // che li' non esiste); se l'utente ha scelto la CPU ("no") non si ritenta.
+            if (_pollCount == 6) { ReportTracks(); ReportMedia(); }
             string retryHwdec = OperatingSystem.IsWindows() ? ComponentSettings.MpvHwdec() : "videotoolbox";
-            if (_pollCount == 6 && !_hwRetried && retryHwdec != "no" && (Text("hwdec-current") ?? "no") is "no" or ""
+            if (retryHwdec != "no" && (Text("hwdec-current") ?? "no") is "no" or ""
                 && (Text("video-codec") ?? "").ToLowerInvariant() is var codec && (codec.Contains("hevc") || codec.Contains("h.264") || codec.Contains("av1") || codec.Contains("vp9") || codec.Contains("prores")))
             {
-                _hwRetried = true;
-                if (!_work.IsAddingCompleted)
-                    try
-                    {
-                        _work.Add(() =>
-                        {
-                            SetProperty("hwdec", "no");
-                            SetProperty("hwdec", retryHwdec);
-                            Thread.Sleep(800);
-                            _line("info mpv: decodifica " + (Text("hwdec-current") ?? "no"));
-                            ReportMedia();
-                        });
-                    }
-                    catch (InvalidOperationException) { }
+                SetProperty("hwdec", "no");
+                SetProperty("hwdec", retryHwdec);
+                // Lascia passare pausa, seek e stop mentre il decoder si assesta.
+                _reportHwAt = Environment.TickCount64 + 800;
             }
         }
         catch { }
@@ -654,13 +789,17 @@ internal sealed class MpvEngine : IDisposable
                     // Audio in un flusso a parte (YouTube): come SetExternalAudioUrl di Windows.
                     if (!string.IsNullOrWhiteSpace(ExternalAudio))
                     {
-                        int added = CommandResult("audio-add", ExternalAudio!, "select", "Audio esterno");
+                        int added = CommandResult("audio-add", ExternalAudio!, "select");
+                        // Un file con piu' tracce: mpv le aggiunge tutte e attiva la prima, qui si passa a quella scelta.
+                        if (added >= 0 && ExternalAudioOrdinal > 0 && ExternalAudioId() is { } aid) SetProperty("aid", aid.ToString(CultureInfo.InvariantCulture));
                         _line($"info mpv: audio separato {(added >= 0 ? "aggiunto" : "non aggiunto: " + Marshal.PtrToStringUTF8(mpv_error_string(added)))}");
                         ReportTracks();
                     }
                     break;
                 case EventPlaybackRestart:
                     if (_holdStart) { _holdStart = false; SetProperty("pause", "no"); }
+                    // Nuovo tratto del disco con i menu (menu -> film): le sue tracce, prima restavano quelle del menu.
+                    if (_navLoaded && _readySent) { _navLoaded = false; ReportTracks(); ReportMedia(); }
                     if (!_readySent)
                     {
                         _readySent = true;
@@ -681,6 +820,19 @@ internal sealed class MpvEngine : IDisposable
     // Indici come quelli di LAV, unici fra i gruppi: 1xx audio, 2xx sottotitoli (e 299 = "Nessun sottotitolo").
     private const int AudioBase = 100, SubBase = 200, SubOff = 299;
 
+    /// <summary>L'id di mpv della traccia scelta nel file esterno (la prima se l'ordinale non esiste piu').</summary>
+    private int? ExternalAudioId()
+    {
+        if (Text("track-list") is not { } json) return null;
+        using var doc = JsonDocument.Parse(json);
+        var ids = doc.RootElement.EnumerateArray()
+            .Where(t => t.TryGetProperty("type", out var ty) && ty.GetString() == "audio" && t.TryGetProperty("external", out var ex) && ex.GetBoolean())
+            .Select(t => t.GetProperty("id").GetInt32()).ToList();
+        return ids.Count == 0 ? null : ids[ExternalAudioOrdinal < ids.Count ? ExternalAudioOrdinal : 0];
+    }
+
+    private volatile bool _navLoaded;
+
     private void ReportTracks()
     {
         try
@@ -689,6 +841,7 @@ internal sealed class MpvEngine : IDisposable
             if (json == null) { _line("tracks"); return; }
             var parts = new List<string>();
             bool anySub = false, subOn = false;
+            int? externalId = string.IsNullOrWhiteSpace(ExternalAudio) ? null : ExternalAudioId();
             foreach (var t in JsonDocument.Parse(json).RootElement.EnumerateArray())
             {
                 string type = t.TryGetProperty("type", out var ty) ? ty.GetString() ?? "" : "";
@@ -700,6 +853,12 @@ internal sealed class MpvEngine : IDisposable
                 string name = string.Join(" ", new[] { title, lang.Length > 0 ? $"[{lang}]" : "" }.Where(s => s.Length > 0));
                 if (type == "audio")
                 {
+                    // Del file esterno si mostra solo la traccia scelta, con lo stesso nome negli altri motori.
+                    if (externalId != null && t.TryGetProperty("external", out var outside) && outside.GetBoolean())
+                    {
+                        if (id != externalId) continue;
+                        name = "Audio esterno" + (lang.Length > 0 ? $" [{lang}]" : "");
+                    }
                     int ch = t.TryGetProperty("demux-channel-count", out var c) && c.ValueKind == JsonValueKind.Number ? c.GetInt32() : 0;
                     string detail = codec.ToUpperInvariant() + (ch > 0 ? $" {(ch == 6 ? "5.1" : ch == 8 ? "7.1" : ch == 2 ? "2.0" : ch + "ch")}" : "");
                     parts.Add(Entry(AudioBase + id, 1, selected, $"A: {(name.Length > 0 ? name : "Traccia " + id)} ({detail.Trim()})"));
@@ -733,12 +892,15 @@ internal sealed class MpvEngine : IDisposable
                 "vout=mpv (libplacebo)",
                 "rver=" + (Text("mpv-version") ?? "mpv"),
             };
+            parts.Add("ao=" + (_pollCount >= 6 && AudioFailed() ? "none" : "ok"));
             long w = Long("dwidth"), h = Long("dheight");
             if (w > 0 && h > 0) parts.Add($"voutsize={w}x{h}");
-            long ch = Long("audio-params/channel-count"), rate = Long("audio-params/samplerate");
+            // Quello che esce davvero (audio-out-params); all'avvio non c'e' ancora e la riga si rimanda poco dopo.
+            string source = Long("audio-out-params/samplerate") > 0 ? "audio-out-params" : "audio-params";
+            long ch = Long(source + "/channel-count"), rate = Long(source + "/samplerate");
             if (ch > 0) parts.Add("aout=" + ch);
             if (rate > 0) parts.Add("arate=" + rate);
-            string fmt = Text("audio-params/format") ?? "";
+            string fmt = Text(source + "/format") ?? "";
             if (fmt.Length > 0) { parts.Add("afloat=" + (fmt.StartsWith("float", StringComparison.Ordinal) ? "1" : "0")); parts.Add("abits=" + (fmt.Contains("32") || fmt.StartsWith("float") ? "32" : fmt.Contains("24") ? "24" : "16")); }
             _line("media " + string.Join(";", parts));
         }
@@ -771,14 +933,22 @@ internal sealed class MpvEngine : IDisposable
                     break;
 #endif
                 // DVD con i menu (MacDvdNav): nuova generazione del flusso, al posto di quella che c'era.
-                case "load": Command("loadfile", arg, "replace"); break;
+                case "load": _navLoaded = true; Command("loadfile", arg, "replace"); break;
                 case "sub-palette": SetProperty("sub-lavc-o", "palette=" + arg); break;
                 case "pause": _holdStart = false; SetProperty("pause", "yes"); break;
                 case "seek": Command("seek", arg, "absolute+exact"); break;
+                // Guarda insieme: piccoli recuperi di sincronia (0,95-1,05), con l'audio corretto in altezza da mpv.
+                case "speed": SetProperty("speed", arg); break;
                 case "volume": SetProperty("volume", arg); break;
                 case "audio-offset":
                     if (double.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out double ms))
+                    {
                         SetProperty("audio-delay", (ms / 1000).ToString("0.###", CultureInfo.InvariantCulture));
+                        // Un cambio grande lascia in coda l'audio del punto vecchio: il film si fermava o saltava avanti.
+                        // Rileggere dallo stesso punto riallinea subito le due code.
+                        if (Math.Abs(ms - _audioDelayMs) > 500) Command("seek", "0", "relative+exact");
+                        _audioDelayMs = ms;
+                    }
                     break;
                 case "subtitle":
                     string path = arg.StartsWith("Z:", StringComparison.OrdinalIgnoreCase) ? arg[2..].Replace('\\', '/') : arg;
@@ -792,7 +962,7 @@ internal sealed class MpvEngine : IDisposable
                     {
                         if (index == SubOff) SetProperty("sid", "no");
                         else if (index >= SubBase) SetProperty("sid", (index - SubBase).ToString(CultureInfo.InvariantCulture));
-                        else if (index >= AudioBase) SetProperty("aid", (index - AudioBase).ToString(CultureInfo.InvariantCulture));
+                        else if (index >= AudioBase && !AudioJustFailed()) SetProperty("aid", (index - AudioBase).ToString(CultureInfo.InvariantCulture));
                     }
                     ReportTracks();
                     break;

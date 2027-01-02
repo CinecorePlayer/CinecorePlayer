@@ -59,6 +59,18 @@ internal sealed partial class LibraryView
         return LibraryStore.Items("Movies").Concat(LibraryStore.Items("TV Series")).Concat(LibraryStore.Items("Music")).ToList();
     }
 
+    /// <summary>I titoli da riprendere per il telefono, dalla libreria del PC o da quella in rete.</summary>
+    internal List<(LibraryItem Item, double Position, double Duration, DateTime SavedAt)> RemoteResume(bool network)
+    {
+        RefreshResume();
+        // La Home mostra solo la fonte scelta sul PC; il telefono puo' guardare l'altra, quindi si parte dai titoli che vede.
+        return RemoteItems(network).Concat(network ? Enumerable.Empty<LibraryItem>() : LibraryStore.Items("Videos"))
+            .Where(i => i.Category != "Music").DistinctBy(i => i.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(i => (Item: i, At: ResumeOf(i))).Where(x => x.At is { Position: > 0 })
+            .Select(x => (x.Item, x.At!.Value.Position, x.At.Value.Duration, x.At.Value.SavedAt))
+            .OrderByDescending(x => x.SavedAt).Take(20).ToList();
+    }
+
     /// <summary>Un brano scelto dal telefono: suona con il suo album in coda.</summary>
     public void PlayMusicFromRemote(LibraryItem track)
     {

@@ -31,6 +31,10 @@ public sealed class VideoHostClient : IDisposable
     public event Action<string>? Media;
     /// <summary>Fotogrammi persi dal renderer (dalle statistiche di ogni secondo).</summary>
     public event Action<int>? Dropped;
+    /// <summary>Scorta di rete finita (true) e rifatta (false).</summary>
+    public event Action<bool>? Buffering;
+    /// <summary>Flussi di rete: secondi gia' scaricati e velocita' in kbps (0 se il motore non la dice).</summary>
+    public event Action<double, int>? Network;
     public event Action? Exited;
     public event Action? Ended;
     /// <summary>Ogni riga del VideoHost (tranne le posizioni): fasi della schermata di caricamento.</summary>
@@ -40,6 +44,12 @@ public sealed class VideoHostClient : IDisposable
     public bool IsRunning => _mpv != null ? _mpv.IsRunning : _proc is { HasExited: false };
     // Renderer "mpv": libmpv nel processo al posto del VideoHost sotto Wine, stesso protocollo a righe.
     private MpvEngine? _mpv;
+    internal IntPtr PipSurface => _mpv?.PipSurface ?? IntPtr.Zero;
+    internal string? MpvStatistics => _mpv?.Statistics;
+    internal void ShowMpvStatistics(bool visible)
+    {
+        if (_mpv is { } engine) engine.ShowStatistics = visible;
+    }
     /// <summary>Film senza audio (analisi HDR/SDR aperta): vale dal prossimo avvio del motore.</summary>
     public static bool Silent;
     // Bitstream con madVR/MPC-VR: l'audio lo suona una libmpv senza video che segue l'orologio del VideoHost.
@@ -268,13 +278,27 @@ public sealed class VideoHostClient : IDisposable
 
     /// <summary>Audio separato del prossimo avvio (YouTube e simili): video e audio arrivano da due indirizzi.</summary>
     public string? ExternalAudio { get; set; }
+    /// <summary>Quale traccia audio di quel file (ordinale fra le sue tracce audio).</summary>
+    public int ExternalAudioOrdinal { get; set; }
 
+#if CINECORE_WINDOWS
+    internal int InitialInset { get; set; }
+#endif
     public async Task StartAsync(string file, string renderer, int x, int y, int w, int h, double startSeconds = 0)
     {
         if (ShuttingDown) return;
         long session = ++SessionId;
         // Dischi (cartella, ISO montata, disco inserito): ogni motore riceve l'indirizzo che sa aprire (MacDisc).
         MacDisc.Source? disc = MacDisc.TryResolve(file, out var resolved) ? resolved : null;
+#if CINECORE_WINDOWS
+        // Blu-ray protetto: si sceglie chi lo apre (MakeMKV, poi KEYDB.cfg). Senza nessuno libbluray non va nemmeno chiamata.
+        if (disc != null && MacDisc.IsProtectedBluray(disc))
+        {
+            var protection = await Task.Run(() => MacDisc.PrepareProtection(disc.Root));
+            if (session != SessionId) return;
+            if (protection == MacDisc.Protection.None) throw new InvalidOperationException("disco protetto");
+        }
+#endif
         // libdvdnav apre il disco (IFO, eventuali chiavi): mai sul thread dell'interfaccia.
         await Task.Run(() => AttachDvdNav(disc));
         if (session != SessionId) return;
@@ -311,8 +335,11 @@ public sealed class VideoHostClient : IDisposable
             MpvEngine? engine = null;
             engine = new MpvEngine(line => { if (session == SessionId && ReferenceEquals(_mpv, engine)) Dispatch(line); },
                 () => { if (session == SessionId && ReferenceEquals(_mpv, engine)) Exited?.Invoke(); });
-            _mpv = engine;
-            engine.ExternalAudio = ExternalAudio;
+            _mpv = engine; _liveSilent = false;
+#if CINECORE_WINDOWS
+            engine.InitialMargin = InitialInset / (double)Math.Max(1, h);
+#endif
+            engine.ExternalAudio = ExternalAudio; engine.ExternalAudioOrdinal = ExternalAudioOrdinal;
             engine.Start(file, startSeconds, outputUid);
             return;
         }
@@ -327,27 +354,45 @@ public sealed class VideoHostClient : IDisposable
         string host = HostPath;
         var psi = WineStartInfo();
         psi.RedirectStandardInput = true;
+#if CINECORE_WINDOWS
+        psi.Environment["CINECORE_PARENT_PID"] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+#endif
         psi.ArgumentList.Add(host);
         // Flussi di rete (Jellyfin, Emby): l'indirizzo con il token, solo in memoria; i file locali come percorso di Wine.
         bool stream = file.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || file.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
         string playbackSource = stream ? CinecorePlayer2025.Utilities.JellyfinClient.PlaybackUrl(file) : file;
         bool watchLocalMadVr = renderer == "madvr" && !stream && Arm64Bundle != null;
 #if CINECORE_WINDOWS
+        // File locali con madVR o MPC-VR: se il processo video smette di rispondere lo si riavvia (dischi e rete possono
+        // fermarsi a lungo per conto loro).
+        bool watchHost = renderer is "madvr" or "mpcvr" && !stream && disc == null;
+#else
+        const bool watchHost = false;
+#endif
+#if CINECORE_WINDOWS
         if (winDvd)
         {
             psi.ArgumentList.Add("--dvd"); psi.ArgumentList.Add(disc!.Root);
+            // Titolo scelto dal menu, "Dritto al film" nelle Impostazioni o ripresa dal punto: si va dritti sul titolo.
+            int dvdTitle = MacDisc.ChosenTitle(disc) is { } chosenDvd && int.TryParse(chosenDvd, out int picked) ? picked
+                : !MacDvdNav.Enabled || startSeconds > 0 ? MacDisc.DvdMainTitle(disc) : 0;
+            if (dvdTitle > 0) { psi.ArgumentList.Add("--dvd-title"); psi.ArgumentList.Add(dvdTitle.ToString(CultureInfo.InvariantCulture)); }
             WinDvd = new WinDvd(Send);
         }
         else
 #endif
-        { psi.ArgumentList.Add("--file"); psi.ArgumentList.Add(disc != null ? (featureSet > 0 ? MacDisc.VideoHostPathForTitleSet(disc, featureSet) : MacDisc.VideoHostPath(disc)) : stream ? playbackSource : ToWinePath(file)); }
+        { psi.ArgumentList.Add("--file"); psi.ArgumentList.Add(disc != null ? (featureSet > 0 ? (disc.Kind == DiscKind.Bluray ? MacDisc.VideoHostPathForPlaylist(disc, featureSet) : MacDisc.VideoHostPathForTitleSet(disc, featureSet)) : MacDisc.VideoHostPath(disc)) : stream ? playbackSource : ToWinePath(file)); }
         psi.ArgumentList.Add("--renderer"); psi.ArgumentList.Add(renderer);
         psi.ArgumentList.Add("--start"); psi.ArgumentList.Add(startSeconds.ToString("0.###", CultureInfo.InvariantCulture));
         psi.ArgumentList.Add("--rect"); psi.ArgumentList.Add($"{x},{y},{w},{h}");
+#if CINECORE_WINDOWS
+        psi.ArgumentList.Add("--inset"); psi.ArgumentList.Add(InitialInset.ToString(CultureInfo.InvariantCulture));
+#endif
         if (!string.IsNullOrWhiteSpace(ExternalAudio))
         {
             bool web = ExternalAudio!.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || ExternalAudio.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
             psi.ArgumentList.Add("--audio-url"); psi.ArgumentList.Add(web ? ExternalAudio : ToWinePath(ExternalAudio));
+            if (ExternalAudioOrdinal > 0) { psi.ArgumentList.Add("--audio-track"); psi.ArgumentList.Add(ExternalAudioOrdinal.ToString(CultureInfo.InvariantCulture)); }
         }
         // Scelte dei componenti (Impostazioni › Componenti, Sottotitoli): il VideoHost le scrive nel registro di Wine.
         foreach (var arg in ComponentSettings.HostArguments()) psi.ArgumentList.Add(arg);
@@ -356,7 +401,7 @@ public sealed class VideoHostClient : IDisposable
         bool nativeAudio = !qaNoAudio && MpvAudioSidecar.WantedFor(stream) && disc == null && string.IsNullOrWhiteSpace(ExternalAudio);
         _liveAudioSource = disc == null && string.IsNullOrWhiteSpace(ExternalAudio) && MpvEngine.Available ? playbackSource : null;
         _hostMuted = false; _lastPos = startSeconds; _lastPlaying = false; _lastOffsetMs = 0; _lastAutoDelayMs = 0;
-        _hostBitstream = false;
+        _hostBitstream = false; _liveSilent = false;
 #if CINECORE_WINDOWS
         if (!qaNoAudio) psi.ArgumentList.Add(MacSettings.Bitstream ? "--bitstream" : "--pcm");
         // Bitstream automatico con MPC Audio Renderer (uscita predefinita): i codec che l'uscita accetta, come per mpv.
@@ -364,6 +409,15 @@ public sealed class VideoHostClient : IDisposable
             && MpvAudioSidecar.MpcAudioRendererInstalled
             && MacAudioDevices.Passthrough("").Codecs is { Length: > 0 } codecs)
         { psi.ArgumentList.Add("--bitstream-codecs"); psi.ArgumentList.Add(codecs); }
+#endif
+#if CINECORE_WINDOWS
+        // La traccia audio giusta gia' alla costruzione del grafo: cambiarla a film appena partito costava un secondo di
+        // fermo e poteva incastrare il processo video.
+        if (!qaNoAudio && !nativeAudio && disc == null && string.IsNullOrWhiteSpace(ExternalAudio))
+        {
+            if (FilmTrackStore.NameFor(TrackKey ?? file) is { Length: > 0 } remembered) { psi.ArgumentList.Add("--audio-name"); psi.ArgumentList.Add(remembered); }
+            else if (AudioTrackPreference.Order() is { Count: > 0 } order) { psi.ArgumentList.Add("--audio-langs"); psi.ArgumentList.Add(string.Join(';', order.Select(c => string.Join(',', c)))); }
+        }
 #endif
         if (nativeAudio || qaNoAudio) psi.ArgumentList.Add("--no-audio");
         else if (MacAudioDevices.ConfiguredOutputUid.Length > 0 && MacSettings.AudioDeviceName is { Length: > 0 } audioName)
@@ -478,7 +532,8 @@ public sealed class VideoHostClient : IDisposable
             Exited?.Invoke();
         };
         proc.EnableRaisingEvents = true;
-        Task.Run(() => ReadLoop(proc, watchLocalMadVr));
+        _hostReport = 0;
+        Task.Run(() => ReadLoop(proc, watchLocalMadVr, watchHost));
         if (standby == null) DrainStandardError(proc);
     }
 
@@ -530,6 +585,10 @@ public sealed class VideoHostClient : IDisposable
     private static string HostPath => Environment.GetEnvironmentVariable("CINECORE_VIDEOHOST") ?? (Arm64Bundle != null ? MacEngine.VideoHostExe : Path.Combine(RepoRoot, "dist", "mac-native", "videohost-current", "VideoHost.exe"));
 #endif
 
+#if CINECORE_WINDOWS
+    internal static string HostExecutable => HostPath;
+#endif
+
     /// <summary>L'ambiente che conta per il VideoHost (il file dei vsync e il canale VideoToolbox cambiano a ogni avvio).</summary>
     private static Dictionary<string, string?> EnvKey(ProcessStartInfo psi)
     {
@@ -553,6 +612,9 @@ public sealed class VideoHostClient : IDisposable
     {
         var psi = WineStartInfo();
         psi.RedirectStandardInput = true;
+#if CINECORE_WINDOWS
+        psi.Environment["CINECORE_PARENT_PID"] = Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+#endif
         psi.ArgumentList.Add(HostPath);
         if (renderer == "madvr" && Arm64Bundle != null && MacPower.LowPowerMode && Environment.GetEnvironmentVariable("CINECORE_PIPELINE") == null)
             psi.Environment["CINECORE_PIPELINE"] = "1";
@@ -621,9 +683,28 @@ public sealed class VideoHostClient : IDisposable
         current?.Discard();
     }
 
-    private void ReadLoop(Process proc, bool watchLocalMadVr)
+    /// <summary>Chiave del film in FilmTrackStore (per i film di rete non e' l'indirizzo).</summary>
+    public string? TrackKey { get; set; }
+
+    /// <summary>Ultimo segno di vita del processo video (arriva anche in pausa); 0 prima del primo fotogramma.</summary>
+    private long _hostReport;
+
+    private void ReadLoop(Process proc, bool watchLocalMadVr, bool watchHost)
     {
         long lastReport = 0;
+        // [2027-01-02] "Animal House" fermo sul primo fotogramma: il processo video s'era incastrato cambiando traccia audio
+        // e nessuno se ne accorgeva. 5 s all'inizio del film, 12 s dopo (un disco addormentato puo' metterci tanto).
+        long hostSince = 0, hostTick = Environment.TickCount64;
+        using Timer? hostWatch = watchHost ? new Timer(_ =>
+        {
+            long now = Environment.TickCount64, gap = now - Interlocked.Exchange(ref hostTick, now), report = Volatile.Read(ref _hostReport);
+            if (!ReferenceEquals(_proc, proc) || ReferenceEquals(_closing, proc) || report <= 0) return;
+            if (gap > 4000) { Volatile.Write(ref _hostReport, now); return; } // PC tornato dalla sospensione
+            if (now - report < (now - Volatile.Read(ref hostSince) < 30000 ? 5000 : 12000)) return;
+            Volatile.Write(ref _hostReport, 0);
+            Console.Error.WriteLine($"[video] il processo video non risponde da {now - report} ms: riavvio");
+            try { if (!proc.HasExited) proc.Kill(true); } catch { }
+        }, null, 1000, 1000) : null;
         // Il timer WinForms invia la posizione anche in pausa. Se si ferma dopo il primo fotogramma,
         // il VideoHost può restare bloccato durante il fullscreen senza mai generare un evento di uscita.
         using Timer? watchdog = watchLocalMadVr ? new Timer(_ =>
@@ -653,6 +734,11 @@ public sealed class VideoHostClient : IDisposable
             while ((line = proc.StandardOutput.ReadLine()) != null)
             {
                 bool positionReport = line.StartsWith("pos ", StringComparison.Ordinal);
+                if (ReferenceEquals(_proc, proc))
+                {
+                    if (line == "frame" && hostSince == 0) { Volatile.Write(ref hostSince, Environment.TickCount64); Volatile.Write(ref _hostReport, Environment.TickCount64); }
+                    else if (Volatile.Read(ref _hostReport) > 0) Volatile.Write(ref _hostReport, Environment.TickCount64);
+                }
                 if (watchLocalMadVr)
                 {
                     long report = Volatile.Read(ref lastReport);
@@ -695,7 +781,7 @@ public sealed class VideoHostClient : IDisposable
     /// <summary>Una riga del protocollo (dal VideoHost o da mpv) diventa l'evento corrispondente.</summary>
     // ----- DVD con i menu (MacDvdNav): il navigatore produce il flusso, il motore lo ricarica a ogni salto -----
     /// <summary>Navigatore del DVD in riproduzione (null per file, Blu-ray, DVD con un titolo scelto o menu spenti).</summary>
-    internal MacDvdNav? DvdNav { get; private set; }
+    internal IDiscNav? DvdNav { get; private set; }
     private int _navGen;
     private double _navEnginePos;
     /// <summary>Posizione del motore nel flusso del navigatore (per sincronizzare i pulsanti disegnati dall'app).</summary>
@@ -704,12 +790,15 @@ public sealed class VideoHostClient : IDisposable
 
     private void AttachDvdNav(MacDisc.Source? disc)
     {
-        MacDvdNav? nav = null;
+        IDiscNav? nav = null;
         if (disc is { Kind: DiscKind.Dvd } && MacDisc.ChosenTitle(disc) == null && MacDvdNav.Enabled && MacDvdNav.Available)
         {
             var vobs = MacDisc.MainTitleVobs(disc);
             nav = MacDvdNav.For(disc.Root, vobs.Count > 0 && MacDisc.IsScrambled(vobs[0]));
         }
+        // Blu-ray con i menu HDMV (MacBlurayNav); senza menu, con menu BD-J o con un titolo scelto: dritto sul film.
+        else if (disc is { Kind: DiscKind.Bluray } && MacDisc.ChosenTitle(disc) == null && MacBlurayNav.Enabled && MacBlurayNav.Available)
+            nav = MacBlurayNav.For(disc.Root);
         if (ReferenceEquals(nav, DvdNav)) return;
         if (DvdNav != null) { DvdNav.Restart -= OnNavRestart; DvdNav.Changed -= OnNavChanged; }
         DvdNav = nav;
@@ -717,7 +806,7 @@ public sealed class VideoHostClient : IDisposable
     }
 
     /// <summary>Navigatore che il motore sta leggendo (null se il film del DVD e' passato a madVR / MPC-VR).</summary>
-    internal MacDvdNav? ActiveDvdNav => DvdStreaming ? DvdNav : null;
+    internal IDiscNav? ActiveDvdNav => DvdStreaming ? DvdNav : null;
     /// <summary>Il motore legge il flusso del navigatore (menu, o tutto il disco con MPV).</summary>
     public bool DvdStreaming { get; private set; }
     /// <summary>MPV mostra i menu al posto di madVR / MPC-VR (DvdRequestedRenderer), che riprendono col film.</summary>
@@ -776,7 +865,10 @@ public sealed class VideoHostClient : IDisposable
                 Position?.Invoke(pos, dur, p[3] == "playing");
             }
         }
-        else if (line.StartsWith("ready ", StringComparison.Ordinal)) Ready?.Invoke(line[6..]);
+        else if (line.StartsWith("ready ", StringComparison.Ordinal))
+        {
+            Ready?.Invoke(line[6..]);
+        }
         else if (line == "frame") FirstFrame?.Invoke();
         else if (line.StartsWith("audiodelay ", StringComparison.Ordinal) && int.TryParse(line.AsSpan(11), out int autoDelay)) { _lastAutoDelayMs = autoDelay; _sidecar?.AutoDelay(autoDelay); }
         else if (line.StartsWith("bitstream ", StringComparison.Ordinal)) _hostBitstream = line.EndsWith('1');
@@ -792,6 +884,12 @@ public sealed class VideoHostClient : IDisposable
             _mpv.Send("load " + nav.Url);
         }
         else if (line == "ended") Ended?.Invoke();
+        else if (line.StartsWith("buffering ", StringComparison.Ordinal)) Buffering?.Invoke(line == "buffering 1");
+        else if (line.StartsWith("net ", StringComparison.Ordinal))
+        {
+            var f = line.Split(' ');
+            if (f.Length == 3 && double.TryParse(f[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) && int.TryParse(f[2], out int kbps)) Network?.Invoke(seconds, kbps);
+        }
         else if (line.StartsWith("media ", StringComparison.Ordinal)) Media?.Invoke(line[6..]);
         else if (line == "tracks" || line.StartsWith("tracks ", StringComparison.Ordinal))
         {
@@ -819,9 +917,14 @@ public sealed class VideoHostClient : IDisposable
     {
         if (command.IndexOfAny(new[] { '\r', '\n' }) >= 0) return;
         if (DvdStreaming && DvdNav is { } dvd && command.StartsWith("seek ", StringComparison.Ordinal)
-            && double.TryParse(command.AsSpan(5), NumberStyles.Float, CultureInfo.InvariantCulture, out double dvdSeek)) { dvd.Seek(dvdSeek); return; }
+            && double.TryParse(command.AsSpan(5), NumberStyles.Float, CultureInfo.InvariantCulture, out double dvdSeek)) { dvd.EngineGeneration = _navGen; dvd.Seek(dvdSeek); return; }
+        if (command.StartsWith("volume ", StringComparison.Ordinal) && int.TryParse(command.AsSpan(7), out int vol))
+        {
+            _lastVolume = vol;
+            // In silenzio (Analisi HDR) il volume si ricorda e si applica all'uscita.
+            if (_liveSilent) return;
+        }
         if (_mpv != null) { _mpv.Send(command); return; }
-        if (command.StartsWith("volume ", StringComparison.Ordinal) && int.TryParse(command.AsSpan(7), out int vol)) _lastVolume = vol;
         else if (command.StartsWith("audio-offset ", StringComparison.Ordinal) && int.TryParse(command.AsSpan(13), NumberStyles.Integer, CultureInfo.InvariantCulture, out int off)) _lastOffsetMs = off;
         if (_sidecar != null) ForwardAudio(command);
         // Audio passato all'mpv nativo a film avviato: il VideoHost resta muto.
@@ -923,10 +1026,43 @@ public sealed class VideoHostClient : IDisposable
         return true;
     }
 
+    // Parte dopo aver applicato volume e ritardo, anche quando si riapre il motore.
+    internal void StartSidecarAudio() => _sidecar?.Play();
     public void Play() => Send("play");
     public void Pause() => Send("pause");
     public void Seek(double seconds) => Send("seek " + seconds.ToString("0.###", CultureInfo.InvariantCulture));
+
+    /// <summary>
+    /// [NOI, 2026-11-26] Velocita' di riproduzione per Guarda insieme (recuperi di pochi centesimi di secondo). Solo con
+    /// mpv e senza bitstream (l'audio passato al ricevitore non si puo' accelerare): falso, e la sincronia usa i salti.
+    /// </summary>
+    public bool SetSpeed(double speed)
+    {
+        if (_mpv == null || BitstreamActive) return false;
+        _mpv.Send("speed " + Math.Clamp(speed, 0.5, 2).ToString("0.###", CultureInfo.InvariantCulture));
+        return true;
+    }
     public void SetVolume(int percent) => Send("volume " + Math.Clamp(percent, 0, 100));
+
+    private bool _liveSilent;
+
+    /// <summary>
+    /// [NOI, 2026-11-24] Silenzio dal vivo (Analisi HDR/SDR): volume a zero senza riaprire il film. Prima ogni apertura
+    /// dell'analisi riavviava il motore video (5-7 s di schermata di caricamento, il film "si pausava all'entrata").
+    /// Falso col bitstream (il volume non conta): li' resta la riapertura senza audio.
+    /// </summary>
+    public bool SilenceLive(bool silent)
+    {
+        if (_mpv == null && _proc is not { HasExited: false }) return false;
+        if (silent && BitstreamActive) return false;
+        if (_liveSilent == silent) return true;
+        _liveSilent = silent;
+        int v = silent ? 0 : _lastVolume;
+        if (_mpv != null) { _mpv.Send("volume " + v); return true; }
+        _sidecar?.Volume(v);
+        if (!_hostMuted) _commands?.Writer.TryWrite("volume " + v);
+        return true;
+    }
     public void SetRect(int x, int y, int w, int h, bool show = false) =>
         Send($"rect {x} {y} {w} {h}" + (show ? " show" : ""));
 
@@ -1022,6 +1158,15 @@ public sealed class VideoHostClient : IDisposable
         _commands?.Writer.TryComplete();
         _commands = null;
         _proc = null;
+#if CINECORE_WINDOWS
+        // Gia' bloccato: non chiuderebbe da solo e il film resterebbe sullo schermo, senza player, per qualche secondo.
+        long silent = Volatile.Read(ref _hostReport) is var heard and > 0 ? Environment.TickCount64 - heard : 0;
+        if (silent > 2500)
+        {
+            Console.Error.WriteLine($"[video] processo video fermo da {silent} ms: chiuso subito");
+            try { proc.Kill(true); } catch { }
+        }
+#endif
         // La chiusura del grafo puo' attendere rete/GPU: mai farlo sul thread dell'HUD.
         Stopped = Task.WhenAll(Stopped, Task.Run(async () =>
         {

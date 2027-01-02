@@ -181,8 +181,8 @@ internal sealed class ScrobbleView : Control
         var column = WizardSheet.Column(page.Size);
         column = new Rect(column.X, Math.Round(page.Height * 0.16), column.Width, column.Height);
         WizardSheet.DrawVeil(ctx, page, e);
-        var close = WizardSheet.Cancel(page.Size);
-        WizardSheet.DrawCancel(ctx, close, Hot(close), _u, "Chiudi");
+        var close = WizardSheet.CloseX(page.Size);
+        WizardSheet.DrawCloseX(ctx, close, Hot(close), _u);
         _hits.Add((close, "close"));
         double y = WizardSheet.DrawHeader(ctx, column, _u, 0, 1, "Ascolti",
             "I brani che ascolti finiscono nel tuo profilo. Partono solo artista, titolo, album e durata; se manca la rete vengono inviati più tardi.", alpha, slide);

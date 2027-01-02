@@ -232,7 +232,7 @@ internal sealed class AutomationsView : Control
         if (size.Width < 200 || size.Height < 200) size = new Size(Math.Max(size.Width, 640), Math.Max(size.Height, 480));
         _u = WizardSheet.Scale(size);
         var column = WizardSheet.Column(size);
-        _close = WizardSheet.Cancel(size);
+        _close = _editing == null ? WizardSheet.CloseX(size) : WizardSheet.Cancel(size);
         _fields.Clear();
         if (_editing == null) { _column = column; return; }
         // La scheda della regola ha molti campi: parte piu' in alto, due colonne.
@@ -279,7 +279,8 @@ internal sealed class AutomationsView : Control
         byte alpha = (byte)Math.Round(255 * e);
         double slide = Math.Round(26 * _u * (1 - e));
         WizardSheet.DrawVeil(ctx, new Rect(Bounds.Size), 1);
-        WizardSheet.DrawCancel(ctx, _close, Hot(_close), _u, _editing == null ? "Chiudi" : "Annulla");
+        if (_editing == null) WizardSheet.DrawCloseX(ctx, _close, Hot(_close), _u);
+        else WizardSheet.DrawCancel(ctx, _close, Hot(_close), _u, "Annulla");
         if (_editing == null) RenderList(ctx, alpha, slide); else RenderEditor(ctx, alpha, slide);
     }
 

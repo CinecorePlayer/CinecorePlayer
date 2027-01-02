@@ -28,7 +28,7 @@ internal static class SubtitleSyncCheck
         string? currentLanguage = binding?.Language;
         if (binding?.AudioPath is string external && currentLanguage == null)
         {
-            using var externalInfo = JsonDocument.Parse(await RunAsync(ffprobe, new[] { "-v", "error", "-select_streams", "a:0", "-show_entries", "stream_tags=language", "-of", "json", external }, ct).ConfigureAwait(false));
+            using var externalInfo = JsonDocument.Parse(await RunAsync(ffprobe, new[] { "-v", "error", "-select_streams", "a:" + (binding.TargetOrdinal ?? 0), "-show_entries", "stream_tags=language", "-of", "json", external }, ct).ConfigureAwait(false));
             currentLanguage = externalInfo.RootElement.GetProperty("streams").EnumerateArray().Select(Language).FirstOrDefault();
         }
         else if (binding?.AudioPath == null) currentLanguage ??= Language(audio.ElementAtOrDefault(binding?.TargetOrdinal ?? 0));
@@ -48,7 +48,7 @@ internal static class SubtitleSyncCheck
             && double.TryParse(seconds.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : 0;
         if (binding.AudioPath != null)
         {
-            using var audioInfo = JsonDocument.Parse(await RunAsync(ffprobe, new[] { "-v", "error", "-select_streams", "a:0", "-show_entries", "stream_tags=language", "-of", "json", binding.AudioPath }, ct).ConfigureAwait(false));
+            using var audioInfo = JsonDocument.Parse(await RunAsync(ffprobe, new[] { "-v", "error", "-select_streams", "a:" + (binding.TargetOrdinal ?? 0), "-show_entries", "stream_tags=language", "-of", "json", binding.AudioPath }, ct).ConfigureAwait(false));
             language = audioInfo.RootElement.GetProperty("streams").EnumerateArray().Select(Language).FirstOrDefault(x => x != null) ?? binding.Language ?? language;
         }
         else language ??= Language(streams.Where(IsAudio).ElementAtOrDefault(binding.TargetOrdinal ?? 0));

@@ -29,6 +29,7 @@ internal sealed class WinDvd
     }
 
     public void Menu(string which = "root") => _send("dvd menu " + which);
+    public void PlayTitleAt(int title, double seconds) => _send(FormattableString.Invariant($"dvd play {title} {seconds:0.#}"));
     public void Resume() => _send("dvd resume");
     public void Move(string direction) => _send("dvd move " + direction);
     public void Activate() => _send("dvd activate");

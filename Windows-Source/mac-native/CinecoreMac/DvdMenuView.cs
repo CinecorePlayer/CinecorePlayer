@@ -15,7 +15,7 @@ namespace CinecoreMac;
 /// </summary>
 internal sealed class DvdMenuView : Control
 {
-    private MacDvdNav? _nav;
+    private IDiscNav? _nav;
     private Func<double>? _enginePosition;
     private MacDvdNav.Overlay? _shown;
     private WriteableBitmap? _bitmap;
@@ -28,7 +28,7 @@ internal sealed class DvdMenuView : Control
         _timer.Stop(); // parte da Attach con un disco
     }
 
-    public void Attach(MacDvdNav? nav, Func<double> enginePosition)
+    public void Attach(IDiscNav? nav, Func<double> enginePosition)
     {
         _nav = nav; _enginePosition = enginePosition;
         if (nav != null) _timer.Start(); else { _timer.Stop(); Clear(); }

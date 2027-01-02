@@ -1,8 +1,8 @@
 # Cinecore Player: All Features
 
-Reference versions: **Windows Beta 4.1 (0.4.1)** and **macOS Beta 1.3 (0.1.3)** (Apple Silicon Mac, macOS 15 or later), December 2026.
+Reference versions: **Windows Beta 4.2 (0.4.2)** and **macOS Beta 1.3 (0.1.3)** (Apple Silicon Mac, macOS 15 or later), January 2027.
 
-Unless a line says otherwise, a feature is on both platforms. **Windows:** and **macOS:** mark what exists on one only or works differently. Features added in Windows Beta 4.1 are marked **(4.1)**.
+Unless a line says otherwise, a feature is on both platforms. **Windows:** and **macOS:** mark what exists on one only or works differently. Features added in Windows Beta 4.1 are marked **(4.1)**, those added in Beta 4.2 **(4.2)**.
 
 ## 1. What it plays
 
@@ -13,7 +13,7 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Discs**: Blu-ray and DVD from an optical drive, from a folder (`BDMV` or `VIDEO_TS`) and from an ISO image (mounted automatically on macOS). Protected Blu-rays open only if the user supplies the keys: **Windows:** with MakeMKV installed or an imported key file; **macOS:** with MakeMKV installed, or with libaacs and the user's own `KEYDB.cfg`, importable from Settings › Playback › Protected Blu-rays. The player includes no keys.
 - **DVDs like on a standalone player**: disc menus and special features with every engine, in the correct format (16:9 or 4:3 anamorphic). Navigate with the arrows, Enter and Back, the mouse or the phone remote; `M` returns to the disc menu. **macOS:** menus use libdvdnav, with menus, warnings and short titles played by mpv and the film by the chosen engine; CSS-protected DVDs (libdvdcss) are supported.
 - **Direct DVD reading (macOS)**: as an alternative to menus, go straight to the main title and pick chapters, audio and subtitles from the player menu (Settings › Playback › DVD reading).
-- **Blu-ray menus (macOS)**: HDMV menus like on a disc player, with buttons from keyboard, mouse and remote, main and pop-up menu, chapters and return to the menu at the end of the film. With madVR and MPC-VR the menu stays on mpv and the film goes to the chosen engine. BD-J (Java) menus are not supported: those discs start on the film.
+- **Blu-ray menus** (**(4.2)** on Windows): HDMV menus like on a disc player, with buttons from keyboard, mouse and remote, main and pop-up menu, chapters and return to the menu at the end of the film. With madVR and MPC-VR the menu stays on mpv and the film goes to the chosen engine. BD-J (Java) menus are not supported: those discs start on the film.
 - **Disc resume**: reopening a partly watched disc offers *Resume* / *Start over* (on Windows as a full-screen page with the film's artwork, on macOS as *Resume the film* / *From the menu*).
 - **Discs in the library**: the inserted disc appears among the movies or albums and under Devices while it stays in the drive.
 - **Audio CDs**: open like an album, identified through MusicBrainz (titles, artist, year, cover; saved for next time), read losslessly and played by the Cinecore Audio Engine (gapless, lyrics, scrobbling; on Windows also exclusive/bit-perfect and EQ).
@@ -67,7 +67,8 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Right-click menu** in glass style with every video, audio, subtitle and extra option, translated down to the last level **(4.1)**; entries stay locked until they can be used.
 - **Low Power Mode / Battery Saver**: the player offers a lighter renderer for the session, with *Don't show again* **(4.1)**; with a preset active the presets handle it.
 - **Media keys** and system media controls (Windows SMTC, macOS *Now Playing*).
-- **Windows:** the video Picture in Picture was removed in 4.1 (it froze with madVR); the music mini player stays.
+- **Picture in Picture**: music mini player on both; **(4.2, Windows)** also for video, with mpv, MPC-VR and madVR.
+- **Watch together (4.2, Windows, experimental)**: two people with their own copy of the film play, pause and seek in sync over a direct connection.
 
 ## 5. Film audio
 
@@ -76,7 +77,7 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Audio tracks** from the menu and from the phone.
 - **Languages at opening (macOS)**: the audio track and subtitles chosen when a film or disc opens, the same for mpv, madVR and MPC-VR.
 - **Audio delay** on the fly in 10 and 100 ms steps, saved per film; automatic synchronization between internal tracks, also with drifting delay (fixed or **curved** delay for rips that drift).
-- **External audio**: a separate audio file (e.g. a dub) is aligned automatically by comparing the two tracks, with 24 / 23.976 / 25 fps speed conversion, and saved for that film.
+- **External audio**: a separate audio file (e.g. a dub) is aligned automatically by comparing the two tracks, with 24 / 23.976 / 25 fps speed conversion, and saved for that film. **(4.2, Windows)** Sync page with the two tracks as waves, delays over 10 seconds, points where the cut changes, network films.
 - **Amplification** up to +12 dB.
 - **macOS: spatial audio**: on headphones (AirPods with head tracking) and on the Mac speakers, 5.1 and 7.1 go through Apple's spatializer. DTS:X arrives as 7.1.4 with the height channels; TrueHD Atmos is decoded by LibTrueHD and rendered as 7.1.4. Works with all engines.
 - **Windows: real-time audio analysis**: levels, true peak, correlation, balance, stereo width, also with bitstream active.
@@ -139,12 +140,14 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 
 ## 11. Photos
 
+- **(4.2, Windows)** Redesigned viewer and editor: 12 drawing tools with thickness, opacity and colour; `.heic` and `.tif`; right-click menu and multiple selection in Photos and Videos.
 - **Viewer**: filmstrip, zoom, rotation, mirror, slideshow, first/last photo, favourites, Info panel (camera, exposure, place in Maps).
 - **Editor**: adjustments, filters, crop and drawing (macOS: capsule bar with pen, shapes, text, filters); always saves a copy, never changes the original.
 - **Actions**: share, copy, open with, print, set as desktop picture, move to the Recycle Bin (Windows) or Trash (macOS), *Show in Finder* (macOS).
 
 ## 12. HDR analysis
 
+- **(4.2, Windows)** RGB channels over the whole film; all values in one row under the chart.
 - **Declared metadata**: mastering display, MaxCLL, MaxFALL, Dolby Vision, HDR10+ (Dolby Vision values fixed in 4.1 on Windows).
 - **Full-film measurement**: peak and average nits, percentiles, brightness distribution, share outside Rec.709 and DCI-P3 / BT.2020.
 - **Live scopes**: RGB waveform, RGB parade (macOS), vectorscope, CIE 1931, false colour; up to 24 measurements per second.

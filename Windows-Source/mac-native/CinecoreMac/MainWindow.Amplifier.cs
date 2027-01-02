@@ -42,6 +42,29 @@ public sealed partial class MainWindow
     private const float AmplifierDb = 1f / 80f;
     private const float AmplifierKeyStep = 0.0125f;     // 1 dB per pressione (tasti, rotella, telecomando)
 
+    // Un solo client per ricevitore, che tiene aperta la connessione (AmplifierControl.TcpStreamAsync): prima ogni giro
+    // apriva una connessione nuova e il Marantz ne accetta una ogni ~0,5 s (il volume "non accettava subito i valori").
+    private static readonly object AmpClientLock = new();
+    private static AmplifierControl? _ampClient;
+    private static AmplifierDevice? _ampClientDevice;
+
+    internal static AmplifierControl AmplifierClient(AmplifierDevice device)
+    {
+        lock (AmpClientLock)
+        {
+            if (_ampClient != null && Equals(_ampClientDevice, device)) return _ampClient;
+            var old = _ampClient;
+            _ampClient = new AmplifierControl(device);
+            _ampClientDevice = device;
+            // Il vecchio puo' avere un comando in viaggio: si chiude poco dopo.
+            if (old != null) _ = Task.Delay(8000).ContinueWith(_ => old.Dispose(), TaskScheduler.Default);
+            return _ampClient;
+        }
+    }
+
+    /// <summary>Volume da mostrare (HUD e telecomando) quando comanda il ricevitore: quello scelto o l'ultimo letto.</summary>
+    internal float? AmplifierShownLevel => IsAmplifierActive && _ampSynced is float level ? _ampGoal ?? _ampWanted ?? level : null;
+
     private static string AmplifierLevelPath => Path.Combine(LibraryStore.AppDataDir, "amplifier-level.txt");
 
     private void WireAmplifier()
@@ -79,7 +102,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                using var client = new AmplifierControl(device);
+                var client = AmplifierClient(device);
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 var state = await client.ReadAsync(limit.Token).ConfigureAwait(false);
                 if (state.Muted) await client.MuteAsync(false, limit.Token).ConfigureAwait(false);
@@ -147,7 +170,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                using var client = new AmplifierControl(device);
+                var client = AmplifierClient(device);
                 using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 var state = await client.ReadAsync(limit.Token).ConfigureAwait(false);
                 Dispatcher.UIThread.Post(() => RememberAmplifierLevel(state.Level));
@@ -195,7 +218,7 @@ public sealed partial class MainWindow
         _ampBusy = true;
         try
         {
-            using var client = new AmplifierControl(device);
+            var client = AmplifierClient(device);
             var token = _ampLifetime.Token;
             var state = await client.ReadAsync(token);
             bool current() => !_closing && device == _ampDevice && IsAmplifierTarget && _file == file;
@@ -288,17 +311,17 @@ public sealed partial class MainWindow
         bool again = false;
         try
         {
-            using var client = new AmplifierControl(device);
+            var client = AmplifierClient(device);
             var token = _ampLifetime.Token;
             float? goal = toggleMute ? null : _ampGoal;
             float before = float.NaN;
+            float? expected = _ampSynced;
+            bool lowered = false;
             var state = goal is float g
                 ? await client.ReadThenSetAsync(now =>
                 {
                     before = now.Level;
-                    float v = g;
-                    if (v > now.Level) v = Math.Min(v, Math.Min(now.Level + AmplifierMaxRaise, Math.Max(now.Level, AmplifierSafeCeiling)));
-                    return Math.Abs(v - now.Level) < 0.003f ? null : v;
+                    return AmplifierGoal.Next(g, now.Level, expected, AmplifierMaxRaise, AmplifierSafeCeiling, out lowered);
                 }, token)
                 : await client.ReadAsync(token);
             if (toggleMute && IsAmplifierTarget && device == _ampDevice)
@@ -310,7 +333,9 @@ public sealed partial class MainWindow
             bool userChange = goal.HasValue;
             if (goal is float target)
             {
-                if (_ampGoal is float latest && Math.Abs(latest - target) > 0.0005f) again = true; // gesto nuovo nel frattempo
+                // Abbassato dal ricevitore mentre si saliva: vince lui, il player lascia perdere e mostra il livello vero.
+                if (lowered) _ampGoal = null;
+                else if (_ampGoal is float latest && Math.Abs(latest - target) > 0.0005f) again = true; // gesto nuovo nel frattempo
                 else if (Math.Abs(state.Level - target) < 0.004f) _ampGoal = null;                  // arrivato
                 else if (state.Level > target) again = true;                                         // giu': ancora un colpo
                 else if (state.Level >= Math.Max(AmplifierSafeCeiling, before) - 0.001f) _ampGoal = null; // tetto
@@ -318,7 +343,12 @@ public sealed partial class MainWindow
                 else again = true;
             }
             if (_ampGoal == null) _ampHoldUntil = 0;
-            if (_ampFilmKey != null) { _ampFilmLevel = state.Level; if (userChange) _ampFilmTouched = true; }
+            if (_ampFilmKey != null)
+            {
+                // Vale anche il volume cambiato dal ricevitore o dal suo telecomando: e' quello a cui si ascolta il film.
+                if (userChange || (_ampSessionStarted && _ampFilmLevel is float heard && Math.Abs(heard - state.Level) > 0.004f)) _ampFilmTouched = true;
+                _ampFilmLevel = state.Level;
+            }
             ShowAmplifierState(state);
             if (_ampGoal is float pending) { _ampWanted = pending; _hud.Volume = pending; _hud.InvalidateVisual(); }
             RememberAmplifierLevel(state.Level);

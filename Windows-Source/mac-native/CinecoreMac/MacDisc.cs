@@ -16,7 +16,7 @@ internal enum DiscKind { None, Dvd, Bluray }
 /// - MPV: Blu-ray con libbluray (bd://), DVD con i VOB del titolo principale uniti (lavf://concat:, niente menu);
 /// - madVR / MPC-VR (VideoHost): Blu-ray con LAV Splitter dal suo index.bdmv (come Windows), DVD con gli stessi VOB uniti.
 /// </summary>
-internal static class MacDisc
+internal static partial class MacDisc
 {
     public sealed record Source(DiscKind Kind, string Root, string? Image)
     {
@@ -161,12 +161,17 @@ internal static class MacDisc
         {
             if (source.Kind == DiscKind.Dvd)
             {
+#if CINECORE_WINDOWS
+                return DvdTitles(source).Where(t => t.Seconds >= 20)
+                    .Select(t => new Title(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), $"Titolo {t.Number}", t.Seconds)).ToList();
+#else
                 foreach (var group in VobGroups(source).OrderBy(g => g.Key))
                 {
                     double seconds = ProbeSeconds("concat:" + string.Join("|", group.Value));
                     if (seconds < 20) continue; // menu, avvisi
                     list.Add(new Title(group.Key, $"Titolo {int.Parse(group.Key)}", seconds));
                 }
+#endif
             }
             else
             {
@@ -182,6 +187,43 @@ internal static class MacDisc
         catch (Exception ex) { Console.Error.WriteLine("[DISC] titoli: " + ex.Message); }
         return list;
     }
+
+#if CINECORE_WINDOWS
+    /// <summary>
+    /// I titoli del DVD come li numera il DVD Navigator, con la durata, dai file IFO (in chiaro anche sui dischi
+    /// protetti): tabella dei titoli in VIDEO_TS.IFO, poi il tempo del programma in VTS_xx_0.IFO.
+    /// </summary>
+    private static List<(int Number, double Seconds)> DvdTitles(Source source)
+    {
+        var list = new List<(int, double)>();
+        string folder = Path.Combine(source.Root, "VIDEO_TS");
+        byte[] main = File.ReadAllBytes(Path.Combine(folder, "VIDEO_TS.IFO"));
+        static int U16(byte[] b, int o) => b[o] << 8 | b[o + 1];
+        static int U32(byte[] b, int o) => b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3];
+        static int Bcd(byte b) => (b >> 4) * 10 + (b & 15);
+        int table = U32(main, 0xC4) * 2048, count = U16(main, table);
+        var sets = new Dictionary<int, byte[]>();
+        for (int i = 0; i < count; i++)
+            try
+            {
+                int entry = table + 8 + 12 * i, set = main[entry + 6], inSet = main[entry + 7];
+                if (!sets.TryGetValue(set, out var ifo)) sets[set] = ifo = File.ReadAllBytes(Path.Combine(folder, $"VTS_{set:00}_0.IFO"));
+                int parts = U32(ifo, 0xC8) * 2048, programs = U32(ifo, 0xCC) * 2048;
+                int program = U16(ifo, parts + U32(ifo, parts + 8 + 4 * (inSet - 1)));
+                int time = programs + U32(ifo, programs + 8 + 8 * (program - 1) + 4) + 4;
+                list.Add((i + 1, Bcd(ifo[time]) * 3600 + Bcd(ifo[time + 1]) * 60 + Bcd(ifo[time + 2])));
+            }
+            catch (Exception ex) when (ex is IOException or IndexOutOfRangeException or UnauthorizedAccessException) { }
+        return list;
+    }
+
+    /// <summary>Il film: il titolo piu' lungo del DVD (0 se non si legge).</summary>
+    public static int DvdMainTitle(Source source)
+    {
+        try { return DvdTitles(source).OrderByDescending(t => t.Seconds).Select(t => t.Number).FirstOrDefault(); }
+        catch (Exception ex) { Console.Error.WriteLine("[DISC] titoli del DVD: " + ex.Message); return 0; }
+    }
+#endif
 
     private static Dictionary<string, List<string>> VobGroups(Source source)
     {
@@ -297,6 +339,10 @@ internal static class MacDisc
     }
 
     /// <summary>Per ffprobe (informazioni, durata): i VOB uniti o il flusso piu' grande del Blu-ray.</summary>
+    /// <summary>Una playlist del Blu-ray per il VideoHost: il film scelto nei menu del disco passa a madVR / MPC-VR.</summary>
+    public static string VideoHostPathForPlaylist(Source source, int playlist) =>
+        VideoHostClient.ToWinePath(Path.Combine(source.Root, "BDMV", "PLAYLIST", playlist.ToString("00000") + ".mpls"));
+
     /// <summary>Un gruppo di titoli del DVD (VTS_xx) per il VideoHost: il film scelto nei menu passa a madVR / MPC-VR.</summary>
     public static string VideoHostPathForTitleSet(Source source, int titleSet)
     {
@@ -309,6 +355,10 @@ internal static class MacDisc
             _ => MacDiscStream.UrlFor(vobs),
         };
     }
+
+    /// <summary>Blu-ray protetto da AACS: i file si leggono, ma il loro contenuto e' cifrato.</summary>
+    public static bool IsProtectedBluray(Source source) =>
+        source.Kind == DiscKind.Bluray && Directory.Exists(Path.Combine(source.Root, "AACS"));
 
     public static string ProbePath(Source source) => source.Kind == DiscKind.Bluray
         ? LargestM2ts(source) ?? source.Root
@@ -400,7 +450,8 @@ internal static class MacDisc
 
 #if CINECORE_WINDOWS
     public static string ProtectionStatus() =>
-        HasKeyDb && HasLibAacs ? "KEYDB.cfg e libaacs pronti" : HasKeyDb ? "KEYDB.cfg presente; manca libaacs nei componenti" : "Nessuna chiave: i Blu-ray protetti non si aprono";
+        MakeMkvLibrary != null ? (HasKeyDb && HasLibAacs ? "MakeMKV rilevato; KEYDB.cfg di riserva" : "MakeMKV rilevato")
+        : HasKeyDb && HasLibAacs ? "KEYDB.cfg e libaacs pronti" : HasKeyDb ? "KEYDB.cfg presente; manca libaacs nei componenti" : "Nessuna chiave: i Blu-ray protetti non si aprono";
 #else
     public static string ProtectionStatus() =>
         HasKeyDb && HasLibAacs ? "KEYDB.cfg e libaacs pronti" : HasKeyDb ? "KEYDB.cfg presente; manca libaacs (brew install libaacs)" : "Nessuna chiave: i Blu-ray protetti non si aprono";
