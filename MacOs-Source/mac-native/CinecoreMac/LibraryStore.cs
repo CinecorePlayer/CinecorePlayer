@@ -190,6 +190,9 @@ internal static partial class LibraryStore
 
     public static bool IsVideoPath(string path) => Path.GetExtension(path).ToLowerInvariant() is ".mkv" or ".mp4" or ".m4v" or ".mov" or ".avi" or ".wmv" or ".webm" or ".flv" or ".m2ts" or ".ts" or ".iso";
 
+    /// <summary>Aperto da fuori (Esplora file, Finder): tutti i video che il player legge, non solo quelli della libreria.</summary>
+    public static bool IsPlayableVideoPath(string path) => VideoExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
     public static bool IsTvEpisodePath(string path)
     {
         string sample = path.Replace('/', ' ').Replace('\\', ' ').Replace('.', ' ').Replace('_', ' ');

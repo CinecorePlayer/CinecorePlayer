@@ -141,7 +141,7 @@ public sealed partial class MainWindow
     {
         bool wanted = PauseScreenEnabled && _video.IsRunning && _file != null && _afterDemo == null && LibraryStore.IsVideoPath(_file);
         _hud.PausedHideDelayMs = wanted ? PauseScreenDelayMs : 0;
-        bool show = wanted && !_hud.IsPlaying && _hud.HudOpacity <= 0.01f && !_menu.IsOpen && !_loading.IsVisible;
+        bool show = wanted && _beforePip == null && !_hud.IsPlaying && _hud.HudOpacity <= 0.01f && !_menu.IsOpen && !_loading.IsVisible;
         if (!show) { _pauseScreen.Hide(); return; }
         if (_pauseScreen.IsVisible) return;
         var item = IsStream(_file!) ? null : FindLibraryItem(_file!);

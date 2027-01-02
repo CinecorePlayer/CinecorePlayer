@@ -33,6 +33,29 @@ internal static class HdrAnalyzer
         public float PeakNits { get; set; }
         /// <summary>Media del fotogramma (frame-average light level).</summary>
         public float AverageNits { get; set; }
+        /// <summary>Picco di ogni canale (stesso criterio). Zero nelle analisi salvate prima del 2027.</summary>
+        public float RedNits { get; set; }
+        public float GreenNits { get; set; }
+        public float BlueNits { get; set; }
+        public float RedAverage { get; set; }
+        public float GreenAverage { get; set; }
+        public float BlueAverage { get; set; }
+        public float ChannelAverage(int c) => c == 0 ? RedAverage : c == 1 ? GreenAverage : BlueAverage;
+        public float Channel(int c) => c == 0 ? RedNits : c == 1 ? GreenNits : BlueNits;
+    }
+
+    /// <summary>I tre canali separati (ordine R, G, B), di un fotogramma o del film.</summary>
+    public sealed class ChannelStats
+    {
+        public float[] PeakNits { get; set; } = new float[3];
+        /// <summary>Quando ogni canale tocca il suo picco (secondi).</summary>
+        public double[] PeakTime { get; set; } = new double[3];
+        public float[] AverageNits { get; set; } = new float[3];
+        /// <summary>Parte dei pixel al limite di <see cref="LimitNits"/>.</summary>
+        public double[] Clipped { get; set; } = new double[3];
+        /// <summary>SDR e HLG: il massimo del segnale. PQ: il picco dello schermo di mastering, null se il file non lo dichiara.</summary>
+        public double? LimitNits { get; set; }
+        public double[][] Histogram { get; set; } = { new double[HistogramBins], new double[HistogramBins], new double[HistogramBins] };
     }
 
     /// <summary>Misura di un solo fotogramma (analisi in tempo reale).</summary>
@@ -57,6 +80,7 @@ internal static class HdrAnalyzer
         public float P99Nits { get; set; }
         public int ActiveWidth { get; set; }
         public int ActiveHeight { get; set; }
+        public ChannelStats? Channels { get; set; }
     }
 
     public sealed class Result
@@ -108,6 +132,10 @@ internal static class HdrAnalyzer
         public float P99Nits { get; set; }
         public int ActiveWidth { get; set; }
         public int ActiveHeight { get; set; }
+        /// <summary>Null nelle analisi salvate prima del 2027: restano valide per il resto, la scheda le rifa'.</summary>
+        public ChannelStats? Channels { get; set; }
+        /// <summary>I colori di tutto il film sul diagramma CIE (ChromaSize per lato, 0-255). Null nelle analisi salvate prima: la scheda le rifa'.</summary>
+        public byte[]? ChromaMap { get; set; }
         public string? Error { get; set; }
 
         public Result Snapshot()
@@ -190,7 +218,8 @@ internal static class HdrAnalyzer
         catch { return null; }
     }
 
-    public static Result? TryLoadCached(string path, int minimumSamples)
+    /// <param name="channels">Vero: solo un'analisi che ha anche i tre canali.</param>
+    public static Result? TryLoadCached(string path, int minimumSamples, bool channels = false)
     {
         try
         {
@@ -198,7 +227,7 @@ internal static class HdrAnalyzer
             if (file == null || !File.Exists(file)) return null;
             var result = JsonSerializer.Deserialize<Result>(File.ReadAllText(file));
             return result != null && result.Version == CurrentVersion && result.Error == null &&
-                   result.RequestedSamples >= minimumSamples ? result : null;
+                   result.RequestedSamples >= minimumSamples && (!channels || result.Channels != null && (!result.GamutMeasured || result.ChromaMap != null)) ? result : null;
         }
         catch { return null; }
     }
@@ -405,7 +434,7 @@ internal static class HdrAnalyzer
         sampleCount = Math.Clamp(sampleCount, 8, 2000);
         result.RequestedSamples = sampleCount;
         bool measureGamut = result.Primaries == "BT.2020";
-        var meter = new FrameMeter(result.Transfer, result.Primaries);
+        var meter = new FrameMeter(result.Transfer, result.Primaries, result.MasteringMaxNits);
         var totals = new Totals();
         double lastTime = double.NaN;
         long lastProgress = Stopwatch.GetTimestamp();
@@ -457,7 +486,12 @@ internal static class HdrAnalyzer
                     result.ActiveWidth = meter.ActiveWidth; result.ActiveHeight = meter.ActiveHeight;
                     float peak = meter.PeakNits, average = meter.AverageNits;
                     double time = grab.Time;
-                    result.Samples.Add(new Sample { Time = time, PeakNits = peak, AverageNits = average });
+                    result.Samples.Add(new Sample
+                    {
+                        Time = time, PeakNits = peak, AverageNits = average,
+                        RedNits = meter.Channels.PeakNits[0], GreenNits = meter.Channels.PeakNits[1], BlueNits = meter.Channels.PeakNits[2],
+                        RedAverage = meter.Channels.AverageNits[0], GreenAverage = meter.Channels.AverageNits[1], BlueAverage = meter.Channels.AverageNits[2],
+                    });
                     if (meter.MaxNits > result.MeasuredMaxNits) { result.MeasuredMaxNits = meter.MaxNits; result.MeasuredMaxTime = time; }
                     if (peak > result.MeasuredPeakNits) { result.MeasuredPeakNits = peak; result.MeasuredPeakTime = time; }
                     if (average > result.MeasuredMaxAverageNits) result.MeasuredMaxAverageNits = average;
@@ -496,7 +530,7 @@ internal static class HdrAnalyzer
         public LiveMeter(string path, Result format)
         {
             _path = path; _format = format;
-            _meter = new FrameMeter(format.Transfer, format.Primaries);
+            _meter = new FrameMeter(format.Transfer, format.Primaries, format.MasteringMaxNits);
         }
 
         public FrameStats? Measure(double seconds, bool exact, CancellationToken ct)
@@ -611,7 +645,7 @@ internal static class HdrAnalyzer
                     Time = grab.Time, PeakNits = m.PeakNits, AverageNits = m.AverageNits, MaxNits = m.MaxNits, LuminanceNits = m.LuminanceNits,
                     BlackNits = m.BlackNits, MedianNits = m.MedianNits, P90Nits = m.P90Nits, P99Nits = m.P99Nits,
                     ShareAbove100 = m.Above100 / count, ShareAbove400 = m.Above400 / count, ShareAbove1000 = m.Above1000 / count,
-                    ActiveWidth = m.ActiveWidth, ActiveHeight = m.ActiveHeight,
+                    ActiveWidth = m.ActiveWidth, ActiveHeight = m.ActiveHeight, Channels = m.Channels,
                     GamutMeasured = _format.Primaries == "BT.2020" && m.GamutPixels > 0,
                 };
                 for (int i = 0; i < HistogramBins; i++) stats.Histogram[i] = m.Bins[i] / count;
@@ -707,6 +741,8 @@ internal static class HdrAnalyzer
         private readonly float[] _nitsLut;
         private readonly byte[] _binOfLut = new byte[LutSize];
         private readonly short[] _codeOfLut = new short[LutSize];
+        /// <summary>I colori del fotogramma sul diagramma CIE, per l'analisi del film intero.</summary>
+        public readonly int[] FilmChroma = new int[ScopeData.ChromaSize * ScopeData.ChromaSize];
         private readonly bool _measureGamut, _sdr, _p3;
         private readonly float _xr, _xg, _xb, _yr, _yg, _yb, _zr, _zg, _zb;
         private readonly int _barIndex;
@@ -723,8 +759,14 @@ internal static class HdrAnalyzer
         public long Above100, Above400, Above1000, GamutPixels, In709, InP3;
         public float PeakNits, AverageNits, MaxNits, LuminanceNits, BlackNits, MedianNits, P90Nits, P99Nits;
         public int ActiveWidth, ActiveHeight;
+        /// <summary>Quanti pixel per ogni livello del segnale, un conteggio per canale: picco, media e distribuzione escono da qui.</summary>
+        public readonly int[][] Levels = { new int[LutSize], new int[LutSize], new int[LutSize] };
+        /// <summary>Nuovo a ogni misura: chi lo riceve puo' tenerlo.</summary>
+        public ChannelStats Channels = new();
+        private readonly int _limitIndex;
+        private readonly double? _limitNits;
 
-        public FrameMeter(string transfer, string primaries)
+        public FrameMeter(string transfer, string primaries, double? masteringMax)
         {
             _nitsLut = transfer == "HLG" ? HlgNitsLut() : transfer == "SDR" ? SdrNitsLut() : PqNitsLut();
             _measureGamut = primaries == "BT.2020";
@@ -743,6 +785,69 @@ internal static class HdrAnalyzer
                 _codeOfLut[i] = (short)Math.Min(1023, (int)Math.Round(NitsToPq(_nitsLut[i]) * 1023));
                 if (_barIndex == LutSize - 1 && _nitsLut[i] > 0.3f) _barIndex = i;
             }
+            // Limite di un canale, con un margine per gli arrotondamenti della conversione da YUV.
+            if (transfer is "SDR" or "HLG") { _limitNits = _nitsLut[LutSize - 1]; _limitIndex = (int)(0.994 * (LutSize - 1)); } // 8 bit: un colore pieno arriva a ~0,994
+            else if (masteringMax is double master and > 0)
+            {
+                _limitNits = master;
+                _limitIndex = Math.Min(LutSize - 1, (int)Math.Ceiling((NitsToPq(master) - 0.003) * (LutSize - 1)));
+            }
+            else _limitIndex = LutSize;
+        }
+
+        /// <summary>Statistiche dei tre canali dai conteggi per livello (di un fotogramma o sommati sul film).</summary>
+        public ChannelStats Summarize<T>(T[][] levels, double count) where T : INumber<T>
+        {
+            var stats = new ChannelStats { LimitNits = _limitNits };
+            if (count <= 0) return stats;
+            double skip = Math.Max(1, Math.Floor(count / 10000));
+            for (int c = 0; c < 3; c++)
+            {
+                double seen = 0, sum = 0, clipped = 0;
+                bool found = false;
+                for (int i = LutSize - 1; i >= 0; i--)
+                {
+                    double n = double.CreateTruncating(levels[c][i]);
+                    if (n <= 0) continue;
+                    seen += n; sum += n * _nitsLut[i];
+                    if (i >= _limitIndex) clipped += n;
+                    stats.Histogram[c][_binOfLut[i]] += n / count;
+                    if (!found && seen >= skip) { found = true; stats.PeakNits[c] = _nitsLut[i]; }
+                }
+                stats.AverageNits[c] = (float)(sum / count);
+                stats.Clipped[c] = clipped / count;
+            }
+            return stats;
+        }
+
+        /// <summary>I conteggi di una fascia di righe: in tempo reale il fotogramma si divide fra piu' core.</summary>
+        private sealed class Part
+        {
+            public int[] LevelR = new int[LutSize], LevelG = new int[LutSize], LevelB = new int[LutSize], Codes = new int[1024], Bins = new int[HistogramBins];
+            public int[]? WaveR, WaveG, WaveB, Chroma, Vector;
+            public long Above100, Above400, Above1000, GamutPixels, In709, InP3;
+            public double FrameSum, LumSum;
+            public int TopMax, ChromaPixels;
+
+            public void Reset(bool scopes, bool cie)
+            {
+                if (cie) { Chroma ??= new int[ScopeData.ChromaSize * ScopeData.ChromaSize]; Array.Clear(Chroma); }
+                Array.Clear(LevelR); Array.Clear(LevelG); Array.Clear(LevelB); Array.Clear(Codes); Array.Clear(Bins);
+                Above100 = Above400 = Above1000 = GamutPixels = In709 = InP3 = 0; FrameSum = LumSum = 0; TopMax = ChromaPixels = 0;
+                if (!scopes) return;
+                const int wave = ScopeData.WaveColumns * ScopeData.WaveLevels;
+                WaveR ??= new int[wave]; WaveG ??= new int[wave]; WaveB ??= new int[wave];
+                Vector ??= new int[ScopeData.VectorSize * ScopeData.VectorSize];
+                Array.Clear(WaveR); Array.Clear(WaveG); Array.Clear(WaveB); Array.Clear(Vector);
+            }
+        }
+        private Part[] _parts = Array.Empty<Part>();
+
+        private static void Add(int[] total, int[] part)
+        {
+            var a = MemoryMarshal.Cast<int, Vector<int>>(total.AsSpan()); var b = MemoryMarshal.Cast<int, Vector<int>>(part.AsSpan());
+            for (int i = 0; i < a.Length; i++) a[i] += b[i];
+            for (int i = a.Length * Vector<int>.Count; i < total.Length; i++) total[i] += part[i];
         }
 
         private bool RowLit(int y, int from, int to)
@@ -802,7 +907,9 @@ internal static class HdrAnalyzer
 
             Array.Clear(Codes);
             Array.Clear(Bins);
+            foreach (var level in Levels) Array.Clear(level);
             Above100 = Above400 = Above1000 = GamutPixels = In709 = InP3 = 0;
+            if (_measureGamut) Array.Clear(FilmChroma);
             float[] nitsLut = _nitsLut;
             short[] codeOf = _codeOfLut;
             byte[] binOf = _binOfLut;
@@ -812,7 +919,6 @@ internal static class HdrAnalyzer
             int topMax = 0, chromaPixels = 0;
             float yr = _yr, yg = _yg, yb = _yb;
 
-            int[]? waveR = null, waveG = null, waveB = null, chroma = null, vector = null;
             int pictureStep = Math.Max(1, _outW / 640);
             if (scopes != null)
             {
@@ -821,7 +927,6 @@ internal static class HdrAnalyzer
                 scopes.PictureActiveY = Math.Min(scopes.PictureHeight - 1, y0 / pictureStep);
                 scopes.PictureActiveWidth = Math.Min(scopes.PictureWidth - scopes.PictureActiveX, Math.Max(1, width / pictureStep));
                 scopes.PictureActiveHeight = Math.Min(scopes.PictureHeight - scopes.PictureActiveY, Math.Max(1, (y1 - y0 + 1) / pictureStep));
-                waveR = scopes.WaveR; waveG = scopes.WaveG; waveB = scopes.WaveB; chroma = scopes.Chroma; vector = scopes.Vector;
                 if (_columnWidth != width)
                 {
                     _columnWidth = width;
@@ -835,64 +940,106 @@ internal static class HdrAnalyzer
             float vectorScale = VectorN / (2 * ScopeData.VectorRange);
             float kr = _kr, kb = _kb, kg = 1 - _kr - _kb, cbScale = 1 / (2 * (1 - _kb)), crScale = 1 / (2 * (1 - _kr));
 
-            for (int y = y0; y <= y1; y++)
+            // In tempo reale fino a quattro core (24 misure al secondo lasciano 41 ms in tutto); l'analisi del film intero
+            // misura gia' piu' fotogrammi insieme.
+            int rows = y1 - y0 + 1, workers = scopes == null ? 1 : Math.Clamp(Math.Min(Environment.ProcessorCount / 2, rows / 32), 1, 4);
+            while (_parts.Length < workers) _parts = _parts.Append(new Part()).ToArray();
+
+            bool cie = scopes != null || _measureGamut; // il film intero conta i colori solo per la scheda Colori
+            void Band(int index)
             {
-                int row = y * _outW;
-                for (int x = x0; x <= x1; x++)
+                var part = _parts[index];
+                part.Reset(scopes != null, cie);
+                int from = y0 + rows * index / workers, to = y0 + rows * (index + 1) / workers;
+                int[] levelR = part.LevelR, levelG = part.LevelG, levelB = part.LevelB, codes = part.Codes, bins = part.Bins;
+                int[]? waveR = null, waveG = null, waveB = null, chroma = null, vector = null;
+                if (scopes != null) { waveR = part.WaveR; waveG = part.WaveG; waveB = part.WaveB; vector = part.Vector; }
+                if (cie) chroma = part.Chroma;
+                long above100N = 0, above400N = 0, above1000N = 0, gamutPixelsN = 0, in709N = 0, inP3N = 0;
+                double frameSum = 0, lumSum = 0;
+                int topMax = 0, chromaPixels = 0;
+                for (int y = from; y < to; y++)
                 {
-                    int ri = pr[row + x] >> 4, gi = pg[row + x] >> 4, bi = pb[row + x] >> 4;
-                    int top = ri > gi ? (ri > bi ? ri : bi) : (gi > bi ? gi : bi);
-                    float nits = nitsLut[top];
-                    frameSum += nits;
-                    codes[codeOf[top]]++;
-                    bins[binOf[top]]++;
-                    if (top > topMax) topMax = top;
-                    if (nits > 100) { Above100++; if (nits > 400) { Above400++; if (nits > 1000) Above1000++; } }
-
-                    float lr = nitsLut[ri], lg = nitsLut[gi], lb = nitsLut[bi];
-                    float luminance = yr * lr + yg * lg + yb * lb;
-                    lumSum += luminance;
-
-                    if (_measureGamut && nits > 1f)
+                    int row = y * _outW;
+                    for (int x = x0; x <= x1; x++)
                     {
-                        float tolerance = -0.02f * nits;
-                        GamutPixels++;
-                        if (1.6605f * lr - 0.5876f * lg - 0.0728f * lb >= tolerance &&
-                            -0.1246f * lr + 1.1329f * lg - 0.0083f * lb >= tolerance &&
-                            -0.0182f * lr - 0.1006f * lg + 1.1187f * lb >= tolerance)
-                            In709++;
-                        else if (1.3436f * lr - 0.2822f * lg - 0.0614f * lb >= tolerance &&
-                                 -0.0653f * lr + 1.0758f * lg - 0.0105f * lb >= tolerance &&
-                                 0.0028f * lr - 0.0196f * lg + 1.0168f * lb >= tolerance)
-                            InP3++;
-                    }
+                        int ri = pr[row + x] >> 4, gi = pg[row + x] >> 4, bi = pb[row + x] >> 4;
+                        int top = ri > gi ? (ri > bi ? ri : bi) : (gi > bi ? gi : bi);
+                        float nits = nitsLut[top];
+                        frameSum += nits;
+                        levelR[ri]++; levelG[gi]++; levelB[bi]++;
+                        codes[codeOf[top]]++;
+                        bins[binOf[top]]++;
+                        if (top > topMax) topMax = top;
+                        if (nits > 100) { above100N++; if (nits > 400) { above400N++; if (nits > 1000) above1000N++; } }
 
-                    if (waveR != null)
-                    {
-                        int column = columnOf[x - x0];
-                        waveR[column + (codeOf[ri] >> 2)]++;
-                        waveG![column + (codeOf[gi] >> 2)]++;
-                        waveB![column + (codeOf[bi] >> 2)]++;
-                        if (nits > 2f)
+                        float lr = nitsLut[ri], lg = nitsLut[gi], lb = nitsLut[bi];
+                        float luminance = yr * lr + yg * lg + yb * lb;
+                        lumSum += luminance;
+
+                        if (_measureGamut && nits > 1f)
+                        {
+                            float tolerance = -0.02f * nits;
+                            gamutPixelsN++;
+                            if (1.6605f * lr - 0.5876f * lg - 0.0728f * lb >= tolerance &&
+                                -0.1246f * lr + 1.1329f * lg - 0.0083f * lb >= tolerance &&
+                                -0.0182f * lr - 0.1006f * lg + 1.1187f * lb >= tolerance)
+                                in709N++;
+                            else if (1.3436f * lr - 0.2822f * lg - 0.0614f * lb >= tolerance &&
+                                     -0.0653f * lr + 1.0758f * lg - 0.0105f * lb >= tolerance &&
+                                     0.0028f * lr - 0.0196f * lg + 1.0168f * lb >= tolerance)
+                                inP3N++;
+                        }
+
+                        if (chroma != null && nits > 2f)
                         {
                             float cieX = _xr * lr + _xg * lg + _xb * lb, sum = cieX + luminance + _zr * lr + _zg * lg + _zb * lb;
                             if (sum > 0)
                             {
                                 int cx = (int)(cieX / sum * chromaX), cy = (int)(luminance / sum * chromaY);
-                                if ((uint)cx < ChromaN && (uint)cy < ChromaN) { chroma![cy * ChromaN + cx]++; chromaPixels++; }
+                                if ((uint)cx < ChromaN && (uint)cy < ChromaN) { chroma[cy * ChromaN + cx]++; chromaPixels++; }
                             }
                         }
-                        float rp = ri * (1f / 4095f), gp = gi * (1f / 4095f), bp = bi * (1f / 4095f);
-                        float luma = kr * rp + kg * gp + kb * bp;
-                        int vx = (int)(((bp - luma) * cbScale + ScopeData.VectorRange) * vectorScale);
-                        int vy = (int)((ScopeData.VectorRange - (rp - luma) * crScale) * vectorScale);
-                        if (vx < 0) vx = 0; else if (vx >= VectorN) vx = VectorN - 1;
-                        if (vy < 0) vy = 0; else if (vy >= VectorN) vy = VectorN - 1;
-                        vector![vy * VectorN + vx]++;
+
+                        if (waveR != null)
+                        {
+                            int column = columnOf[x - x0];
+                            waveR[column + (codeOf[ri] >> 2)]++;
+                            waveG![column + (codeOf[gi] >> 2)]++;
+                            waveB![column + (codeOf[bi] >> 2)]++;
+                            float rp = ri * (1f / 4095f), gp = gi * (1f / 4095f), bp = bi * (1f / 4095f);
+                            float luma = kr * rp + kg * gp + kb * bp;
+                            int vx = (int)(((bp - luma) * cbScale + ScopeData.VectorRange) * vectorScale);
+                            int vy = (int)((ScopeData.VectorRange - (rp - luma) * crScale) * vectorScale);
+                            if (vx < 0) vx = 0; else if (vx >= VectorN) vx = VectorN - 1;
+                            if (vy < 0) vy = 0; else if (vy >= VectorN) vy = VectorN - 1;
+                            vector![vy * VectorN + vx]++;
+                        }
                     }
                 }
+                part.Above100 = above100N; part.Above400 = above400N; part.Above1000 = above1000N;
+                part.GamutPixels = gamutPixelsN; part.In709 = in709N; part.InP3 = inP3N;
+                part.FrameSum = frameSum; part.LumSum = lumSum; part.TopMax = topMax; part.ChromaPixels = chromaPixels;
+            }
+
+            if (workers == 1) Band(0); else System.Threading.Tasks.Parallel.For(0, workers, Band);
+            for (int w = 0; w < workers; w++)
+            {
+                var part = _parts[w];
+                Add(Levels[0], part.LevelR); Add(Levels[1], part.LevelG); Add(Levels[2], part.LevelB); Add(codes, part.Codes); Add(bins, part.Bins);
+                if (scopes != null)
+                {
+                    Add(scopes.WaveR, part.WaveR!); Add(scopes.WaveG, part.WaveG!); Add(scopes.WaveB, part.WaveB!);
+                    Add(scopes.Chroma, part.Chroma!); Add(scopes.Vector, part.Vector!);
+                }
+                if (scopes == null && cie) for (int i = 0; i < FilmChroma.Length; i++) FilmChroma[i] += part.Chroma![i];
+                Above100 += part.Above100; Above400 += part.Above400; Above1000 += part.Above1000;
+                GamutPixels += part.GamutPixels; In709 += part.In709; InP3 += part.InP3;
+                frameSum += part.FrameSum; lumSum += part.LumSum; topMax = Math.Max(topMax, part.TopMax); chromaPixels += part.ChromaPixels;
             }
             Count = count;
+            Channels = Summarize(Levels, count);
+            Array.Fill(Channels.PeakTime, grab.Time);
 
             if (scopes != null)
             {
@@ -981,12 +1128,18 @@ internal static class HdrAnalyzer
     {
         public readonly double[] Histogram = new double[HistogramBins];
         public readonly long[] Codes = new long[1024];
+        public readonly long[][] Levels = { new long[LutSize], new long[LutSize], new long[LutSize] };
+        public readonly long[] Chroma = new long[ScopeData.ChromaSize * ScopeData.ChromaSize];
+        public FrameMeter? Meter;
         public double Pixels, Above100, Above400, Above1000, SumAverage, SumLuminance, GamutPixels, In709, InP3;
 
         public void Add(FrameMeter meter)
         {
             for (int i = 0; i < HistogramBins; i++) Histogram[i] += meter.Bins[i];
             for (int i = 0; i < Codes.Length; i++) Codes[i] += meter.Codes[i];
+            Meter = meter;
+            for (int c = 0; c < 3; c++) for (int i = 0; i < LutSize; i++) Levels[c][i] += meter.Levels[c][i];
+            if (meter.GamutPixels > 0) for (int i = 0; i < Chroma.Length; i++) Chroma[i] += meter.FilmChroma[i];
             Pixels += meter.Count;
             Above100 += meter.Above100; Above400 += meter.Above400; Above1000 += meter.Above1000;
             GamutPixels += meter.GamutPixels; In709 += meter.In709; InP3 += meter.InP3;
@@ -1009,6 +1162,15 @@ internal static class HdrAnalyzer
         result.LuminanceAverageNits = (float)(totals.SumLuminance / frames);
         Percentiles(totals.Codes, pixels, out float black, out float median, out float p90, out float p99);
         result.BlackNits = black; result.MedianNits = median; result.P90Nits = p90; result.P99Nits = p99;
+        // Media, limite e distribuzione su tutti i pixel; il picco del canale e' quello del suo fotogramma piu' alto.
+        var channels = totals.Meter!.Summarize(totals.Levels, pixels);
+        for (int c = 0; c < 3; c++)
+        {
+            channels.PeakNits[c] = 0;
+            foreach (var sample in result.Samples)
+                if (sample.Channel(c) > channels.PeakNits[c]) { channels.PeakNits[c] = sample.Channel(c); channels.PeakTime[c] = sample.Time; }
+        }
+        result.Channels = channels;
         var peaks = result.Samples.Select(s => s.PeakNits).OrderBy(p => p).ToList();
         result.MedianPeakNits = peaks.Count > 0 ? peaks[peaks.Count / 2] : 0;
         result.GamutMeasured = measureGamut && totals.GamutPixels > 0;
@@ -1017,6 +1179,9 @@ internal static class HdrAnalyzer
             result.GamutRec709 = totals.In709 / totals.GamutPixels;
             result.GamutP3 = totals.InP3 / totals.GamutPixels;
             result.GamutRec2020 = Math.Max(0, 1 - result.GamutRec709 - result.GamutP3);
+            // Stessa resa della Cromaticita' dal vivo: conta la quota di immagine, schiarita per vedere anche i colori rari.
+            double gain = 400.0 / Math.Max(1, totals.Chroma.Sum());
+            result.ChromaMap = Array.ConvertAll(totals.Chroma, n => n == 0 ? (byte)0 : (byte)Math.Max(1, Math.Min(255, 255 * Math.Pow(n * gain, 0.4))));
         }
     }
 }

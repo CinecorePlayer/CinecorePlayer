@@ -337,7 +337,7 @@ internal sealed partial class LibraryView
     private static string Hz(double hz) => hz >= 1000 ? (hz / 1000).ToString(hz % 1000 == 0 ? "0" : "0.#", CultureInfo.CurrentCulture) + "k" : hz.ToString("0", CultureInfo.CurrentCulture);
 
     /// <summary>Spline cardinale come DrawCurve di GDI+ (tensione 0,4): passa per i punti senza spigoli.</summary>
-    private static void CurveThrough(StreamGeometryContext g, Point[] pts, double tension)
+    internal static void CurveThrough(StreamGeometryContext g, Point[] pts, double tension)
     {
         double k = tension / 3;
         for (int i = 0; i < pts.Length - 1; i++)

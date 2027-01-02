@@ -488,6 +488,12 @@ internal static class ComponentSettings
             bool style = false;
             foreach (var s in Sections(tab).SelectMany(x => x.Settings))
             {
+                if (tab == "MPC Audio Renderer" && s.Key == "ReleaseDeviceIdle")
+                {
+                    if (GetStored(tab, s) == "0") args.Add("--keep-audio-open");
+                    else { args.Add("--release-audio-idle"); }
+                    continue;
+                }
                 bool overridden = Overridden(tab, s, out string presetValue);
                 // Voce che qualche preset cambia: nel registro si riscrive sempre il valore normale, cosi' il valore di un
                 // preset usato prima non resta per i film dopo.

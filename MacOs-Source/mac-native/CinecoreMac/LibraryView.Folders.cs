@@ -293,7 +293,7 @@ internal sealed partial class LibraryView
         ctx.DrawText(Format(name, namePt, DisplaySemibold, A(UiTheme.Text, 250), textW), new Point(nameLeft, mid - 40));
         ctx.DrawText(Format(root, notePt, DisplayRegular, A(UiTheme.Text, 150), textW), new Point(nameLeft, mid - 4));
         if (st.Known)
-            ctx.DrawText(Format(st.Kind + (st.Online && st.Free >= 0 ? "  ·  " + SizeText(st.Free) + " liberi" : ""), notePt, DisplayRegular, A(UiTheme.Text, 150), textW), new Point(nameLeft, mid + 20));
+            ctx.DrawText(Format(st.Kind + (st.Online && st.Free is >= 0 and < 1L << 50 /* un disco in rete senza quota dichiara 1 PB: non dice nulla */ ? "  ·  " + SizeText(st.Free) + " liberi" : ""), notePt, DisplayRegular, A(UiTheme.Text, 150), textW), new Point(nameLeft, mid + 20));
         // Rimuovi: una X sottile, tenue a riposo, piena sulla card, rossa sotto il puntatore.
         bool hot = remove.Contains(mouse);
         Color ink = hot ? Color.FromRgb(255, 120, 120) : A(UiTheme.Text, hover ? 200 : 90);

@@ -65,7 +65,7 @@ internal sealed partial class LibraryView
         _autoScanDebounce?.Stop();
     }
 
-    private static bool HiddenPart(string path) => path.Split('/').Any(part => part.StartsWith('.'));
+    private static bool HiddenPart(string path) => path.Split('/', '\\').Any(part => part.StartsWith('.'));
 
     /// <summary>Thread dell'osservatore: decide in fretta se l'evento puo' riguardare la libreria.</summary>
     private void OnFolderEvent(string category, string path, string? oldPath)
@@ -81,7 +81,7 @@ internal sealed partial class LibraryView
                 if (!_pendingDirs.TryGetValue(category, out var dirs)) _pendingDirs[category] = dirs = new(StringComparer.Ordinal);
                 dirs.Add(path);
                 // Cartella tolta o rinominata: se nell'indice c'erano file li' sotto, va riletta.
-                string prefix = (oldPath ?? path).TrimEnd('/') + "/";
+                string prefix = PathText.Prefix(oldPath ?? path);
                 if (!Directory.Exists(path) || oldPath != null) dirs.Add("\u0000" + prefix);
             }
             else return;
@@ -128,7 +128,7 @@ internal sealed partial class LibraryView
                         {
                             indexed ??= LibraryStore.IndexedPathsRaw(category);
                             string prefix = p[1..];
-                            if (indexed.Any(f => f.StartsWith(prefix, StringComparison.Ordinal))) { categories.Add(category); break; }
+                            if (indexed.Any(f => f.StartsWith(prefix, PathText.Comparison))) { categories.Add(category); break; }
                         }
                         else if (ContainsLibraryFile(p, category)) { categories.Add(category); break; }
                     }

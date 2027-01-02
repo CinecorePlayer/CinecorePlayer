@@ -1,4 +1,4 @@
-﻿# italiano	inglese	spagnolo
+# italiano	inglese	spagnolo
 Film	Movies	Películas
 Serie TV	TV Shows	Series
 Leggo il file…	Reading the file…	Leyendo el archivo…
@@ -128,7 +128,7 @@ Analisi audio non riuscita.	Audio analysis failed.	Error en el análisis de audi
 Analisi audio pronta, apri Sincronizzazione audio	Audio analysis ready, open Audio sync	Análisis de audio listo, abre Sincronización de audio
 Analisi audio: risultato incerto, apri Sincronizzazione audio	Audio analysis: uncertain result, open Audio sync	Análisis de audio: resultado dudoso, abre Sincronización de audio
 Analisi audio: velocità diversa, serve una copia convertita	Audio analysis: different speed, a converted copy is needed	Análisis de audio: velocidad distinta, se necesita una copia convertida
-Analisi automatica: solo per i file sul Mac. Il ritardo manuale funziona.	Automatic analysis: only for files on the Mac. Manual delay works.	Análisis automático: solo para archivos en el Mac. El retardo manual funciona.
+Analisi automatica: solo per i file sul computer. Il ritardo manuale funziona.	Automatic analysis: only for files on the computer. Manual delay works.	Análisis automático: solo para archivos en el ordenador. El retardo manual funciona.
 Analisi completata in {s}. Premi Applica.	Analysis completed in {s}. Press Apply.	Análisis completado en {s}. Pulsa Aplicar.
 Analisi del film {0}%	Analysing the film {0}%	Analizando la película {0}%
 Analisi fermata.	Analysis stopped.	Análisis detenido.
@@ -718,7 +718,7 @@ Luminanza media (Y)	Average luminance (Y)	Luminancia media (Y)
 Luminosità	Brightness	Brillo
 Luminosità nel film	Brightness in the film	Brillo en la película
 Luminoso	Bright	Luminoso
-L’analisi automatica richiede file sul Mac.	Automatic analysis needs files on the Mac.	El análisis automático necesita archivos en el Mac.
+L’analisi automatica richiede file sul computer.	Automatic analysis needs files on the computer.	El análisis automático necesita archivos en el ordenador.
 L’audio arriva {s} ms più tardi.	Audio arrives {s} ms later.	El audio llega {s} ms más tarde.
 L’audio arriva {s} ms prima.	Audio arrives {s} ms earlier.	El audio llega {s} ms antes.
 Maggio	May	Mayo
@@ -2262,7 +2262,6 @@ il nuovo entra ovattato e si apre	the new track comes in muffled and opens up	la
 il nuovo entra sottile, il vecchio si chiude	the new track comes in thin, the old one closes down	la nueva entra fina, la anterior se cierra
 il vecchio si assottiglia a metà	the old track thins out halfway	la anterior se adelgaza a la mitad
 un fruscio che sale sul finale	a rising noise at the end	un ruido que sube al final
-nessun effetto	no effect	sin efecto
 il vecchio lascia una scia di eco	the old track leaves an echo trail	la anterior deja una estela de eco
 il vecchio si scioglie in un riverbero	the old track melts into reverb	la anterior se disuelve en reverberación
 il vecchio ripete una battuta	the old track repeats one bar	la anterior repite un compás
@@ -2340,3 +2339,170 @@ Attive	On	Activadas
 Disattivate	Off	Desactivadas
 Serve un amministratore	Administrator required	Se requiere un administrador
 Server non raggiungibile	Server unreachable	Servidor no accesible
+Miglioramento del suono	Sound enhancement	Mejora del sonido
+Voce in primo piano	Voice clarity	Voz en primer plano
+Rinforza la voce al centro dell’immagine stereo, solo quando c’è voce (come i dialoghi chiari dei televisori).	Boosts the voice in the centre of the stereo image, only when someone is singing or speaking (like the clear dialogue mode on TVs).	Refuerza la voz en el centro de la imagen estéreo, solo cuando hay voz (como el modo de diálogos claros de los televisores).
+Volume costante	Constant volume	Volumen constante
+Modalità notte: i passaggi forti scendono, quelli deboli salgono. Il limiter tiene i picchi.	Night mode: loud passages come down, quiet ones come up. The limiter holds the peaks.	Modo nocturno: los pasajes fuertes bajan y los suaves suben. El limitador contiene los picos.
+Dinamici: più bassi quando mancano, meno quando ci sono già. Virtuali: armoniche per casse piccole e portatili.	Dynamic: more bass when it’s missing, less when it’s already there. Virtual: harmonics for small speakers and laptops.	Dinámicos: más graves cuando faltan, menos cuando ya los hay. Virtuales: armónicos para altavoces pequeños y portátiles.
+Ridà armoniche agli alti dei file compressi (MP3, streaming).	Restores high-frequency harmonics to compressed files (MP3, streaming).	Devuelve armónicos a los agudos de los archivos comprimidos (MP3, streaming).
+Spenti	Off	Desactivados
+Dinamici leggeri	Dynamic, light	Dinámicos suaves
+Dinamici medi	Dynamic, medium	Dinámicos medios
+Dinamici forti	Dynamic, strong	Dinámicos fuertes
+Virtuali (casse piccole)	Virtual (small speakers)	Virtuales (altavoces pequeños)
+Guarda insieme…	Watch together…	Ver juntos…
+Guarda insieme	Watch together	Ver juntos
+Guardate lo stesso film insieme, ognuno sul suo computer, anche da lontano. Serve che tutti e due abbiate il film: passano solo play, pausa e salti.	Watch the same movie together, each on your own computer, even far apart. You both need the movie: only play, pause and jumps are shared.	Ved la misma película juntos, cada uno en su ordenador, aunque estéis lejos. Los dos necesitáis la película: solo se comparten reproducir, pausa y saltos.
+Invita un amico	Invite a friend	Invitar a un amigo
+Ho ricevuto un invito	I got an invite	He recibido una invitación
+Preparo il collegamento	Getting the connection ready	Preparando la conexión
+Cerco il tuo indirizzo su Internet.	Looking up your Internet address.	Buscando tu dirección en Internet.
+Mi collego a {s}	Connecting to {s}	Conectando con {s}
+Di solito bastano pochi secondi. Se non succede niente, controllate che anche l'altro abbia la scheda aperta.	It usually takes a few seconds. If nothing happens, make sure the other person has this panel open too.	Suele tardar unos segundos. Si no pasa nada, comprobad que el otro también tenga este panel abierto.
+Manda l'invito al tuo amico	Send the invite to your friend	Envía la invitación a tu amigo
+L'ho già copiato: incollalo su WhatsApp o dove vuoi. Lui ti rimanderà un codice di risposta: incollalo qui sotto.	It's already copied: paste it into WhatsApp or anywhere you like. Your friend will send back a reply code: paste it below.	Ya está copiada: pégala en WhatsApp o donde quieras. Tu amigo te devolverá un código de respuesta: pégalo aquí abajo.
+Incolla l'invito	Paste the invite	Pega la invitación
+Il codice che ti ha mandato il tuo amico (comincia con CC1).	The code your friend sent you (it starts with CC1).	El código que te ha enviado tu amigo (empieza por CC1).
+Continua	Continue	Continuar
+Rimanda questo codice a {s}	Send this code back to {s}	Devuelve este código a {s}
+L'ho già copiato: mandalo come risposta. Appena lo incolla vi collegate	It's already copied: send it as your reply. As soon as it's pasted you'll be connected	Ya está copiado: envíalo como respuesta. En cuanto lo pegue os conectaréis
+Collegati con {s}	Connected with {s}	Conectados con {s}
+Play, pausa e salti valgono per tutti e due. Puoi chiudere questa scheda: il collegamento resta finché non scolleghi.	Play, pause and jumps apply to both of you. You can close this panel: the connection stays until you disconnect.	Reproducir, pausa y saltos valen para los dos. Puedes cerrar este panel: la conexión sigue hasta que desconectes.
+Collegamento chiuso	Connection closed	Conexión cerrada
+Collegamento non riuscito	Couldn't connect	No se pudo conectar
+Riprovate con codici nuovi.	Try again with new codes.	Volved a intentarlo con códigos nuevos.
+Copiato ✓  (clic per copiarlo di nuovo)	Copied ✓  (click to copy again)	Copiado ✓  (clic para copiarlo otra vez)
+Clic per copiare	Click to copy	Clic para copiar
+Codice di risposta	Reply code	Código de respuesta
+Collegamento interrotto, riprovo…	Connection lost, retrying…	Conexión interrumpida, reintentando…
+Ritardo della linea: {0} ms	Line delay: {0} ms	Retardo de la línea: {0} ms
+Attenzione: il film dell'altro dura {s}, il tuo {s}. Forse è un'altra versione: la sincronia può sbagliare.	Heads up: the other movie runs {s}, yours {s}. It may be a different cut: sync may be off.	Atención: la película del otro dura {s}, la tuya {s}. Puede que sea otra versión: la sincronía puede fallar.
+Non riesco a usare la rete: 	Can't use the network: 	No puedo usar la red:
+La tua rete cambia porta a ogni collegamento: il collegamento diretto potrebbe non riuscire	Your network changes port on every connection: a direct connection may not work	Tu red cambia de puerto en cada conexión: la conexión directa podría no funcionar
+Non riesco a vedere il tuo indirizzo su Internet: funzionerà solo se siete nella stessa rete o con IPv6	Can't see your Internet address: it will only work on the same network or over IPv6	No puedo ver tu dirección en Internet: solo funcionará en la misma red o con IPv6
+Non riesco a collegarmi all'altro computer. Controllate di aver incollato i codici giusti; se non basta, le vostre reti non permettono il collegamento diretto	Can't reach the other computer. Check you pasted the right codes; if that's not it, your networks don't allow a direct connection	No consigo conectar con el otro ordenador. Comprobad que habéis pegado los códigos correctos; si no es eso, vuestras redes no permiten la conexión directa
+Collegamento perso	Connection lost	Conexión perdida
+L'altro ha chiuso Guarda insieme	The other person closed Watch together	El otro ha cerrado Ver juntos
+Questo non è un codice di Guarda insieme	This isn't a Watch together code	Esto no es un código de Ver juntos
+Il codice è rovinato: copialo di nuovo per intero	The code is damaged: copy the whole thing again	El código está dañado: cópialo entero otra vez
+Il codice è incompleto: copialo di nuovo per intero	The code is incomplete: copy the whole thing again	El código está incompleto: cópialo entero otra vez
+Il codice viene da una versione diversa di Cinecore: aggiornate tutti e due	The code comes from a different version of Cinecore: both of you should update	El código viene de otra versión de Cinecore: actualizad los dos
+Questo è un invito, non una risposta: serve il codice che ti rimanda il tuo amico	This is an invite, not a reply: you need the code your friend sends back	Esto es una invitación, no una respuesta: necesitas el código que te devuelve tu amigo
+Questa risposta è per un altro invito: fallo rispondere a quello nuovo	This reply is for another invite: have them reply to the new one	Esta respuesta es para otra invitación: que responda a la nueva
+Questa è una risposta: qui serve l'invito che ti ha mandato il tuo amico	This is a reply: here you need the invite your friend sent you	Esto es una respuesta: aquí necesitas la invitación que te ha enviado tu amigo
+Guarda insieme: collegati con {s}	Watch together: connected with {s}	Ver juntos: conectados con {s}
+Guarda insieme: di nuovo collegati	Watch together: reconnected	Ver juntos: conectados de nuevo
+Guarda insieme: collegamento interrotto, riprovo…	Watch together: connection lost, retrying…	Ver juntos: conexión interrumpida, reintentando…
+Guarda insieme: scollegati	Watch together: disconnected	Ver juntos: desconectados
+{s} ha fatto ripartire	{s} pressed play	{s} ha reanudado
+{s} ha messo in pausa	{s} paused	{s} ha pausado
+{s} è andato a {s}	{s} jumped to {s}	{s} ha saltado a {s}
+Siete allineati	You're in sync	Estáis sincronizados
+il tuo amico	your friend	tu amigo
+Disco protetto: MakeMKV è scaduto. Aprilo e inserisci una chiave valida, o aggiornalo	Protected disc: MakeMKV has expired. Open it and enter a valid key, or update it	Disco protegido: MakeMKV ha caducado. Ábrelo e introduce una clave válida, o actualízalo
+Traccia di	Track from	Pista de
+Il file scelto non ha tracce audio.	The chosen file has no audio tracks.	El archivo elegido no tiene pistas de audio.
+Scegli la traccia del file, poi trova il ritardo o regola a mano.	Choose the file's track, then find the delay or set it by hand.	Elige la pista del archivo, luego busca el retardo o ajústalo a mano.
+in questo punto	right now	en este punto
+in media	on average	de media
+Circa	About	Aproximadamente
+Fra	Between	Entre
+finora	so far	hasta ahora
+livello	level	nivel
+livelli completi	full range	rango completo
+interlacciato	interlaced	entrelazado
+Dolby Vision profilo	Dolby Vision profile	Dolby Vision perfil
+Masterizzato a	Mastered at	Masterizado a
+Esce in	Output as	Sale en
+Esce in bitstream, lo decodifica l’amplificatore	Bitstream output, decoded by the amplifier	Sale en bitstream, lo decodifica el amplificador
+L’uscita audio non risponde	The audio output is not responding	La salida de audio no responde
+Ritardo	Delay	Retraso
+Altre tracce	Other tracks	Otras pistas
+in tutto	in total	en total
+Nessun fotogramma perso	No dropped frames	Ningún fotograma perdido
+1 fotogramma perso	1 dropped frame	1 fotograma perdido
+fotogrammi persi	dropped frames	fotogramas perdidos
+Decodifica sul processore	Decoded on the processor	Decodificación en el procesador
+Decodifica sulla scheda video	Decoded on the graphics card	Decodificación en la tarjeta gráfica
+Al renderer in	To the renderer as	Al renderer en
+Scorta di	Buffered	Reserva de
+scarica a	downloading at	descarga a
+tracce audio	audio tracks	pistas de audio
+sottotitolo	subtitle	subtítulo
+sottotitoli	subtitles	subtítulos
+capitolo	chapter	capítulo
+capitoli	chapters	capítulos
+YouTube, video e audio separati	YouTube, separate video and audio	YouTube, vídeo y audio separados
+Pagina web	Web page	Página web
+HDR originale	Original HDR	HDR original
+HDR convertito in SDR	HDR converted to SDR	HDR convertido a SDR
+SDR con 3DLUT	SDR with 3DLUT	SDR con 3DLUT
+HDR automatico	Automatic HDR	HDR automático
+ritaglio	crop	recorte
+di	of	de
+Audio disattivato	Audio muted	Audio silenciado
+Sottotitoli disattivati	Subtitles off	Subtítulos desactivados
+L’uscita audio non risponde: il film va senza audio	The audio output is not responding: playing without sound	La salida de audio no responde: la película va sin sonido
+Eri arrivato a {s}. Riprendi da lì o guarda il film dall’inizio.	You had reached {s}. Resume from there or watch from the beginning.	Llegaste a {s}. Reanuda desde ahí o mira la película desde el principio.
+Dall’inizio	From the beginning	Desde el principio
+Canali RGB	RGB channels	Canales RGB
+i tre canali arrivano allo stesso picco	all three channels reach the same peak	los tres canales llegan al mismo pico
+il rosso arriva più in alto, a {0}	red goes highest, at {0}	el rojo llega más alto, en {0}
+il verde arriva più in alto, a {0}	green goes highest, at {0}	el verde llega más alto, en {0}
+il blu arriva più in alto, a {0}	blue goes highest, at {0}	el azul llega más alto, en {0}
+distribuzione	distribution	distribución
+al limite	at the limit	en el límite
+luminosità media	average brightness	luminosidad media
+punto più luminoso	brightest point	punto más luminoso
+Scena più luminosa	Brightest scene	Escena más luminosa
+Luminosità tipica	Typical brightness	Luminosidad típica
+MaxCLL dichiarato	Declared MaxCLL	MaxCLL declarado
+Picco, a {0}	Peak, at {0}	Pico, en {0}
+Picco	Peak	Pico
+Tipica	Typical	Típica
+Nero	Black	Negro
+Rosso	Red	Rojo
+Verde	Green	Verde
+Blu	Blue	Azul
+Al limite	At the limit	En el límite
+Analizzo il film	Analysing the film	Analizando la película
+Sotto 1 nit	Below 1 nit	Menos de 1 nit
+Da 1 a 10 nit	1 to 10 nits	De 1 a 10 nits
+Da 10 a 100 nit	10 to 100 nits	De 10 a 100 nits
+Da 100 a 1000 nit	100 to 1000 nits	De 100 a 1000 nits
+Oltre 1000 nit	Above 1000 nits	Más de 1000 nits
+quanta immagine c'è a ogni luminosità, dal nero a sinistra alle alte luci a destra	how much of the image sits at each brightness, from black on the left to highlights on the right	cuánta imagen hay en cada luminosidad, del negro a la izquierda a las altas luces a la derecha
+Con questo motore una traccia del film si sposta al massimo di 10 secondi: usa mpv	This engine can shift a track of the movie by 10 seconds at most: use mpv	Este motor puede desplazar una pista de la película 10 segundos como máximo: usa mpv
+Film in rete: la copia convertita si può fare solo da un file sul computer.	Network movie: the converted copy can only be made from a file on the computer.	Película en red: la copia convertida solo se puede hacer desde un archivo del ordenador.
+Riferimento	Reference	Referencia
+Da allineare	To align	Por alinear
+Trascina l’onda in basso finché i colpi combaciano.	Drag the lower wave until the beats line up.	Arrastra la onda inferior hasta que los golpes coincidan.
+Picco R	Peak R	Pico R
+Media R	Average R	Media R
+Al limite R	At limit R	Al límite R
+Picco G	Peak G	Pico G
+Media G	Average G	Media G
+Al limite G	At limit G	Al límite G
+Picco B	Peak B	Pico B
+Media B	Average B	Media B
+Al limite B	At limit B	Al límite B
+Mediana	Median	Mediana
+Minuto del picco	Peak time	Minuto del pico
+Minuto	Time	Minuto
+Oltre Rec.709	Beyond Rec.709	Más allá de Rec.709
+picco	peak	pico
+quantità di immagine a ogni luminosità	amount of picture at each brightness	cantidad de imagen en cada brillo
+Picture in Picture    ⌘P	Picture in Picture    ⌘P	Imagen en imagen    ⌘P
+Attendi il primo fotogramma	Wait for the first frame	Espera el primer fotograma
+Dimensioni	Size	Tamaño
+Tracce audio	Audio tracks	Pistas de audio
+Scheda video	Graphics card	Tarjeta gráfica
+Processore	Processor	Procesador
+profilo	profile	perfil
+Scorta	Buffer	Reserva
+Velocità di rete	Network speed	Velocidad de red
+Segnale al renderer	Signal to renderer	Señal al renderer
+Minimo e massimo	Lowest and highest	Mínimo y máximo
+Bitrate video · ultimi {0}	Video bitrate · last {0}	Bitrate de vídeo · últimos {0}
+Bitrate video	Video bitrate	Bitrate de vídeo

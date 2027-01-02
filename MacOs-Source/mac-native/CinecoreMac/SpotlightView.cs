@@ -575,7 +575,7 @@ internal sealed class SpotlightView : Control
             bool glass = _searchField?.On == true;
             _searchBox.FontSize = Pt(10.2);
             _searchBox.Foreground = glass ? Brushes.Transparent : B(SpotInk); _searchBox.CaretBrush = glass ? Brushes.Transparent : B(SpotInk);
-            _searchBox.SelectionBrush = glass ? Brushes.Transparent : null;
+            _searchBox.SelectionBrush = glass ? Brushes.Transparent : GlassSearchField.Selection(SpotInk);
         }, DispatcherPriority.Render);
     }
 
@@ -891,7 +891,7 @@ internal sealed class SpotlightView : Control
     /// <summary>Spotlight senza titoli: tutto al centro, un titolo, una riga; Libreria e Rete restano sotto.</summary>
     /// <summary>
     /// Spotlight senza titoli (DrawEmpty di Windows): libreria vuota, server vuoto, ricerca o filtri senza risultati. Al
-    /// centro un'icona in un cerchio velato, un titolo, una riga e un pulsante ("Apri la libreria" / "Azzera ricerca e
+    /// centro un titolo, una riga e un pulsante ("Apri la libreria" / "Azzera ricerca e
     /// filtri"); sotto, Libreria e Rete come icone.
     /// </summary>
     private void DrawEmpty(DrawingContext ctx, Rect page)
@@ -903,12 +903,9 @@ internal sealed class SpotlightView : Control
         string body = noResults ? "Prova un'altra parola o azzera i filtri."
             : _network ? "Controlla che il server sia acceso, oppure torna alla tua libreria."
             : "Aggiungi una cartella di film o serie nella libreria e comparirà qui.";
-        double cx = page.Width / 2, top = Math.Max(D(150), page.Height / 2 - D(150));
-        double disc = D(84);
-        var circle = new Rect(cx - disc / 2, top, disc, disc);
-        ctx.DrawEllipse(B(A(SpotInk, UiTheme.IsLight ? 16 : 22)), null, circle.Center, disc / 2, disc / 2);
-        WinSymbol.Draw(ctx, circle.Deflate(D(26)), noResults ? "search" : _network ? "network" : "movie", SpotSoft);
-        var titleRect = new Rect(HudMargin, circle.Bottom + D(26), Math.Max(1, page.Width - 2 * HudMargin), D(36));
+        // Niente icona sopra il titolo: il blocco (titolo, riga, pulsante) sta al centro.
+        double cx = page.Width / 2, top = Math.Max(D(150), page.Height / 2 - D(74));
+        var titleRect = new Rect(HudMargin, top, Math.Max(1, page.Width - 2 * HudMargin), D(36));
         TextAt(ctx, title, 20, Semibold, SpotInk, titleRect, TextAlignment.Center);
         double bodyW = Math.Min(page.Width - 2 * HudMargin, D(560));
         var bodyRect = new Rect(cx - bodyW / 2, titleRect.Bottom + D(8), bodyW, D(28));
@@ -1126,6 +1123,7 @@ internal sealed class SpotlightView : Control
                     if (e.Key == Key.Escape) { if (_searchBox.Text?.Length > 0) _searchBox.Text = ""; else { ToggleSearch(false); Focus(); } e.Handled = true; }
                     else if (e.Key is Key.Enter or Key.Down) { Focus(); e.Handled = true; }
                 };
+                GlassSearchField.KeepCaret(_searchBox);
                 InputLayer.Children.Add(_searchBox);
             }
             DispatcherTimer.RunOnce(() => _searchBox?.Focus(), TimeSpan.FromMilliseconds(230));

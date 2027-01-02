@@ -296,11 +296,16 @@ namespace CinecorePlayer2025.Utilities
                 product);
         }
 
+        private static bool IsLinkLocal(string address) =>
+            Uri.TryCreate(address, UriKind.Absolute, out var uri) && IPAddress.TryParse(uri.Host, out var ip) &&
+            ip.AddressFamily == AddressFamily.InterNetwork && ip.GetAddressBytes() is [169, 254, ..];
+
         /// <summary>Server Jellyfin che rispondono nella rete locale (annuncio UDP sulla porta 7359).</summary>
         public static async Task<List<Server>> DiscoverAsync(TimeSpan timeout, CancellationToken ct = default)
         {
             var found = new Dictionary<string, Server>(StringComparer.OrdinalIgnoreCase);
-            var clients = new List<UdpClient>();
+            var ranks = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var clients = new List<(UdpClient Udp, bool Routed)>();
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             stop.CancelAfter(timeout);
             try
@@ -312,13 +317,16 @@ namespace CinecorePlayer2025.Utilities
                     try
                     {
                         if (adapter.OperationalStatus != OperationalStatus.Up || adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                        foreach (UnicastIPAddressInformation unicast in adapter.GetIPProperties().UnicastAddresses)
+                        var properties = adapter.GetIPProperties();
+                        // La scheda della rete di casa ha un gateway; quelle virtuali (macchine virtuali, hotspot) no.
+                        bool routed = properties.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+                        foreach (UnicastIPAddressInformation unicast in properties.UnicastAddresses)
                         {
                             if (unicast.Address.AddressFamily != AddressFamily.InterNetwork || unicast.IPv4Mask == null) continue;
                             byte[] ip = unicast.Address.GetAddressBytes(), mask = unicast.IPv4Mask.GetAddressBytes();
                             var broadcast = new IPAddress(ip.Select((b, index) => (byte)(b | ~mask[index])).ToArray());
                             var udp = new UdpClient(new IPEndPoint(unicast.Address, 0)) { EnableBroadcast = true };
-                            clients.Add(udp);
+                            clients.Add((udp, routed));
                             foreach (byte[] question in questions)
                                 foreach (IPAddress target in new[] { broadcast, IPAddress.Broadcast })
                                     try { await udp.SendAsync(question, question.Length, new IPEndPoint(target, DiscoveryPort)).ConfigureAwait(false); } catch { }
@@ -327,7 +335,7 @@ namespace CinecorePlayer2025.Utilities
                     catch { }
                 }
 
-                async Task ReceiveAsync(UdpClient udp)
+                async Task ReceiveAsync(UdpClient udp, bool routed)
                 {
                     while (!stop.IsCancellationRequested)
                     {
@@ -340,13 +348,32 @@ namespace CinecorePlayer2025.Utilities
                             string address = NormalizeAddress(root.TryGetProperty("Address", out var a) ? a.GetString() ?? "" : "");
                             if (id.Length == 0 || address.Length == 0) continue;
                             string name = root.TryGetProperty("Name", out var n) ? n.GetString() ?? "" : "";
-                            lock (found) if (found.ContainsKey(id)) continue;
+                            // Un server con piu' schede annuncia un indirizzo solo, anche quello di una rete virtuale o
+                            // provvisorio (Tailscale: 169.254.x.x). Se e' un indirizzo IP si prova prima quello da cui ha
+                            // risposto davvero; fra piu' risposte vince la scheda della rete di casa.
+                            string announced = address;
+                            if (answer.RemoteEndPoint.Address.AddressFamily == AddressFamily.InterNetwork && Uri.TryCreate(address, UriKind.Absolute, out var told) &&
+                                IPAddress.TryParse(told.Host, out var toldIp) && !toldIp.Equals(answer.RemoteEndPoint.Address))
+                                address = new UriBuilder(told) { Host = answer.RemoteEndPoint.Address.ToString() }.Uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+                            int rank = IsLinkLocal(address) ? 0 : routed ? 2 : 1;
+                            lock (found) if (found.ContainsKey(id) && ranks[id] >= rank) continue;
                             // L'annuncio non dice quale dei due server e': lo si chiede all'indirizzo annunciato. Se li'
                             // risponde un altro server (due server sulla stessa porta), l'annuncio non e' utilizzabile.
                             Server? asked = null;
                             try { asked = await GetServerAsync(address, stop.Token).ConfigureAwait(false); } catch { }
+                            if (address != announced && (asked == null || !string.Equals(asked.Id, id, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                asked = null; address = announced;
+                                rank = Math.Min(rank, IsLinkLocal(address) ? 0 : 1);
+                                try { asked = await GetServerAsync(address, stop.Token).ConfigureAwait(false); } catch { }
+                            }
                             if (asked != null && !string.Equals(asked.Id, id, StringComparison.OrdinalIgnoreCase)) continue;
-                            lock (found) found[id] = asked ?? new Server(id, name.Length > 0 ? name : "Server", address, "", "");
+                            lock (found)
+                                if (!found.ContainsKey(id) || ranks[id] < rank)
+                                {
+                                    found[id] = asked ?? new Server(id, name.Length > 0 ? name : "Server", address, "", "");
+                                    ranks[id] = rank;
+                                }
                         }
                         catch (OperationCanceledException) { break; }
                         catch (ObjectDisposedException) { break; }
@@ -354,12 +381,12 @@ namespace CinecorePlayer2025.Utilities
                     }
                 }
 
-                await Task.WhenAll(clients.Select(ReceiveAsync)).ConfigureAwait(false);
+                await Task.WhenAll(clients.Select(c => ReceiveAsync(c.Udp, c.Routed))).ConfigureAwait(false);
             }
             catch { }
             finally
             {
-                foreach (UdpClient udp in clients)
+                foreach (var (udp, _) in clients)
                     try { udp.Dispose(); } catch { }
             }
             lock (found) return found.Values.ToList();

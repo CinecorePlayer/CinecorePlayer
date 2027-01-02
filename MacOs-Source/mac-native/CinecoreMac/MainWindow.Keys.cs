@@ -69,12 +69,12 @@ public sealed partial class MainWindow
     /// allineato. Solo i ritardi semplici sulla traccia del file: una traccia audio esterna o un ritardo "a curva"
     /// (sincronizzazione a tratti di Windows) qui non si applicano.
     /// </summary>
-    private static int SavedAudioDelay(string? file)
+    private int SavedAudioDelay(string? file)
     {
         if (file == null) return 0;
         try
         {
-            return CinecorePlayer2025.Utilities.ExternalAudioStore.Get(file) is { } binding && (binding.AudioPath == null || File.Exists(binding.AudioPath))
+            return CinecorePlayer2025.Utilities.ExternalAudioStore.Get(StreamIdentity(file)) is { } binding && (binding.AudioPath == null || File.Exists(binding.AudioPath))
                 ? Math.Clamp(binding.DelayAt(0), -600000, 600000) : 0;
         }
         catch { return 0; }
@@ -85,12 +85,12 @@ public sealed partial class MainWindow
         if (_file is not { } file) return;
         try
         {
-            var current = CinecorePlayer2025.Utilities.ExternalAudioStore.Get(file);
-            if (current is { AudioPath: not null }) return; // non si tocca una traccia esterna di Windows
-            // Un ritocco a mano toglie la curva: il ritardo diventa quello scelto.
+            var current = CinecorePlayer2025.Utilities.ExternalAudioStore.Get(StreamIdentity(file));
+            // Un ritocco a mano toglie la curva: il ritardo diventa quello scelto (anche con una traccia esterna, che
+            // resta; prima la scelta dal menu era ignorata e la curva salvata tornava ogni secondo).
             var updated = (current ?? new CinecorePlayer2025.Utilities.ExternalAudioBinding(null)) with
                 { DelayMs = _audioOffsetMs, Status = CinecorePlayer2025.Utilities.SyncStatus.Manual, CurveTimes = null, CurveOffsets = null };
-            CinecorePlayer2025.Utilities.ExternalAudioStore.Set(file, _audioOffsetMs == 0 && updated.TargetOrdinal == null ? null : updated);
+            CinecorePlayer2025.Utilities.ExternalAudioStore.Set(StreamIdentity(file), _audioOffsetMs == 0 && updated.TargetOrdinal == null && updated.AudioPath == null ? null : updated);
         }
         catch { }
     }

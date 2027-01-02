@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using CinecorePlayer2025.Utilities;
 using System;
 using System.Collections.Concurrent;
@@ -28,7 +28,7 @@ namespace CinecorePlayer2025.Audio
         double[]? HeadEntries = null, TrackEntryGrid[]? EntryGrids = null,
         MusicalMap? HeadMusic = null, MusicalMap? TailMusic = null)
     {
-        public const int CurrentVersion = 17; // 17: voce dal classificatore addestrato (macOS SoundAnalysis) // 11: fase sul battere (basse) invece che sui charleston in levare; 12: tonalita' con libKeyFinder
+        public const int CurrentVersion = 18; // 18: su Windows voce da YAMNet; 17: voce dal classificatore addestrato (macOS SoundAnalysis) // 11: fase sul battere (basse) invece che sui charleston in levare; 12: tonalita' con libKeyFinder
 
         /// <summary>Inizio dei secondi misurati alla fine del brano (TailDb, TailVoice).</summary>
         [System.Text.Json.Serialization.JsonIgnore] public double TailStart => Math.Max(0, Duration - 60);

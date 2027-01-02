@@ -14,7 +14,7 @@ internal sealed class StartupSplashView : Control
 {
     private readonly Bitmap _logo = Load("logo.png"), _ghost = Load("logo_ghost.png"), _bright = Load("logo_bright.png");
     private readonly Stopwatch _clock = new();
-    private readonly DispatcherTimer _frames;
+    private readonly FrameTimer _frames;
     private Func<bool>? _ready;
     private double _shown, _lastMs, _finishAt = -1;
     private string _status = "Avvio di CinecorePlayer";
@@ -23,7 +23,7 @@ internal sealed class StartupSplashView : Control
     public StartupSplashView()
     {
         IsVisible = false;
-        _frames = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => Step());
+        _frames = new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => Step());
         DetachedFromVisualTree += (_, _) => _frames.Stop();
     }
 
@@ -72,6 +72,8 @@ internal sealed class StartupSplashView : Control
         double entrance = 1 - Math.Pow(1 - Math.Clamp((now - 200) / 2600, 0, 1), 3);
         width *= .96 + .04 * entrance + .04 * exit * exit;
         var logo = new Rect((Bounds.Width - width) / 2, (Bounds.Height - width * 465 / 1500) / 2, width, width * 465 / 1500);
+        // Il logo e' piu' grande di come si mostra: rimpicciolito con le mezze misure, se no i bordi si seghettano.
+        using var smooth = ctx.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = Avalonia.Media.Imaging.BitmapInterpolationMode.MediumQuality });
         using (ctx.PushOpacity(.16 * Math.Clamp((now - 300) / 1600, 0, 1))) ctx.DrawImage(_ghost, logo);
         double edge = 1.08 * _shown / 100;
         var mask = new LinearGradientBrush

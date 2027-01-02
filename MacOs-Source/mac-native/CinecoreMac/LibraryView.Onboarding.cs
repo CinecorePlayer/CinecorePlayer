@@ -16,7 +16,7 @@ internal sealed partial class LibraryView
     private int _onboardingStep = -1;
     private DateTime _onboardingStepAt;
     private const int OnboardingSteps = 5;
-    private DispatcherTimer? _onboardingTimer;
+    private FrameTimer? _onboardingTimer;
 
     public bool OnboardingActive => _onboardingStep >= 0;
 
@@ -53,7 +53,7 @@ internal sealed partial class LibraryView
     {
         _onboardingStep = step;
         _onboardingStepAt = DateTime.UtcNow;
-        _onboardingTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) =>
+        _onboardingTimer ??= new FrameTimer(TimeSpan.FromMilliseconds(15), DispatcherPriority.Render, (_, _) =>
         {
             InvalidateVisual();
             if (_onboardingStep < 0 || (DateTime.UtcNow - _onboardingStepAt).TotalMilliseconds > 420) _onboardingTimer!.Stop();

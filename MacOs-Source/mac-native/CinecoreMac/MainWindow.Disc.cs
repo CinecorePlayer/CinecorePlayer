@@ -319,9 +319,25 @@ public sealed partial class MainWindow
     private bool SaveDvdResume(string file, double pos, double dur)
     {
         if (!MacDisc.TryResolve(file, out var disc) || disc.Kind != DiscKind.Dvd) return false;
-        if (_video.DvdNav is not { } nav) return true;
-        int title = nav.Title;
         string id = DvdIdentity(disc);
+        int title;
+#if CINECORE_WINDOWS
+        // Windows coi menu: titolo e punto li sa il DVD Navigator. Nei menu o negli avvisi si tiene il punto di prima.
+        if (WinDvdMenus(disc) is { } win)
+        {
+            if (!win.InTitle) return true;
+            title = win.Title;
+        }
+        else
+#endif
+        if (_video.DvdNav is { } nav) title = nav.Title;
+        else
+        {
+            // Senza menu (dritto al film): il titolo e' quello scelto dal menu dell'app, "" il principale.
+            if (id.Length == 0 || dur < 1200) return true;
+            MacSettings.Set("dvdDirect:" + id, pos > 60 && pos < dur - 180 ? (MacDisc.ChosenTitle(disc) ?? "") + "|" + pos.ToString("0.0", CultureInfo.InvariantCulture) : "");
+            return true;
+        }
         if (id.Length == 0 || title <= 0 || dur < 1200) return true;
         string key = "dvdResume:" + id;
         if (pos > 60 && pos < dur - 180) MacSettings.Set(key, title.ToString(CultureInfo.InvariantCulture) + "|" + pos.ToString("0.0", CultureInfo.InvariantCulture));
@@ -332,15 +348,37 @@ public sealed partial class MainWindow
     /// <summary>Disco con un punto salvato: appena parte, la scheda "Riprendi / Dal menu" (una volta per apertura).</summary>
     private void OfferDvdResume()
     {
-        if (_file is not { } file || _dvdResumeOffered == file || _video.ActiveDvdNav is null) return;
+        if (_file is not { } file || _dvdResumeOffered == file) return;
         if (!MacDisc.TryResolve(file, out var disc) || disc.Kind != DiscKind.Dvd) return;
+        bool menus = _video.ActiveDvdNav is not null;
+#if CINECORE_WINDOWS
+        menus |= WinDvdMenus(disc) is not null;
+#endif
+        if (!menus)
+        {
+            if (_video.DvdNav is not null || _hud.Position > 30) return; // film avviato dai menu, o gia' ripreso
+            _dvdResumeOffered = file;
+            var direct = MacSettings.Get("dvdDirect:" + DvdIdentity(disc), "").Split('|');
+            if (direct.Length != 2 || direct[0] != (MacDisc.ChosenTitle(disc) ?? "") || !double.TryParse(direct[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double at)) return;
+            OfferDvdPoint(0, at, "Riprendi da lì o guarda il film dall’inizio.", "Dall’inizio");
+            return;
+        }
         _dvdResumeOffered = file;
         string saved = MacSettings.Get("dvdResume:" + DvdIdentity(disc), "");
         var parts = saved.Split('|');
         if (parts.Length != 2 || !int.TryParse(parts[0], out int title) || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)) return;
+        OfferDvdPoint(title, seconds, "Riprendi da lì o guarda il disco dal menu.", "Dal menu");
+    }
+
+#if CINECORE_WINDOWS
+    /// <summary>Il DVD in corso se e' aperto coi menu del disco (non dritto su un titolo).</summary>
+    private WinDvd? WinDvdMenus(MacDisc.Source disc) => MacDvdNav.Enabled && MacDisc.ChosenTitle(disc) == null ? _video.WinDvd : null;
+#endif
+
+    private void OfferDvdPoint(int title, double seconds, string question, string other)
+    {
         _dvdResumePending = (title, seconds);
-        _hud.ShowChoicePrompt("Riprendi il film", $"Eri arrivato a {Fmt(seconds)}. Riprendi da lì o guarda il disco dal menu.",
-            ("disc-resume", "Riprendi"), ("disc-menu", "Dal menu"));
+        _hud.ShowChoicePrompt("Riprendi il film", $"Eri arrivato a {Fmt(seconds)}. " + question, ("disc-resume", "Riprendi"), ("disc-menu", other));
         DispatcherTimer.RunOnce(() => { if (_hud.RendererPromptVisible && _dvdResumePending != null) { _hud.HideRendererPrompt(); _dvdResumePending = null; } }, TimeSpan.FromSeconds(30));
     }
 
@@ -348,7 +386,12 @@ public sealed partial class MainWindow
     {
         var pending = _dvdResumePending;
         _dvdResumePending = null;
-        if (key != "disc-resume" || pending is not { } p || _video.ActiveDvdNav is not { } nav) return;
+        if (key != "disc-resume" || pending is not { } p) return;
+        if (p.Title == 0) { SeekTo(p.Seconds); return; }
+#if CINECORE_WINDOWS
+        if (_video.WinDvd is { } win) { win.PlayTitleAt(p.Title, p.Seconds); return; }
+#endif
+        if (_video.ActiveDvdNav is not { } nav) return;
         if (!nav.PlayTitleAt(p.Title, p.Seconds)) _osd.Show("Non riesco a riprendere il disco", 2400);
     }
 }

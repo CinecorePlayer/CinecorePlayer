@@ -475,6 +475,7 @@ internal sealed partial class LibraryView
         ctx.DrawText(ft, new Point(column.X, top));
     }
 
+
     /// <summary>Il testo del brano in corso: file .lrc accanto, archivio, poi LRCLIB e gli altri fornitori (MusicLyricsService).</summary>
     private void LoadMusicLyricsIfNeeded()
     {
@@ -648,7 +649,7 @@ internal sealed partial class LibraryView
                 _fsPreviousBackground?.Dispose();
                 _fsPreviousBackground = fade ? _fsBackground : null;
                 if (!fade) _fsBackground?.Dispose();
-                _fsBackground = built;
+                _fsBackground = built; _fsBackgroundReady = job;
                 _fsBackgroundFade = fade ? NowMs : -1;
                 if (fade) StartFsFrames();
                 _barGlassAt = 0; // il vetro della barra prende i colori nuovi
@@ -808,11 +809,22 @@ internal sealed partial class LibraryView
     private bool _miniPlayer;
 
     /// <summary>Mini player: la vista del brano occupa la finestra piccola; all'uscita torna la pagina di prima.</summary>
+    /// <summary>Sfondo e copertina del mini player pronti prima di mostrarlo (se no comparivano un attimo dopo: un lampo).</summary>
+    public async Task PrepareMiniAsync()
+    {
+        if (!MusicBarVisible) return;
+        RequestMusicBackground();
+        string art = _queue[_queueIndex].ArtPath ?? "";
+        for (int i = 0; i < 50 && (_fsBackground == null || _fsBackgroundFor != art || _fsBackgroundReady != _fsBackgroundJob || art.Length > 0 && Image(art, 400) == null); i++) await Task.Delay(10);
+    }
+    private int _fsBackgroundReady = -1;
+
     public void SetMiniPlayer(bool on)
     {
         _miniPlayer = on;
         // La coda aperta restava attiva sotto la finestrella: prendeva i clic e il suo tasto la chiudeva invece di aprirla.
         if (on) { _queueOpen = _queueShownOpen = false; _queueAnimStart = -1; }
+        if (on) RequestMusicBackground();
         // Il mini player non e' piu' il brano a schermo intero rimpicciolito con la barra sotto (titolo e copertina
         // comparivano due volte): e' la barra stessa, a tutta finestra, su vetro.
         if (_musicView != 0 || _fsExitStart >= 0) { _musicView = 0; _fsExitStart = -1; _fsEntryStart = -1; _fsPageCache?.Dispose(); _fsPageCache = null; }

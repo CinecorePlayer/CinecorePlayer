@@ -7,8 +7,8 @@
     <TargetFramework>net9.0</TargetFramework>
     <Nullable>enable</Nullable>
     <AssemblyName>CinecoreMac</AssemblyName>
-    <Version>0.1.3</Version>
-    <InformationalVersion>Beta 1.3</InformationalVersion>
+    <Version>0.1.4</Version>
+    <InformationalVersion>Beta 1.4</InformationalVersion>
     <RootNamespace>CinecoreMac</RootNamespace>
     <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -33,6 +33,7 @@
     <Compile Include="..\..\Engines\PlaybackResumeStore.cs" Link="Shared\PlaybackResumeStore.cs" />
     <Compile Include="..\..\Utilities\HiddenLibraryStore.cs" Link="Shared\HiddenLibraryStore.cs" />
     <Compile Include="..\..\Utilities\MusicTextIdentity.cs" Link="Shared\MusicTextIdentity.cs" />
+    <Compile Include="..\..\Utilities\MusicArtistDirectory.cs" Link="Shared\MusicArtistDirectory.cs" />
     <Compile Include="..\..\Utilities\MusicLyricsService*.cs" Link="Shared\%(Filename)%(Extension)" />
     <Compile Include="..\..\Utilities\LyricsSynchronization.cs" Link="Shared\LyricsSynchronization.cs" />
     <Compile Include="..\..\Utilities\ProviderBackoff.cs" Link="Shared\ProviderBackoff.cs" />
@@ -75,6 +76,7 @@
     <Compile Include="..\..\Utilities\SubtitleAligner.cs" Link="Shared\SubtitleAligner.cs" />
     <Compile Include="..\..\Utilities\SubtitleSyncCheck.cs" Link="Shared\SubtitleSyncCheck.cs" />
     <Compile Include="..\..\Audio\CinecoreAudioDsp.cs" Link="Shared\Audio\CinecoreAudioDsp.cs" />
+    <Compile Include="..\..\Audio\CinecoreAudioEnhance.cs" Link="Shared\Audio\CinecoreAudioEnhance.cs" />
     <Compile Include="..\..\Audio\AutomixAnalyzer.cs" Link="Shared\Audio\AutomixAnalyzer.cs" />
     <Compile Include="..\..\Audio\AutomixAnalyzer.Beats.cs" Link="Shared\Audio\AutomixAnalyzer.Beats.cs" />
     <Compile Include="..\..\Audio\AutomixPlanner.cs" Link="Shared\Audio\AutomixPlanner.cs" />

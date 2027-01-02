@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using CinecorePlayer2025.Utilities;
 using System;
 using System.Collections.Generic;

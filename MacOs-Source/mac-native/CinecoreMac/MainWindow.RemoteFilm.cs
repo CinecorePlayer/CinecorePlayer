@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -24,6 +25,18 @@ public sealed partial class MainWindow
     private bool _remoteFilmLoading;
     private bool _remoteFilmPreviewTried;
 
+    /// <summary>Copertina, dati e trama per la scheda Info del player: gli stessi che riceve il telefono.</summary>
+    private (string? Poster, string Meta, string? Overview) InfoFilm()
+    {
+        var film = RemoteFilm();
+        var item = _file is { } path ? _library.ItemFor(StreamIdentity(path)) : null;
+        var meta = new List<string>();
+        if (film?.Meta.Split(" · ").FirstOrDefault() is { Length: 4 } year && year.All(char.IsAsciiDigit)) meta.Add(year);
+        if (item?.Genres.Count > 0) meta.Add(string.Join(", ", item.Genres.Take(3).Select(g => L10n.T(g))));
+        if (item?.Rating is > 0) meta.Add("TMDb " + item.Rating.Value.ToString("0.0", CultureInfo.InvariantCulture));
+        return (film?.Poster, string.Join("    ", meta), film?.Overview);
+    }
+
     private RemoteFilmData? RemoteFilm()
     {
         string? path = _gatePending?.File ?? _file;
@@ -34,7 +47,7 @@ public sealed partial class MainWindow
             _remoteFilmAt = 0;
             _remoteFilmPreviewTried = false;
         }
-        if (path == null || (!_remoteStateRequested && !_remoteCompanionRequested)) return _remoteFilm;
+        if (path == null || (!_remoteStateRequested && !_remoteCompanionRequested && !_hud.InfoOpen)) return _remoteFilm;
         long now = Environment.TickCount64;
         if (_remoteFilmLoading || _remoteFilmAt != 0 && now - _remoteFilmAt < 5000) return _remoteFilm;
         _remoteFilmAt = now;

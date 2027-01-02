@@ -20,7 +20,7 @@ public sealed class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             string? file = desktop.Args is { Length: > 0 } a ? a[0] : null;
-            var window = new MainWindow(file);
+            var window = new MainWindow(file) { StartupFiles = desktop.Args ?? System.Array.Empty<string>() };
             desktop.MainWindow = window;
             // File aperti da Finder ("Apri con", trascinati sull'icona): su macOS arrivano come evento, non come argomento.
             if (TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime activatable)

@@ -64,7 +64,10 @@ internal sealed class HdrAnalysisView : Control
     private bool _exporting;
     private string? _exportNote;
     private DateTime _exportNoteAt;
-    private IImage? _background;
+    // Fondo: lo stesso dei grafici della musica, con i colori del film.
+    private WriteableBitmap? _back, _backPrevious;
+    private bool _tintFinal;
+    private long _tintAt;
     private bool _dragging;
     private double _dragSeconds = double.NaN;
 
@@ -130,7 +133,13 @@ internal sealed class HdrAnalysisView : Control
         _liveView = PositionProvider != null;
         _holdFull = _liveView;
         _openedAt = DateTime.UtcNow;
-        _background = LoadBackground(backdropPath);
+        _back = _backPrevious = null; _tintFinal = false;
+        _ = Task.Run(() =>
+        {
+            float[]? seed = null;
+            try { if (backdropPath != null && File.Exists(backdropPath)) seed = LibraryView.ReadSeed(backdropPath, 48); } catch { }
+            if (seed != null) Dispatcher.UIThread.Post(() => { if (_cts == cts) SetTint(seed); });
+        });
         IsVisible = true; Focus();
         InvalidateVisual();
         // Priorita' normale (voce 11 di Windows): in Background, con la scheda che si ridisegna di continuo, scattava una
@@ -158,7 +167,7 @@ internal sealed class HdrAnalysisView : Control
                     Dispatcher.UIThread.Post(() => { if (_cts == cts) { _result = declared; _running = false; InvalidateVisual(); } });
                     return;
                 }
-                var cached = HdrAnalyzer.TryLoadCached(path, SampleCount);
+                var cached = HdrAnalyzer.TryLoadCached(path, SampleCount, channels: true);
                 if (cached != null)
                 {
                     Dispatcher.UIThread.Post(() => { if (_cts == cts) { _result = cached; _running = false; InvalidateVisual(); } });
@@ -208,16 +217,61 @@ internal sealed class HdrAnalysisView : Control
         InvalidateVisual();
     }
 
-    private static IImage? LoadBackground(string? path)
+    /// <summary>Lo sfondo dei grafici della musica (stessa funzione), con i colori del film al posto della copertina.</summary>
+    private void SetTint(float[] seed)
     {
-        try
+        _tintFinal = true;
+        double aspect = Bounds.Height > 0 ? Bounds.Width / Bounds.Height : 16 / 9.0;
+        var cts = _cts;
+        _ = Task.Run(() =>
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
-            using var stream = File.OpenRead(path);
-            // Piccolissima: allargata diventa una sfocatura morbida (come BuildBackground di Windows).
-            return Bitmap.DecodeToWidth(stream, 48, BitmapInterpolationMode.HighQuality);
+            var built = LibraryView.BuildMusicBackground(seed, 48, aspect);
+            Dispatcher.UIThread.Post(() => { if (_cts != cts) { built.Dispose(); return; } _backPrevious = _back; _back = built; _tintAt = Environment.TickCount64; InvalidateVisual(); });
+        });
+    }
+
+    private void DrawBackground(DrawingContext ctx, Rect page)
+    {
+        double t = _exporting ? 1 : Math.Clamp((Environment.TickCount64 - _tintAt) / 600.0, 0, 1);
+        ctx.FillRectangle(B(Color.FromRgb(18, 20, 26)), page);
+        using (ctx.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.HighQuality }))
+        {
+            if (_backPrevious != null && t < 1) ctx.DrawImage(_backPrevious, new Rect(_backPrevious.Size), page);
+            if (_back != null) using (ctx.PushOpacity(t)) ctx.DrawImage(_back, new Rect(_back.Size), page);
         }
-        catch { return null; }
+        ctx.FillRectangle(new LinearGradientBrush
+        {
+            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+            GradientStops = { new GradientStop(Color.FromArgb(0, 0, 0, 0), 0), new GradientStop(Color.FromArgb(72, 0, 0, 0), 1) },
+        }, new Rect(0, page.Height * .62, page.Width, page.Height * .38));
+        if (t < 1) Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
+    }
+
+    /// <summary>I colori del fotogramma misurato, ridotti come fa ReadSeed con una copertina.</summary>
+    private static float[]? SeedFrom(HdrAnalyzer.ScopeData data)
+    {
+        const int side = 48;
+        int w = data.PictureWidth, x0 = (int)data.PictureActiveX, y0 = (int)data.PictureActiveY, aw = (int)data.PictureActiveWidth, ah = (int)data.PictureActiveHeight;
+        if (w <= 0 || aw < 2 || ah < 2 || data.Picture.Length != w * data.PictureHeight * 4) return null;
+        var seed = new float[side * side * 3]; double sum = 0;
+        for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++)
+            {
+                int o = (Math.Clamp(y0 + y * ah / side, 0, data.PictureHeight - 1) * w + Math.Clamp(x0 + x * aw / side, 0, w - 1)) * 4, d = (y * side + x) * 3;
+                for (int c = 0; c < 3; c++) sum += seed[d + c] = data.Picture[o + 2 - c] / 255f;
+            }
+        if (sum / seed.Length <= .02) return null; // un fotogramma nero non ha colori da dare
+        // Un fotogramma solo, spesso buio, non e' una copertina: luce media portata a quella di una copertina e colori
+        // raccolti verso la tinta media, altrimenti restava una macchia accesa sul nero.
+        var mean = new double[3];
+        for (int i = 0; i < seed.Length; i++) mean[i % 3] += seed[i] * 3.0 / seed.Length;
+        double light = Math.Max(.01, .2126 * mean[0] + .7152 * mean[1] + .0722 * mean[2]), k = .30 / light, grey = .30;
+        for (int i = 0; i < seed.Length; i++)
+        {
+            double tint = grey + (mean[i % 3] * k - grey) * .7, own = Math.Min(.8, seed[i] * k);
+            seed[i] = (float)Math.Clamp(tint * .8 + own * .2, 0, 1);
+        }
+        return seed;
     }
 
     // ------------------------------------------------------------------ tempo reale
@@ -320,6 +374,7 @@ internal sealed class HdrAnalysisView : Control
         lock (data)
         {
             RenderView(data);
+            if (!_tintFinal && !_exporting && SeedFrom(data) is { } seed) SetTint(seed);
             switch (_liveChart)
             {
                 case 0: RenderWave(data); break;
@@ -390,7 +445,7 @@ internal sealed class HdrAnalysisView : Control
 
     // Parade RGB (come negli strumenti di correzione colore): gli stessi conteggi della forma d'onda, un canale per
     // riquadro. Mostra le dominanti (un canale piu' alto sui grigi) e il canale che satura per primo nelle alte luci.
-    private static readonly int[] ParadeInk = { 0xFF5A52, 0x4EE36A, 0x5C8DFF };
+    private static readonly int[] ParadeInk = { 0xEE7670, 0x74D394, 0x7AA2F7 };
 
     private void RenderParade(HdrAnalyzer.ScopeData data)
     {
@@ -478,7 +533,7 @@ internal sealed class HdrAnalysisView : Control
     // ------------------------------------------------------------------ testo e numeri
 
     private static string[] LiveCharts => new[] { "Forma d'onda", "Parade RGB", "Cromaticità", "Vettorscopio", "Falsi colori", "Ultimo minuto" };
-    private static string[] FilmCharts => new[] { "Luminosità nel film", "Distribuzione", "Colori" };
+    private static string[] FilmCharts => new[] { "Luminosità nel film", "Distribuzione", "Canali RGB", "Colori" };
 
     private double U(double v) => v * Math.Max(0.7, Bounds.Height / 1080);
     private static IBrush B(Color c) => new SolidColorBrush(c);
@@ -493,6 +548,8 @@ internal sealed class HdrAnalysisView : Control
     private double BigPx => Math.Max(18, U(40));
     private double MediumPx => Math.Max(13, U(24));
     private double SmallPx => Math.Max(11, U(17));
+    private double MetricPx => Math.Min(U(40), Bounds.Width * .027);
+    private double ValuePx => Math.Max(16, U(34));
     private double LabelPx => Math.Max(11, U(19));
     private double LineH(double px) => Math.Round(px * 1.25);
 
@@ -519,12 +576,12 @@ internal sealed class HdrAnalysisView : Control
 
     private static string Clock(double seconds)
     {
-        var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        var t = TimeSpan.FromSeconds(Math.Floor(Math.Max(0, seconds)));
         return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
     }
 
     private static string Share(double value) =>
-        value <= 0 ? "0%" : value < 0.0005 ? "<0,1%"
+        value <= 0 ? "0%" : value < 0.0005 ? "<" + 0.1.ToString(CultureInfo.CurrentCulture) + "%"
         : value >= 0.9995 ? "100%"
         : (value * 100).ToString(value < 0.1 || value > 0.9 ? "0.#" : "0", CultureInfo.CurrentCulture) + "%";
 
@@ -536,12 +593,14 @@ internal sealed class HdrAnalysisView : Control
 
     private double AxisTopNits()
     {
+        if (_result is { IsHdr: false }) return HdrAnalyzer.SdrReferenceWhite; // l'SDR non puo' andare oltre
         double need = Math.Max(_result?.MeasuredPeakNits ?? 0, _result?.DeclaredMaxCll ?? 0) * 1.04;
         return AxisTops.FirstOrDefault(top => top >= need, 10000);
     }
 
     private double LiveTopNits()
     {
+        if (_result is { IsHdr: false }) return HdrAnalyzer.SdrReferenceWhite;
         double need = Math.Max(Math.Max(_result?.MeasuredPeakNits ?? 0, _result?.DeclaredMaxCll ?? 0), _liveHoldPeak) * 1.04;
         return need <= 0 ? 1000 : AxisTops.FirstOrDefault(top => top >= need, 10000);
     }
@@ -583,7 +642,10 @@ internal sealed class HdrAnalysisView : Control
     // ------------------------------------------------------------------ disposizione
 
     private bool CanPick => _result is { Error: null, BaseLayerNotMeasurable: false };
-    private bool CanExport => CanPick && (_result!.Samples.Count > 0 || _liveStats != null);
+    private bool CanExport => CanPick && (_liveView || !_running) && (_result!.Samples.Count > 0 || _liveStats != null);
+
+    private double LegendH => LineH(SmallPx) + U(24);
+    private double BandsH => LineH(SmallPx) + U(26);
 
     private void LayoutView()
     {
@@ -605,20 +667,30 @@ internal sealed class HdrAnalysisView : Control
         _vPlay = new Rect(m - U(8), _vTimeRow.Top, U(40), U(40));
         double timeW = Measure("00:00:00", SmallPx, Regular) + U(10);
         _vTimeline = new Rect(new Point(_vPlay.Right + U(14) + timeW + U(18), _vTimeRow.Top), new Point(_vTimeRow.Right - timeW - U(18), _vTimeRow.Bottom));
-        double numbersH = LineH(BigPx) + LineH(SmallPx) + U(6);
-        _vNumbers = new Rect(m, _vTimeRow.Top - U(timeline ? 48 : 30) - numbersH, w - m * 2, numbersH);
-
-        double contentTop = top + pickerH + U(70), contentBottom = _vNumbers.Top - U(56), gap = U(56);
-        double videoW = (w - m * 2 - gap) * 0.46, videoH = videoW * 9 / 16;
-        if (videoH > contentBottom - contentTop) { videoH = Math.Max(U(120), contentBottom - contentTop); videoW = videoH * 16 / 9; }
-        double y = contentTop + Math.Max(0, (contentBottom - contentTop - videoH) / 2);
-        _vVideo = new Rect(m, y, videoW, videoH);
-        _vChart = new Rect(_vVideo.Right + gap, y, Math.Max(10, w - m - (_vVideo.Right + gap)), videoH);
+        // Una griglia sola per tutte le schede: menu e titolo in alto, grafici in mezzo, valori in colonne uguali sotto.
+        double numbersH = LineH(SmallPx) + U(7) + LineH(MetricPx);
+        _vNumbers = new Rect(m, _vTimeRow.Top - U(timeline ? 58 : 30) - numbersH, w - m * 2, numbersH);
+        double contentTop = top + pickerH + U(10) + LineH(SmallPx) + U(50);
+        double contentBottom = _vNumbers.Top - U(52), gap = U(64);
+        double available = Math.Max(U(120), contentBottom - contentTop);
         if (!_liveView)
         {
             _vVideo = default;
-            _vChart = new Rect(m, contentTop, w - m * 2, Math.Max(40, contentBottom - contentTop));
+            _vChart = new Rect(m, contentTop, w - m * 2, available);
+            return;
         }
+
+        // Due colonne uguali. Legenda e asse temporale restano fuori dall'altezza del fotogramma.
+        double column = Math.Max(1, (w - m * 2 - gap) / 2);
+        double above = _liveChart is 1 or 2 or 5 ? LegendH : 0;
+        double below = _liveChart switch { 4 => BandsH, 5 => U(30), _ => 0 };
+        double aspect = _viewBitmap != null ? _viewSource.Width / Math.Max(1, _viewSource.Height) : 16 / 9.0;
+        double videoH = Math.Min(column / Math.Max(.01, aspect), available - above - below);
+        double videoW = videoH * aspect;
+        double plotH = _liveChart is 2 or 3 ? Math.Min(column, available - above - below) : videoH;
+        double y = contentTop + (available - above - plotH - below) / 2;
+        _vChart = new Rect(m + column + gap, y, column, above + plotH + below);
+        _vVideo = new Rect(m + (column - videoW) / 2, y + above + (plotH - videoH) / 2, videoW, videoH);
     }
 
     // ------------------------------------------------------------------ disegno
@@ -646,18 +718,7 @@ internal sealed class HdrAnalysisView : Control
         double t = Math.Clamp((DateTime.UtcNow - _openedAt).TotalMilliseconds / 260, 0, 1);
         if (t < 1 && !_exporting) Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
         using var fade = ctx.PushOpacity(_exporting ? 1 : 1 - Math.Pow(1 - t, 3));
-        ctx.FillRectangle(B(Color.FromRgb(8, 11, 15)), page);
-        if (_background != null)
-        {
-            using (ctx.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.HighQuality }))
-            {
-                var size = _background.Size;
-                double cover = Math.Max(page.Width / size.Width, page.Height / size.Height);
-                double bw = size.Width * cover, bh = size.Height * cover;
-                ctx.DrawImage(_background, new Rect(size), new Rect((page.Width - bw) / 2, (page.Height - bh) / 2, bw, bh));
-            }
-            ctx.FillRectangle(B(Color.FromArgb(200, 6, 9, 13)), page);
-        }
+        DrawBackground(ctx, page);
         _alpha = 1;
         LayoutView();
         var result = _result;
@@ -682,7 +743,7 @@ internal sealed class HdrAnalysisView : Control
             if (_vExport.Width > 0) Say(ctx, "Esporta", LabelPx, Regular, A(_vExport.Contains(_mouse) ? 255 : 150), _vExport.Left, _vExport.Top);
         }
         string sub = _title + (result != null ? "   ·   " + FormatLine(result) : "   ·   Leggo il file…");
-        SayIn(ctx, sub, SmallPx, Regular, A(135), new Rect(_vChartPicker.Left, _vChartPicker.Bottom + U(10), Bounds.Width - _vChartPicker.Left - U(64), LineH(SmallPx) + 4));
+        SayIn(ctx, sub, SmallPx, Regular, A(165), new Rect(_vChartPicker.Left, _vChartPicker.Bottom + U(10), Bounds.Width - _vChartPicker.Left - U(64), LineH(SmallPx) + 4));
 
         // Niente barra di avanzamento sotto i menu (come su Windows, l'utente: "non serve a niente"): l'analisi del film
         // intero si vede nel suo grafico ("Analizzo il film…").
@@ -699,7 +760,7 @@ internal sealed class HdrAnalysisView : Control
         {
             string message = result.Error != null ? "Non sono riuscito a leggere i fotogrammi di questo file."
                 : "Dolby Vision profilo 5: l'immagine di base non è HDR10 e i nit non si possono misurare da qui.";
-            SayIn(ctx, message, LabelPx, Regular, A(190), new Rect(_vChartPicker.Left, Bounds.Height / 2 - U(20), Bounds.Width - U(128), U(40)));
+            DrawWaiting(ctx, new Rect(Bounds.Size), message);
             return;
         }
 
@@ -734,43 +795,60 @@ internal sealed class HdrAnalysisView : Control
             ctx.DrawImage(image, source, target);
     }
 
+    private double _shownProgress;
+
+    /// <summary>Attesa: testo al centro dell'area e, se si sa quanto manca, percentuale e barra sottile sotto.</summary>
+    private void DrawWaiting(DrawingContext ctx, Rect area, string text, double? progress = null)
+    {
+        double px = progress == null ? LabelPx : ValuePx;
+        double tw = Measure(text, px, progress == null ? Regular : Semibold), y = area.Center.Y - LineH(px) / 2;
+        if (progress is not { } p) { _shownProgress = 0; Say(ctx, text, px, Regular, A(165), area.Center.X - tw / 2, y); return; }
+        p = Math.Clamp(p, 0, 1);
+        _shownProgress = p < _shownProgress ? p : _shownProgress + (p - _shownProgress) * .12;
+        if (p - _shownProgress > .001) Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
+        double width = Math.Min(U(420), area.Width), bar = Math.Max(3, U(5));
+        y -= U(34);
+        Say(ctx, text, px, Semibold, A(250), area.Center.X - tw / 2, y);
+        var rail = new Rect(area.Center.X - width / 2, y + LineH(px) + U(24), width, bar);
+        ctx.DrawRectangle(B(Ink(A(45))), null, rail, bar / 2, bar / 2);
+        ctx.DrawRectangle(B(Ink(A(240))), null, new Rect(rail.X, rail.Y, Math.Max(bar, width * _shownProgress), bar), bar / 2, bar / 2);
+        string percent = (int)Math.Round(_shownProgress * 100) + "%";
+        Say(ctx, percent, SmallPx, Regular, A(165), area.Center.X - Measure(percent, SmallPx, Regular) / 2, rail.Bottom + U(16));
+    }
+
     private void DrawVideo(DrawingContext ctx)
     {
         var r = _vVideo;
         using (ctx.PushClip(new RoundedRect(r, U(12))))
         {
-            ctx.FillRectangle(B(Color.FromRgb(4, 5, 7)), r);
-            if (_viewBitmap != null)
-            {
-                double aspect = _viewSource.Width / Math.Max(1, _viewSource.Height);
-                double w = r.Width, h = w / aspect;
-                if (h > r.Height) { h = r.Height; w = h * aspect; }
-                DrawImage(ctx, _viewBitmap, _viewSource, new Rect(r.Left + (r.Width - w) / 2, r.Top + (r.Height - h) / 2, w, h));
-            }
-            else SayIn(ctx, "In attesa del fotogramma…", SmallPx, Regular, A(120), new Rect(r.Left + U(20), r.Top + r.Height / 2 - U(10), r.Width - U(40), U(24)));
+            if (_viewBitmap != null) DrawImage(ctx, _viewBitmap, _viewSource, r);
+            else DrawWaiting(ctx, r, "In attesa del fotogramma…");
         }
     }
 
-    private void DrawLegendRow(DrawingContext ctx, (string Label, int Kind)[] items, string? value = null, string? valueLabel = null)
+    /// <summary>Legenda sopra il grafico (media piena, picco tenue, spazi colore) e, a destra, il valore sotto il puntatore.</summary>
+    private void DrawLegendRow(DrawingContext ctx, (string Label, int Kind)[] items, string? detail = null)
     {
-        double baseline = _vChart.Top + LineH(MediumPx);
-        double smallTop = baseline - LineH(SmallPx), x = _vChart.Left;
-        foreach (var (text, kind) in items.Where(item => item.Kind >= 10))
+        double x = _vChart.Left, y = _vChart.Top;
+        foreach (var (text, kind) in items)
         {
-            double sw = U(22), sy = smallTop + LineH(SmallPx) * .55;
-            ctx.DrawLine(new Pen(B(GamutColors[kind - 10]), Math.Max(2, U(3))), new Point(x, sy), new Point(x + sw, sy));
-            x += sw + U(10);
-            Say(ctx, text, SmallPx, Regular, A(165), x, smallTop);
+            var color = kind >= 10 ? GamutColors[kind - 10] : Ink(A(kind == 0 ? 245 : 120));
+            double bar = Math.Max(2, U(3));
+            ctx.DrawRectangle(B(color), null, new Rect(x, Math.Round(y + LineH(SmallPx) * .5 - bar / 2), U(22), bar), bar / 2, bar / 2);
+            x += U(32);
+            Say(ctx, text, SmallPx, Regular, A(185), x, y);
             x += Measure(text, SmallPx, Regular) + U(30);
         }
-        if (!string.IsNullOrEmpty(value))
+        if (detail != null)
         {
-            double vw = Measure(value!, MediumPx, Semibold), vx = _vChart.Right - vw;
-            Say(ctx, value!, MediumPx, Semibold, A(245), vx, baseline - LineH(MediumPx));
-            if (!string.IsNullOrEmpty(valueLabel))
-                Say(ctx, valueLabel!, SmallPx, Regular, A(165), vx - U(12) - Measure(valueLabel!, SmallPx, Regular), smallTop);
+            double width = Math.Max(0, _vChart.Right - x);
+            double px = Math.Min(SmallPx, SmallPx * width / Math.Max(1, Measure(detail, SmallPx, Regular)));
+            if (px >= 10)
+                Say(ctx, detail, px, Regular, A(230), _vChart.Right - Measure(detail, px, Regular), y);
+            else
+                SayIn(ctx, detail, 10, Regular, A(230), new Rect(_vChart.Left, y + LineH(SmallPx), _vChart.Width, U(24)));
         }
-        _vPlot = new Rect(new Point(_vChart.Left, baseline + U(26)), new Point(_vChart.Right, Math.Max(baseline + U(40), _vChart.Bottom)));
+        _vPlot = new Rect(new Point(_vChart.Left, y + LegendH), new Point(_vChart.Right, Math.Max(y + LegendH + U(20), _vChart.Bottom)));
     }
 
     private static Pen Dashed(Color color, double thickness) => new(B(color), thickness, new DashStyle(new double[] { 4, 3 }, 0));
@@ -795,16 +873,15 @@ internal sealed class HdrAnalysisView : Control
             var live = _liveStats;
             if (live == null)
             {
-                SayIn(ctx, _live == null ? "Preparo gli strumenti…" : "Misuro il fotogramma…", LabelPx, Regular, A(150),
-                    new Rect(_vChart.Left, _vChart.Top + _vChart.Height / 2 - U(14), _vChart.Width, U(30)));
+                DrawWaiting(ctx, _vChart, _live == null ? "Preparo gli strumenti…" : "Misuro il fotogramma…");
                 return;
             }
             double top = LiveTopNits(), topPq = HdrAnalyzer.NitsToPq(top);
+            _vPlot = _vChart;
             switch (_liveChart)
             {
                 case 0:
                 {
-                    DrawLegendRow(ctx, new[] { ("rosso, verde e blu", 0) }, Nits(live.PeakNits) + " nit", "picco");
                     var plot = new Rect(new Point(_vPlot.Left, _vPlot.Top), new Point(_vPlot.Right - gutter, _vPlot.Bottom));
                     if (_waveBitmap != null)
                     {
@@ -812,62 +889,42 @@ internal sealed class HdrAnalysisView : Control
                         DrawImage(ctx, _waveBitmap, new Rect(0, HdrAnalyzer.ScopeData.WaveLevels - shown, HdrAnalyzer.ScopeData.WaveColumns, shown), plot);
                     }
                     DrawRightScale(ctx, plot, top, topPq, plot.Right + U(14));
-                    if (_result?.DeclaredMaxCll is int declared && declared < top)
-                    {
-                        double y = YOf(plot, declared, topPq);
-                        ctx.DrawLine(Dashed(Ink(A(150)), Math.Max(1, U(1.4))), new Point(plot.Left, y), new Point(plot.Right, y));
-                        Say(ctx, "MaxCLL", SmallPx, Regular, A(150), plot.Left + U(6), y - LineH(SmallPx) - U(2));
-                    }
                     break;
                 }
                 case 1:
                 {
-                    DrawLegendRow(ctx, new[] { ("rosso, verde e blu affiancati", 0) }, Nits(live.PeakNits) + " nit", "picco");
-                    var plot = new Rect(new Point(_vPlot.Left, _vPlot.Top), new Point(_vPlot.Right - gutter, _vPlot.Bottom - U(30)));
-                    double gap = U(14), each = (plot.Width - gap * 2) / 3;
+                    var plot = new Rect(new Point(_vPlot.Left, _vPlot.Top + LegendH), new Point(_vPlot.Right - gutter, _vPlot.Bottom));
+                    double gap = U(34), each = (plot.Width - gap * 2) / 3;
                     double shown = topPq * HdrAnalyzer.ScopeData.WaveLevels;
-                    string[] names = { "R", "G", "B" };
                     for (int c = 0; c < 3; c++)
                     {
                         var part = new Rect(plot.Left + c * (each + gap), plot.Top, each, plot.Height);
-                        ctx.FillRectangle(B(Ink(A(8))), part);
+                        ctx.DrawLine(new Pen(B(Ink(A(40))), 1), part.BottomLeft, part.BottomRight);
                         if (_paradeBitmap != null)
                             DrawImage(ctx, _paradeBitmap, new Rect(c * HdrAnalyzer.ScopeData.WaveColumns, HdrAnalyzer.ScopeData.WaveLevels - shown, HdrAnalyzer.ScopeData.WaveColumns, shown), part);
-                        var ink = Color.FromArgb((byte)A(230), (byte)(ParadeInk[c] >> 16), (byte)(ParadeInk[c] >> 8), (byte)ParadeInk[c]);
-                        ctx.DrawText(Text(names[c], SmallPx, Semibold, ink), new Point(part.Left + (part.Width - Measure(names[c], SmallPx, Semibold)) / 2, plot.Bottom + U(8)));
+                        DrawChannelName(ctx, c, part.Center.X - Measure(ChannelNames[c], LabelPx, Semibold) / 2, _vPlot.Top);
                     }
                     DrawRightScale(ctx, plot, top, topPq, plot.Right + U(14));
-                    if (_result?.DeclaredMaxCll is int declared && declared < top)
-                    {
-                        double y = YOf(plot, declared, topPq);
-                        ctx.DrawLine(Dashed(Ink(A(150)), Math.Max(1, U(1.4))), new Point(plot.Left, y), new Point(plot.Right, y));
-                        Say(ctx, "MaxCLL", SmallPx, Regular, A(150), plot.Left + U(6), y - LineH(SmallPx) - U(2));
-                    }
                     break;
                 }
                 case 2:
                 {
-                    string beyond = live.GamutMeasured ? Share(1 - live.GamutRec709) : "—";
-                    DrawLegendRow(ctx, new[] { ("Rec.709", 10), ("P3", 11), ("BT.2020", 12) }, beyond, "oltre Rec.709");
-                    double height = _vPlot.Height, width = Math.Round(height * HdrAnalyzer.ScopeData.ChromaMaxX / HdrAnalyzer.ScopeData.ChromaMaxY);
-                    if (width > _vPlot.Width) { width = _vPlot.Width; height = Math.Round(width * HdrAnalyzer.ScopeData.ChromaMaxY / HdrAnalyzer.ScopeData.ChromaMaxX); }
-                    DrawChromaPlot(ctx, new Rect(_vPlot.Left + (_vPlot.Width - width) / 2, _vPlot.Top, width, height));
+                    DrawLegendRow(ctx, new[] { ("Rec.709", 10), ("P3", 11), ("BT.2020", 12) });
+                    DrawChromaPlot(ctx, ChromaArea(_vPlot), _chromaBitmap);
                     break;
                 }
                 case 3:
                 {
-                    DrawLegendRow(ctx, new[] { ("tinta e saturazione", 0) });
                     double d = Math.Min(_vPlot.Width, _vPlot.Height) - U(40);
                     DrawVectorPlot(ctx, new Rect(_vPlot.Left + (_vPlot.Width - d) / 2, _vPlot.Top + U(20), d, d));
                     break;
                 }
                 case 4:
-                    DrawLegendRow(ctx, new[] { ("fasce di luminosità", 0) });
                     DrawFalseColorPlot(ctx, _vPlot);
                     break;
                 default:
                 {
-                    DrawLegendRow(ctx, new[] { ("media", 0), ("picco", 1) }, Nits(live.AverageNits) + " nit", "media ora");
+                    DrawLegendRow(ctx, new[] { ("media", 0), ("picco", 1) });
                     var plot = new Rect(new Point(_vPlot.Left, _vPlot.Top), new Point(_vPlot.Right - gutter, _vPlot.Bottom - U(30)));
                     DrawRightScale(ctx, plot, top, topPq, plot.Right + U(14));
                     Say(ctx, "60 s fa", SmallPx, Regular, A(130), plot.Left, plot.Bottom + U(8));
@@ -884,9 +941,8 @@ internal sealed class HdrAnalysisView : Control
                             peak.Add(new Point(x, YOf(plot, entry.Peak, topPq)));
                             average.Add(new Point(x, YOf(plot, entry.Average, topPq)));
                         }
-                        DrawCurves(ctx, plot, average, peak);
-                        CurveLabel(ctx, plot, average, "media", 230);
-                        CurveLabel(ctx, plot, peak, "picco", 140);
+                        DrawSoftCurve(ctx, plot, peak.ToArray(), White, false);
+                        DrawSoftCurve(ctx, plot, average.ToArray(), White, true);
                     }
                     else SayIn(ctx, "Avvia il film: qui scorre l'ultimo minuto.", SmallPx, Regular, A(120), new Rect(plot.Left, plot.Top + plot.Height / 2 - U(10), plot.Width, U(24)));
                     break;
@@ -895,72 +951,85 @@ internal sealed class HdrAnalysisView : Control
             return;
         }
 
-        if (result == null || result.Samples.Count == 0)
+        // I grafici compaiono finiti: riempiendosi a pezzi cambiavano scala e valori a ogni passo.
+        if (result == null || result.Samples.Count == 0 || _running && !_exporting)
         {
-            SayIn(ctx, "Analizzo il film…", LabelPx, Regular, A(150), new Rect(_vChart.Left, _vChart.Top + _vChart.Height / 2 - U(14), _vChart.Width, U(30)));
+            DrawWaiting(ctx, new Rect(64, 0, Math.Max(1, Bounds.Width - 128), Bounds.Height), "Analizzo il film", _running ? _progress : null);
             return;
         }
         switch (_filmChart)
         {
             case 0: DrawFilmTime(ctx, result, gutter); break;
             case 1: DrawFilmHistogram(ctx, result); break;
+            case 2: DrawFilmChannels(ctx, result); break;
             default: DrawFilmColours(ctx, result); break;
         }
     }
 
-    private static StreamGeometry Polyline(IReadOnlyList<Point> points, bool closeToBottom = false, double bottom = 0)
+    private const int White = -1;
+
+    private static int Nearest(IReadOnlyList<HdrAnalyzer.Sample> samples, double seconds)
     {
-        var geo = new StreamGeometry();
-        using var g = geo.Open();
-        g.BeginFigure(points[0], closeToBottom);
-        for (int i = 1; i < points.Count; i++) g.LineTo(points[i]);
-        if (closeToBottom) { g.LineTo(new Point(points[^1].X, bottom)); g.LineTo(new Point(points[0].X, bottom)); }
-        g.EndFigure(closeToBottom);
-        return geo;
+        int nearest = 0;
+        for (int i = 1; i < samples.Count; i++) if (Math.Abs(samples[i].Time - seconds) < Math.Abs(samples[nearest].Time - seconds)) nearest = i;
+        return nearest;
     }
 
-    /// <summary>Due curve come nei grafici della musica: la principale piena con l'area sfumata, la seconda tenue.</summary>
-    private void DrawCurves(DrawingContext ctx, Rect plot, IReadOnlyList<Point> main, IReadOnlyList<Point> faint)
+    /// <summary>Un valore per fotogramma ridotto a una curva morbida di ~110 punti: i campioni grezzi facevano un pettine.</summary>
+    private static Point[] FilmCurve(HdrAnalyzer.Result result, Rect plot, double topPq, Func<HdrAnalyzer.Sample, double> nits)
     {
-        _frameStamp++;
-        if (main.Count < 2) return;
-        using (ctx.PushClip(plot.Inflate(new Thickness(0, 2))))
+        var samples = result.Samples;
+        int group = Math.Max(1, samples.Count / 110);
+        double duration = Math.Max(1, result.Duration);
+        var points = new List<Point>();
+        for (int i = 0; i < samples.Count; i += group)
         {
-            var fill = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(Ink(A(90)), 0), new GradientStop(Ink(A(4)), 1) }
-            };
-            ctx.DrawGeometry(fill, null, Polyline(main, true, plot.Bottom));
-            if (faint.Count > 1) ctx.DrawGeometry(null, new Pen(B(Ink(A(110))), Math.Max(1, U(1.4)), lineJoin: PenLineJoin.Round), Polyline(faint));
-            ctx.DrawGeometry(null, new Pen(B(Ink(A(240))), Math.Max(1.5, U(2.4)), lineJoin: PenLineJoin.Round), Polyline(main));
+            double sum = 0, time = 0; int n = 0;
+            for (int k = Math.Max(0, i - group); k < Math.Min(samples.Count, i + group * 2); k++) { sum += HdrAnalyzer.NitsToPq(nits(samples[k])); time += samples[k].Time; n++; }
+            points.Add(new Point(plot.Left + time / n / duration * plot.Width, plot.Bottom - Math.Clamp(sum / n / topPq, 0, 1) * plot.Height));
+        }
+        // La media di gruppo cade dentro i bordi: la curva arriva comunque da un capo all'altro del film.
+        if (points.Count > 1) { points.Insert(0, new Point(plot.Left, points[0].Y)); points.Add(new Point(plot.Right, points[^1].Y)); }
+        return points.ToArray();
+    }
+
+    /// <summary>Dove sta il film e, sotto il puntatore, il momento indicato.</summary>
+    private void DrawFilmMarks(DrawingContext ctx, Rect plot, double duration, HdrAnalyzer.Sample? hover)
+    {
+        double now = PositionProvider != null ? Now() : 0;
+        if (now > 0 && now <= duration && !_exporting)
+        {
+            double x = plot.Left + now / duration * plot.Width;
+            ctx.DrawLine(new Pen(B(UiTheme.WithAlpha(UiTheme.Accent, (byte)A(230))), Math.Max(1.5, U(2))), new Point(x, plot.Top), new Point(x, plot.Bottom));
+        }
+        if (hover is { } sample)
+        {
+            double x = plot.Left + sample.Time / duration * plot.Width;
+            ctx.DrawLine(new Pen(B(Ink(A(130))), 1), new Point(x, plot.Top), new Point(x, plot.Bottom));
         }
     }
 
-    private void CurveLabel(DrawingContext ctx, Rect plot, IReadOnlyList<Point> curve, string text, int alpha)
-    {
-        if (curve.Count == 0) return;
-        var end = curve[^1];
-        double tw = Measure(text, SmallPx, Regular);
-        double y = Math.Clamp(end.Y - LineH(SmallPx) - U(6), plot.Top, Math.Max(plot.Top, plot.Bottom - LineH(SmallPx)));
-        // "media" e "picco" vicini (film SDR, curve quasi sovrapposte) finivano uno sull'altro: il secondo si sposta.
-        double h = LineH(SmallPx) + U(2);
-        if (_labelFrame == _frameStamp && Math.Abs(y - _lastLabelY) < h)
-            y = _lastLabelY - h >= plot.Top ? _lastLabelY - h : _lastLabelY + h;
-        _labelFrame = _frameStamp; _lastLabelY = y;
-        Say(ctx, text, SmallPx, Regular, A(alpha), plot.Right - tw, y);
-    }
-    private long _frameStamp, _labelFrame = -1;
-    private double _lastLabelY;
+    private HdrAnalyzer.Sample? HoverSample(HdrAnalyzer.Result result, Rect plot, double duration) =>
+        plot.Contains(_mouse) && !_exporting && result.Samples.Count > 0 ? result.Samples[Nearest(result.Samples, (_mouse.X - plot.Left) / plot.Width * duration)] : null;
 
     private void DrawFilmTime(DrawingContext ctx, HdrAnalyzer.Result result, double gutter)
     {
-        DrawLegendRow(ctx, new[] { ("media del fotogramma", 0), ("picco del fotogramma", 1) }, Nits(result.MeasuredPeakNits) + " nit", "picco a " + Clock(result.MeasuredPeakTime));
-        var plot = new Rect(new Point(_vPlot.Left, _vPlot.Top), new Point(_vPlot.Right - gutter, _vPlot.Bottom - U(30)));
-        _vFilmPlot = plot;
-        double top = AxisTopNits(), topPq = HdrAnalyzer.NitsToPq(top);
         double duration = Math.Max(1, result.Duration);
+        var plot = new Rect(new Point(_vChart.Left, _vChart.Top + LegendH), new Point(_vChart.Right - gutter, _vChart.Bottom - LineH(SmallPx) - U(10)));
+        _vFilmPlot = plot;
+        var hover = HoverSample(result, plot, duration);
+        DrawLegendRow(ctx, new[] { ("media", 0), ("picco", 1) }, hover is { } s
+            ? $"{Clock(s.Time)}    {L10n.T("Media")} {Nits(s.AverageNits)} nit    {L10n.T("Picco")} {Nits(s.PeakNits)} nit" : null);
+        double top = AxisTopNits(), topPq = HdrAnalyzer.NitsToPq(top);
         DrawRightScale(ctx, plot, top, topPq, plot.Right + U(14));
+        DrawTimeAxis(ctx, plot, duration);
+        DrawSoftCurve(ctx, plot, FilmCurve(result, plot, topPq, x => x.PeakNits), White, false);
+        DrawSoftCurve(ctx, plot, FilmCurve(result, plot, topPq, x => x.AverageNits), White, true);
+        DrawFilmMarks(ctx, plot, duration, hover);
+    }
+
+    private void DrawTimeAxis(DrawingContext ctx, Rect plot, double duration)
+    {
         double step = duration > 5400 ? 1800 : duration > 2400 ? 900 : duration > 600 ? 300 : duration > 120 ? 60 : 10;
         for (double t = 0; t < duration - step * .3; t += step)
         {
@@ -968,121 +1037,199 @@ internal sealed class HdrAnalysisView : Control
             double x = plot.Left + t / duration * plot.Width, tw = Measure(text, SmallPx, Regular);
             Say(ctx, text, SmallPx, Regular, A(130), Math.Clamp(x - tw / 2, plot.Left, plot.Right - tw), plot.Bottom + U(8));
         }
-        if (ReferenceWhite < top)
-        {
-            double y = YOf(plot, ReferenceWhite, topPq);
-            ctx.DrawLine(Dashed(Ink(A(120)), Math.Max(1, U(1.2))), new Point(plot.Left, y), new Point(plot.Right, y));
-        }
-        var samples = result.Samples;
-        var peak = new Point[samples.Count];
-        var average = new Point[samples.Count];
-        // Curve ammorbidite (media mobile su pochi campioni, sulla scala PQ): i 480 punti grezzi facevano un pettine.
-        int radius = Math.Max(1, samples.Count / 160);
-        for (int i = 0; i < samples.Count; i++)
-        {
-            double x = plot.Left + samples[i].Time / duration * plot.Width;
-            double sp = 0, sa = 0; int n = 0;
-            for (int k = Math.Max(0, i - radius); k <= Math.Min(samples.Count - 1, i + radius); k++)
-            { sp += HdrAnalyzer.NitsToPq(samples[k].PeakNits); sa += HdrAnalyzer.NitsToPq(samples[k].AverageNits); n++; }
-            peak[i] = new Point(x, plot.Bottom - Math.Clamp(sp / n / topPq, 0, 1) * plot.Height);
-            average[i] = new Point(x, plot.Bottom - Math.Clamp(sa / n / topPq, 0, 1) * plot.Height);
-        }
-        DrawCurves(ctx, plot, average, peak);
-        CurveLabel(ctx, plot, average, "media", 230);
-        CurveLabel(ctx, plot, peak, "picco", 140);
-        if (ReferenceWhite < top) Say(ctx, "bianco di riferimento", SmallPx, Regular, A(110), plot.Left + U(6), YOf(plot, ReferenceWhite, topPq) - LineH(SmallPx) - U(2));
+    }
 
-        double now = PositionProvider != null ? Now() : 0;
-        if (now > 0 && now <= duration && !_exporting)
+    private Color ChannelInk(int c, int alpha) => c == White ? Ink(A(alpha)) :
+        Color.FromArgb((byte)Math.Clamp(A(alpha), 0, 255), (byte)(ParadeInk[c] >> 16), (byte)(ParadeInk[c] >> 8), (byte)ParadeInk[c]);
+
+    private static readonly string[] ChannelLetters = { "R", "G", "B" };
+
+    /// <summary>Curva morbida come nei grafici della musica, con l'area che sfuma verso il basso.</summary>
+    private void DrawSoftCurve(DrawingContext ctx, Rect plot, Point[] points, int channel, bool area)
+    {
+        if (points.Length < 2) return;
+        StreamGeometry Shape(bool closed)
         {
-            double x = plot.Left + now / duration * plot.Width;
-            ctx.DrawLine(new Pen(B(UiTheme.WithAlpha(UiTheme.Accent, (byte)A(230))), Math.Max(1.5, U(2))), new Point(x, plot.Top), new Point(x, plot.Bottom));
+            var geo = new StreamGeometry();
+            using var g = geo.Open();
+            g.BeginFigure(closed ? new Point(points[0].X, plot.Bottom) : points[0], closed);
+            if (closed) g.LineTo(points[0]);
+            LibraryView.CurveThrough(g, points, 0.4);
+            if (closed) g.LineTo(new Point(points[^1].X, plot.Bottom));
+            g.EndFigure(closed);
+            return geo;
         }
-        if (plot.Contains(_mouse) && samples.Count > 0 && !_exporting)
+        using (ctx.PushClip(new Rect(plot.Left, plot.Top - 2, plot.Width, plot.Height + 2)))
         {
-            double hover = (_mouse.X - plot.Left) / plot.Width * duration;
-            int nearest = 0;
-            for (int i = 1; i < samples.Count; i++) if (Math.Abs(samples[i].Time - hover) < Math.Abs(samples[nearest].Time - hover)) nearest = i;
-            double x = average[nearest].X;
-            ctx.DrawLine(new Pen(B(Ink(A(120))), 1), new Point(x, plot.Top), new Point(x, plot.Bottom));
-            foreach (var p in new[] { average[nearest], peak[nearest] }) ctx.DrawEllipse(B(Ink(A(255))), null, p, U(4), U(4));
-            string text = Clock(samples[nearest].Time) + "   picco " + Nits(samples[nearest].PeakNits) + "   media " + Nits(samples[nearest].AverageNits) + " nit";
-            double tw = Measure(text, SmallPx, Regular);
-            double tx = x + U(12) + tw > plot.Right ? x - U(12) - tw : x + U(12);
-            Say(ctx, text, SmallPx, Regular, A(230), tx, plot.Top + U(4));
+            if (area)
+            {
+                var fill = new LinearGradientBrush
+                {
+                    StartPoint = new RelativePoint(0, plot.Top, RelativeUnit.Absolute), EndPoint = new RelativePoint(0, plot.Bottom, RelativeUnit.Absolute),
+                    GradientStops = { new GradientStop(ChannelInk(channel, 120), 0), new GradientStop(ChannelInk(channel, 6), 1) }
+                };
+                ctx.DrawGeometry(fill, null, Shape(true));
+            }
+            ctx.DrawGeometry(null, new Pen(B(ChannelInk(channel, area ? 240 : 105)), area ? Math.Max(1.5, U(2.2)) : Math.Max(1, U(1.4)), lineJoin: PenLineJoin.Round), Shape(false));
         }
+    }
+
+    /// <summary>I tre canali sul film intero: una fascia ciascuno sulla stessa scala.</summary>
+    private void DrawFilmChannels(DrawingContext ctx, HdrAnalyzer.Result result)
+    {
+        _vFilmPlot = default;
+        if (result.Channels is not { } channels) return;
+        double duration = Math.Max(1, result.Duration), top = AxisTops.FirstOrDefault(v => v >= channels.PeakNits.Max() * 0.995, 10000), topPq = HdrAnalyzer.NitsToPq(top);
+        double scaleW = U(96), gap = U(34), axisH = LineH(SmallPx) + U(10);
+        var time = new Rect(new Point(_vChart.Left, _vChart.Top + LegendH), new Point(_vChart.Right - scaleW, _vChart.Bottom - axisH));
+        double laneH = Math.Max(U(30), (time.Height - gap * 2) / 3);
+        _vFilmPlot = time;
+        var hover = HoverSample(result, time, duration);
+        string? detail = null;
+        if (hover is { } s)
+            detail = Clock(s.Time) + "    " + string.Join("    ", Enumerable.Range(0, 3).Select(c =>
+                $"{ChannelLetters[c]}  {Nits(s.ChannelAverage(c))} / {Nits(s.Channel(c))} nit"));
+        DrawLegendRow(ctx, new[] { ("media", 0), ("picco", 1) }, detail);
+        for (int c = 0; c < 3; c++)
+        {
+            int channel = c;
+            var lane = new Rect(time.Left, time.Top + c * (laneH + gap), time.Width, laneH);
+            ctx.DrawLine(new Pen(B(Ink(A(40))), 1), lane.BottomLeft, lane.BottomRight);
+            ctx.DrawLine(Dashed(Ink(A(36)), 1), lane.TopLeft, lane.TopRight);
+            Say(ctx, Nits(top) + " nit", SmallPx, Regular, A(140), lane.Right + U(14), lane.Top - LineH(SmallPx) / 2);
+            DrawSoftCurve(ctx, lane, FilmCurve(result, lane, topPq, s => s.Channel(channel)), c, false);
+            DrawSoftCurve(ctx, lane, FilmCurve(result, lane, topPq, s => s.ChannelAverage(channel)), c, true);
+            DrawChannelName(ctx, c, lane.Left, lane.Top + U(6));
+        }
+        DrawTimeAxis(ctx, time, duration);
+        DrawFilmMarks(ctx, time, duration, hover);
+    }
+
+    private static readonly string[] ChannelNames = { "Rosso", "Verde", "Blu" };
+
+    private void DrawChannelName(DrawingContext ctx, int c, double x, double y) =>
+        ctx.DrawText(Text(ChannelNames[c], LabelPx, Semibold, ChannelInk(c, 255)), new Point(x, y));
+
+    /// <summary>Valore sopra, etichetta sotto. Il bordo destro delle cifre resta fermo.</summary>
+    // La griglia dipende solo dalla finestra e dalle metriche della scheda.
+    // Una cifra ha sempre lo stesso passo, anche con le cifre proporzionali di Inter.
+    private void DrawCell(DrawingContext ctx, Rect cell, string label, string value, string unit, int channel)
+    {
+        double width = cell.Width * .90, cx = cell.Center.X;
+        double labelPx = Math.Min(SmallPx, SmallPx * width / Math.Max(1, Measure(label, SmallPx, Regular)));
+        var caption = Text(label, labelPx, Regular, channel == White ? Ink(A(165)) : ChannelInk(channel, 255));
+        double bottom = cell.Top + LineH(MetricPx);
+        ctx.DrawText(caption, new Point(cx - caption.Width / 2, bottom + U(7)));
+
+        if (value.EndsWith('%')) { unit = "%"; value = value[..^1]; }
+        // Dimensionamento sul formato massimo, mai sul campione corrente.
+        // 5,4 em coprono anche il nero sotto soglia e il tempo del picco.
+        double px = Math.Min(MetricPx, width / 5.4);
+        double unitPx = Math.Min(SmallPx, px * .54);
+        double gap = px * .16;
+        double Step(char ch) => char.IsDigit(ch) ? px * .66 : Measure(ch.ToString(), px, Semibold);
+        double right = cx;
+        if (unit.Length == 0)
+            right += value.Sum(Step) / 2;
+        else
+        {
+            double anchor = label == "Nero" ? 1.45 : unit == "nit" ? 1.03 : .76;
+            right += Math.Min(px * anchor, width / 2 - gap - Measure(unit, unitPx, Regular));
+            Say(ctx, unit, unitPx, Regular, A(165), right + gap, bottom - LineH(unitPx) - px * .08);
+        }
+
+        using var clip = ctx.PushClip(cell);
+        for (int i = value.Length - 1; i >= 0; i--)
+        {
+            double step = Step(value[i]);
+            var glyph = Text(value[i].ToString(), px, Semibold, Ink(A(250)));
+            ctx.DrawText(glyph, new Point(right - (step + glyph.Width) / 2, bottom - LineH(px)));
+            right -= step;
+        }
+    }
+
+    private static double ShareBetween(HdrAnalyzer.Result result, double from, double to)
+    {
+        var h = result.Histogram; double a = HdrAnalyzer.NitsToPq(from) * h.Length, b = to >= 10000 ? h.Length : HdrAnalyzer.NitsToPq(to) * h.Length, sum = 0;
+        for (int i = 0; i < h.Length; i++) sum += h[i] * Math.Max(0, Math.Min(b, i + 1) - Math.Max(a, i));
+        return sum;
     }
 
     private void DrawFilmHistogram(DrawingContext ctx, HdrAnalyzer.Result result)
     {
-        var items = new List<(string, int)> { ("film intero", 0) };
-        DrawLegendRow(ctx, items.ToArray(), Share(result.ShareAbove100), "sopra 100 nit");
-        var plot = new Rect(new Point(_vPlot.Left, _vPlot.Top), new Point(_vPlot.Right, _vPlot.Bottom - U(30)));
+        var histogram = result.Histogram;
+        int bins = histogram.Length;
         double top = AxisTopNits(), topPq = HdrAnalyzer.NitsToPq(top);
+        var plot = new Rect(new Point(_vChart.Left, _vChart.Top + LegendH), new Point(_vChart.Right, _vChart.Bottom - LineH(SmallPx) - U(10)));
+        double barWidth = plot.Width / (topPq * bins);
+        _hoverBin = plot.Contains(_mouse) && !_exporting ? Math.Clamp((int)((_mouse.X - plot.Left) / barWidth), 0, bins - 1) : -1;
+        string? detail = _hoverBin < 0 ? null :
+            $"{Nits(HdrAnalyzer.PqToNits((double)_hoverBin / bins))}–{Nits(HdrAnalyzer.PqToNits((_hoverBin + 1.0) / bins))} nit    {Share(histogram[_hoverBin])}";
+        DrawLegendRow(ctx, new[] { ("quantità di immagine a ogni luminosità", 0) }, detail);
         ctx.DrawLine(new Pen(B(Ink(A(50))), 1), plot.BottomLeft, plot.BottomRight);
         foreach (double tick in NitTicks.Where(t => t < top).Append(top))
         {
             double x = plot.Left + HdrAnalyzer.NitsToPq(tick) / topPq * plot.Width;
             string text = Nits(tick) + (tick == top ? " nit" : "");
             double tw = Measure(text, SmallPx, Regular);
-            Say(ctx, text, SmallPx, Regular, A(130), Math.Clamp(x - tw / 2, plot.Left, plot.Right - tw), plot.Bottom + U(8));
+            if (tick < top && x + tw / 2 > plot.Right - U(80)) continue;
+            if (tick < top) ctx.DrawLine(Dashed(Ink(A(30)), 1), new Point(x, plot.Top), new Point(x, plot.Bottom));
+            Say(ctx, text, SmallPx, Regular, A(140), Math.Clamp(x - tw / 2, plot.Left, plot.Right - tw), plot.Bottom + U(8));
         }
-        var histogram = result.Histogram;
-        double max = histogram.Max();
+        int shown = Math.Min(bins, (int)Math.Ceiling(topPq * bins));
+        var soft = new double[shown];
+        for (int i = 0; i < shown; i++) soft[i] = Math.Sqrt((histogram[Math.Max(0, i - 1)] + 2 * histogram[i] + histogram[Math.Min(bins - 1, i + 1)]) / 4);
+        double max = shown > 0 ? soft.Max() : 0;
         if (max <= 0) return;
-        int bins = histogram.Length;
-        double binsShown = topPq * bins, barWidth = plot.Width / binsShown;
-        var fill = new LinearGradientBrush
-        {
-            StartPoint = new RelativePoint(0, plot.Top, RelativeUnit.Absolute), EndPoint = new RelativePoint(0, plot.Bottom, RelativeUnit.Absolute),
-            GradientStops = { new GradientStop(Ink(A(235)), 0), new GradientStop(Ink(A(70)), 1) }
-        };
-        for (int i = 0; i < bins && i < Math.Ceiling(binsShown); i++)
-        {
-            if (histogram[i] <= 0) continue;
-            double height = Math.Max(U(2), Math.Sqrt(histogram[i] / max) * plot.Height);
-            double x = plot.Left + i * barWidth + U(1), right = Math.Min(plot.Right, x + barWidth - U(2));
-            if (right - x < 1) continue;
-            ctx.FillRectangle(fill, new Rect(x, plot.Bottom - height, right - x, height));
-        }
-        if (plot.Contains(_mouse) && !_exporting)
-        {
-            int bin = Math.Clamp((int)((_mouse.X - plot.Left) / barWidth), 0, bins - 1);
-            double from = HdrAnalyzer.PqToNits(bin / (double)bins), to = HdrAnalyzer.PqToNits((bin + 1) / (double)bins);
-            string text = Nits(from) + " – " + Nits(to) + " nit   " + Share(histogram[bin]) + " dell'immagine";
-            double tw = Measure(text, SmallPx, Regular), x = _mouse.X + U(12) + tw > plot.Right ? _mouse.X - U(12) - tw : _mouse.X + U(12);
-            Say(ctx, text, SmallPx, Regular, A(230), x, plot.Top + U(4));
-        }
+        var line = new Point[shown];
+        for (int i = 0; i < shown; i++) line[i] = new Point(plot.Left + i / (double)Math.Max(1, shown - 1) * plot.Width, plot.Bottom - soft[i] / max * plot.Height);
+        DrawSoftCurve(ctx, plot, line, White, true);
+        if (_hoverBin >= 0) ctx.DrawLine(new Pen(B(Ink(A(130))), 1), new Point(_mouse.X, plot.Top), new Point(_mouse.X, plot.Bottom));
     }
 
     private void DrawFilmColours(DrawingContext ctx, HdrAnalyzer.Result result)
     {
-        DrawLegendRow(ctx, new[] { ("parte dei colori in ciascuno spazio", 0) });
         if (!result.GamutMeasured)
         {
-            SayIn(ctx, "Gamut non misurato per questo formato", LabelPx, Regular, A(150), new Rect(_vPlot.Left, _vPlot.Top + U(20), _vPlot.Width, U(30)));
+            DrawWaiting(ctx, _vChart, "Gamut non misurato per questo formato");
             return;
         }
-        string[] names = { "Rec.709", "P3", "BT.2020" };
-        string[] notes = { "i colori di un normale video", "oltre Rec.709, dentro P3", "oltre P3" };
-        double[] shares = { result.GamutRec709, result.GamutP3, result.GamutRec2020 };
-        double rowH = Math.Min(U(110), _vPlot.Height / 3);
-        for (int i = 0; i < 3; i++)
-        {
-            double y = _vPlot.Top + i * rowH;
-            Say(ctx, Share(shares[i]), BigPx, Semibold, A(245), _vPlot.Left, y);
-            double vx = _vPlot.Left + U(170);
-            Say(ctx, names[i], LabelPx, Semibold, A(235), vx, y + U(4));
-            Say(ctx, notes[i], SmallPx, Regular, A(140), vx, y + U(4) + LineH(LabelPx) + U(2));
-            var bar = new Rect(vx, y + LineH(BigPx) + U(6), Math.Max(1, _vPlot.Right - vx), Math.Max(3, U(5)));
-            ctx.FillRectangle(B(Ink(A(30))), bar);
-            ctx.FillRectangle(B(Color.FromArgb((byte)A(240), GamutColors[i].R, GamutColors[i].G, GamutColors[i].B)), new Rect(bar.X, bar.Y, bar.Width * Math.Clamp(shares[i], 0, 1), bar.Height));
-        }
+        RenderFilmChroma(result.ChromaMap);
+        DrawLegendRow(ctx, new[] { ("Rec.709", 10), ("P3", 11), ("BT.2020", 12) });
+        DrawChromaPlot(ctx, ChromaArea(_vPlot), _filmChromaBitmap);
     }
 
-    private void DrawChromaPlot(DrawingContext ctx, Rect plot)
+    /// <summary>Il diagramma CIE piu' grande che sta nell'area, al centro.</summary>
+    private static Rect ChromaArea(Rect area)
     {
-        if (_chromaBitmap != null) DrawImage(ctx, _chromaBitmap, new Rect(_chromaBitmap.Size), plot);
+        double ratio = HdrAnalyzer.ScopeData.ChromaMaxX / HdrAnalyzer.ScopeData.ChromaMaxY;
+        double height = Math.Min(area.Height, area.Width / ratio), width = Math.Round(height * ratio);
+        return new Rect(area.Left + (area.Width - width) / 2, area.Top, width, height);
+    }
+
+    private byte[]? _filmChromaMap;
+    private WriteableBitmap? _filmChromaBitmap;
+
+    /// <summary>I colori di tutto il film, nello stesso disegno della Cromaticita' dal vivo.</summary>
+    private void RenderFilmChroma(byte[]? map)
+    {
+        if (map == _filmChromaMap) return;
+        _filmChromaMap = map;
+        const int n = HdrAnalyzer.ScopeData.ChromaSize;
+        if (map == null || map.Length != n * n) { _filmChromaBitmap = null; return; }
+        int[] colors = ChromaColors(), pixels = new int[n * n];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                int target = (n - 1 - y) * n + x;
+                pixels[target] = Blend(colors[target], map[y * n + x] / 255.0);
+            }
+        Write(ref _filmChromaBitmap, n, n, pixels);
+    }
+
+    private void DrawChromaPlot(DrawingContext ctx, Rect plot, WriteableBitmap? cloud)
+    {
+        if (cloud != null) DrawImage(ctx, cloud, new Rect(cloud.Size), plot);
         Point At((float X, float Y) p) => new(plot.Left + p.X / HdrAnalyzer.ScopeData.ChromaMaxX * plot.Width, plot.Bottom - p.Y / HdrAnalyzer.ScopeData.ChromaMaxY * plot.Height);
         StreamGeometry Closed(IEnumerable<(float, float)> pts)
         {
@@ -1128,14 +1275,14 @@ internal sealed class HdrAnalysisView : Control
     private void DrawFalseColorPlot(DrawingContext ctx, Rect area)
     {
         var bands = HdrAnalyzer.FalseColorBands;
-        double legendH = LineH(SmallPx) + U(26);
+        double legendH = BandsH;
         var picture = new Rect(area.Left, area.Top, area.Width, Math.Max(10, area.Height - legendH));
         if (_pictureBitmap != null)
         {
             double aspect = _pictureSource.Width / Math.Max(1, _pictureSource.Height);
             double w = picture.Width, h = w / aspect;
             if (h > picture.Height) { h = picture.Height; w = h * aspect; }
-            var target = new Rect(picture.Left, picture.Top, w, h);
+            var target = new Rect(picture.Left + (picture.Width - w) / 2, picture.Top + (picture.Height - h) / 2, w, h);
             using (ctx.PushClip(new RoundedRect(target, U(10)))) DrawImage(ctx, _pictureBitmap, _pictureSource, target);
         }
         double x = area.Left, y = area.Bottom - LineH(SmallPx);
@@ -1151,35 +1298,68 @@ internal sealed class HdrAnalysisView : Control
         }
     }
 
+    private int _hoverBin = -1;
+
+    // Il puntatore aggiorna la legenda, lasciando visibili le misure dell'intero film.
     private void DrawNumbers(DrawingContext ctx, HdrAnalyzer.Result? result)
     {
-        var numbers = new List<(string Value, string Label)>();
-        if (_liveView && _liveStats is { } live)
+        if (!_liveView && _running && !_exporting) return;
+        var numbers = new List<(string Label, string Value, string Unit, int Channel)>();
+        void Add(string label, string value, string unit = "", int channel = White) => numbers.Add((label, value, unit, channel));
+        void Channels(Func<int, double> peak, Func<int, double> average, HdrAnalyzer.ChannelStats? limit)
         {
-            numbers.Add((Nits(live.PeakNits), "picco (nit)"));
-            numbers.Add((Nits(live.AverageNits), "media (nit)"));
-            numbers.Add((Nits(live.MedianNits), "luminosità tipica (nit)"));
-            numbers.Add((Black(live.BlackNits), "nero (nit)"));
-            numbers.Add((DynamicRangeStops(live.PeakNits, live.BlackNits).ToString("0.0", CultureInfo.CurrentCulture), "gamma dinamica (stop)"));
+            for (int c = 0; c < 3; c++) Add("Picco " + ChannelLetters[c], Nits(peak(c)), "nit", c);
+            for (int c = 0; c < 3; c++) Add("Media " + ChannelLetters[c], Nits(average(c)), "nit", c);
+            if (limit?.LimitNits != null) for (int c = 0; c < 3; c++) Add("Al limite " + ChannelLetters[c], Share(limit.Clipped[c]), "", c);
         }
-        else if (!_liveView && result != null && result.Samples.Count > 0)
+        string Stops(double peak, double black) => DynamicRangeStops(peak, black).ToString("0.0", CultureInfo.CurrentCulture);
+        if (_liveView)
         {
-            numbers.Add((Nits(result.MeasuredPeakNits), "picco misurato (nit)"));
-            numbers.Add((Nits(result.MeasuredMaxAverageNits), "media più alta (nit)"));
-            numbers.Add((Nits(result.MedianNits), "luminosità tipica (nit)"));
-            numbers.Add((DynamicRangeStops(result.MeasuredPeakNits, result.BlackNits).ToString("0.0", CultureInfo.CurrentCulture), "gamma dinamica (stop)"));
-            numbers.Add((result.DeclaredMaxCll is int cll ? Nits(cll) : "—", "MaxCLL dichiarato (nit)"));
+            if (_liveStats is not { } live) return;
+            if (_liveChart == 1) { if (live.Channels is { } now) Channels(c => now.PeakNits[c], c => now.AverageNits[c], now); }
+            else
+            {
+                Add("Picco", Nits(live.PeakNits), "nit");
+                Add("Media", Nits(live.AverageNits), "nit");
+                Add("Mediana", Nits(live.MedianNits), "nit");
+                Add("Nero", Black(live.BlackNits), "nit");
+                Add("Gamma dinamica", Stops(live.PeakNits, live.BlackNits), "stop");
+                if (live.GamutMeasured || _result?.Primaries == "BT.2020")
+                    Add("Oltre Rec.709", live.GamutMeasured ? Share(1 - live.GamutRec709) : "—");
+                if (_result?.DeclaredMaxCll is int cll) Add("MaxCLL", Nits(cll), "nit");
+            }
+        }
+        else if (result != null && result.Samples.Count > 0)
+        {
+            switch (_filmChart)
+            {
+                case 0:
+                    Add("Picco", Nits(result.MeasuredPeakNits), "nit");
+                    Add("Media", Nits(result.OverallAverageNits), "nit");
+                    Add("Mediana", Nits(result.MedianNits), "nit");
+                    Add("Nero", Black(result.BlackNits), "nit");
+                    Add("Gamma dinamica", Stops(result.MeasuredPeakNits, result.BlackNits), "stop");
+                    Add("Minuto del picco", Clock(result.MeasuredPeakTime));
+                    if (result.DeclaredMaxCll is int cll) Add("MaxCLL", Nits(cll), "nit");
+                    break;
+                case 1:
+                    Add("0–1 nit", Share(ShareBetween(result, 0, 1)));
+                    Add("1–10 nit", Share(ShareBetween(result, 1, 10)));
+                    Add("10–100 nit", Share(ShareBetween(result, 10, 100)));
+                    if (result.IsHdr) { Add("100–1000 nit", Share(ShareBetween(result, 100, 1000))); Add("Oltre 1000 nit", Share(ShareBetween(result, 1000, 10000))); }
+                    break;
+                case 2 when result.Channels is { } channels:
+                    Channels(c => channels.PeakNits[c], c => channels.AverageNits[c], channels);
+                    break;
+                case 3 when result.GamutMeasured:
+                    Add("Rec.709", Share(result.GamutRec709)); Add("P3", Share(result.GamutP3)); Add("BT.2020", Share(result.GamutRec2020));
+                    break;
+            }
         }
         if (numbers.Count == 0) return;
-        var widths = numbers.Select(n => Math.Max(Measure(n.Value, BigPx, Semibold), Measure(n.Label, SmallPx, Regular))).ToArray();
-        double spare = Math.Max(0, _vNumbers.Width - widths.Sum()) / Math.Max(1, numbers.Count - 1);
-        double x = _vNumbers.Left;
+        double column = _vNumbers.Width / numbers.Count, left = _vNumbers.Left;
         for (int i = 0; i < numbers.Count; i++)
-        {
-            Say(ctx, numbers[i].Value, BigPx, Semibold, A(245), x, _vNumbers.Top);
-            Say(ctx, numbers[i].Label, SmallPx, Regular, A(150), x, _vNumbers.Top + LineH(BigPx) + U(4));
-            x += widths[i] + spare;
-        }
+            DrawCell(ctx, new Rect(left + i * column, _vNumbers.Top, column, _vNumbers.Height), numbers[i].Label, numbers[i].Value, numbers[i].Unit, numbers[i].Channel);
     }
 
     private void DrawTimeline(DrawingContext ctx)
@@ -1273,7 +1453,7 @@ internal sealed class HdrAnalysisView : Control
             return;
         }
         // Clic sul grafico del film intero: si va a quel punto del film.
-        if (!_liveView && _filmChart == 0 && PositionProvider != null && _vFilmPlot.Contains(p) && _result is { Duration: > 0 } r)
+        if (!_liveView && (_filmChart is 0 or 2) && PositionProvider != null && !_running && _vFilmPlot.Contains(p) && _result is { Duration: > 0 } r)
             Seek?.Invoke((p.X - _vFilmPlot.Left) / _vFilmPlot.Width * r.Duration);
     }
 
@@ -1405,15 +1585,17 @@ internal sealed class HdrAnalysisView : Control
 
     private static string BuildCsv(HdrAnalyzer.Result result)
     {
-        var text = new StringBuilder("time_s,time,peak_nits,average_nits\r\n");
+        var text = new StringBuilder("time_s,time,peak_nits,average_nits,red_peak_nits,green_peak_nits,blue_peak_nits\r\n");
         foreach (var sample in result.Samples)
             text.Append(Number(sample.Time, "0.###")).Append(',').Append(Clock(sample.Time)).Append(',')
-                .Append(Number(sample.PeakNits, "0.##")).Append(',').Append(Number(sample.AverageNits, "0.###")).Append("\r\n");
+                .Append(Number(sample.PeakNits, "0.##")).Append(',').Append(Number(sample.AverageNits, "0.###"))
+                .Append(',').Append(Number(sample.RedNits, "0.##")).Append(',').Append(Number(sample.GreenNits, "0.##")).Append(',').Append(Number(sample.BlueNits, "0.##")).Append("\r\n");
         return text.ToString();
     }
 
     private string BuildJson(HdrAnalyzer.Result result)
     {
+        result = result.Snapshot(); result.ChromaMap = null; // serve solo al disegno
         var export = new Dictionary<string, object?>
         {
             ["title"] = _title,
@@ -1476,6 +1658,9 @@ internal sealed class HdrAnalysisView : Control
                 ("Gamma dinamica", DynamicRangeStops(result.MeasuredPeakNits, result.BlackNits).ToString("0.0", CultureInfo.CurrentCulture) + " stop"),
                 ("Sopra 100 / 400 / 1000 nit", Share(result.ShareAbove100) + " / " + Share(result.ShareAbove400) + " / " + Share(result.ShareAbove1000)),
                 ("Colori: Rec.709 / P3 / BT.2020", result.GamutMeasured ? Share(result.GamutRec709) + " / " + Share(result.GamutP3) + " / " + Share(result.GamutRec2020) : none),
+                ("Picco di R / G / B", result.Channels is { } rgb ? string.Join(" / ", rgb.PeakNits.Select(n => Nits(n))) + " nit" : none),
+                ("Media di R / G / B", result.Channels is { } mean ? string.Join(" / ", mean.AverageNits.Select(n => Nits(n))) + " nit" : none),
+                ("R / G / B al limite", result.Channels is { LimitNits: double limit } clip ? string.Join(" / ", clip.Clipped.Select(Share)) + " (" + Nits(limit) + " nit)" : none),
                 ("Area attiva", result.ActiveWidth > 0 ? result.ActiveWidth + "×" + result.ActiveHeight + " (" + (result.ActiveWidth / (double)Math.Max(1, result.ActiveHeight)).ToString("0.00", CultureInfo.CurrentCulture) + ":1)" : none)
             });
         html.Append("</div>");

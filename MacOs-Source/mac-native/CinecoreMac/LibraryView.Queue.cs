@@ -396,6 +396,16 @@ internal sealed partial class LibraryView
         UpdateNextSource();
     }
 
+    /// <summary>La coda della musica comandata dal telefono.</summary>
+    internal void RemoteQueueEdit(string command, int index, string path)
+    {
+        if (command == "queue_clear") { QueueActivate(new Hit(default, "queue-clear")); return; }
+        if (index < 0 || index >= _queue.Count || _queue[index].Path != path) return;
+        if (command == "queue_remove") RemoveQueueItem(index);
+        else if (index != _queueIndex) { _queueIndex = index; StartCurrentTrack(); }
+        InvalidateVisual();
+    }
+
     private void RemoveQueueItem(int index)
     {
         if (index < 0 || index >= _queue.Count) return;

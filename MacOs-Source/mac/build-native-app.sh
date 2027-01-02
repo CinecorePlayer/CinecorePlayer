@@ -9,8 +9,8 @@ OLD_APP="$ROOT/dist/CinecorePlayere2026.app"
 PUB="$ROOT/dist/mac-native/cinecore-mac-publish"
 HOST_PUB="$ROOT/dist/mac-native/cinecore-videohost-publish"
 DOTNET="${DOTNET:-$HOME/.dotnet/dotnet}"
-"$DOTNET" publish "-p:PathMap=$ROOT=/cinecore" "$ROOT/mac-native/CinecoreMac/CinecoreMac.csproj" -c Release -r osx-arm64 --self-contained -o "$PUB" >/dev/null
-"$DOTNET" publish "-p:PathMap=$ROOT=/cinecore" "$ROOT/mac-native/VideoHost/VideoHost.csproj" -c Release -r win-x64 --self-contained -o "$HOST_PUB" >/dev/null
+"$DOTNET" publish "-p:PathMap=$ROOT=/cinecore" "$ROOT/mac-native/CinecoreMac/CinecoreMac.csproj" -c Release -r osx-arm64 --self-contained -o "$PUB" >/dev/null || { echo "Compilazione del player fallita" >&2; exit 1; }
+"$DOTNET" publish "-p:PathMap=$ROOT=/cinecore" "$ROOT/mac-native/VideoHost/VideoHost.csproj" -c Release -r win-x64 --self-contained -o "$HOST_PUB" >/dev/null || { echo "Compilazione del VideoHost fallita" >&2; exit 1; }
 [[ ! -e "$STAGE" ]] || { echo "Esiste già un pacchetto di build: $STAGE" >&2; exit 1; }
 mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 trap 'rm -rf -- "$STAGE"' EXIT
@@ -122,7 +122,7 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
     <key>LSItemContentTypes</key><array><string>public.movie</string><string>public.iso-image</string></array>
   </dict><dict>
     <key>CFBundleTypeName</key><string>Video (altri formati)</string><key>CFBundleTypeRole</key><string>Viewer</string>
-    <key>CFBundleTypeExtensions</key><array><string>mkv</string><string>webm</string><string>m2ts</string><string>mts</string><string>ts</string><string>avi</string><string>wmv</string><string>flv</string><string>iso</string><string>vob</string></array>
+    <key>CFBundleTypeExtensions</key><array><string>mkv</string><string>webm</string><string>m2ts</string><string>mts</string><string>ts</string><string>avi</string><string>wmv</string><string>flv</string><string>iso</string><string>vob</string><string>m2v</string><string>mpg</string><string>mpeg</string><string>3gp</string><string>ogv</string></array>
   </dict><dict>
     <key>CFBundleTypeName</key><string>Musica</string><key>CFBundleTypeRole</key><string>Viewer</string>
     <key>LSHandlerRank</key><string>Alternate</string>

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.4.3-Avalonia-Windows"><img src="https://img.shields.io/badge/Windows-Beta%204.3%20(0.4.3)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Beta 4.3"></a>
-  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.3-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.3%20(0.1.3)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.3"></a>
+  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.4-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.4%20(0.1.4)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.3"></a>
 </p>
 
 <p align="center">
@@ -50,7 +50,14 @@ Also new in Beta 4.2:
 - **Photos:** new viewer and editor, with 12 drawing tools; `.heic` and `.tif` files.
 - **Watch together** (experimental): the same film in sync in two homes.
 
-### 🆕 New on the Mac: Beta 1.2 and hotfix 1.3
+### 🆕 New on the Mac: Beta 1.4
+
+- The news of Windows Beta 4.3: redesigned **Info panel** with bitrate graph, **audio enhancement** for music, new **photo** viewer and editor, new **manual mix** and **audio synchroniser**, RGB channels in the HDR/SDR analysis.
+- **Video Picture in Picture** with every engine, and a new horizontal music **mini player**, both animated.
+- **Watch together** (experimental): the same film in sync in two homes.
+- With madVR, moving the window to another display no longer makes the film jump ahead.
+
+Also new in Beta 1.2 and hotfix 1.3:
 
 - **Beta 1.3 hotfix:** the *Automatic* madVR preset calibrates itself on your Mac and no longer picks a level that stutters in Low Power Mode; search covers Movies, TV Series, Music and Videos, including directors and actors.
 - **[CineMT](https://github.com/CinecorePlayer/CineMT)**, Cinecore's own Direct3D engine for Metal, now runs madVR and MPC Video Renderer, and madVR *Ultra* needs **about half the GPU power** (table below).
@@ -104,9 +111,9 @@ Download `CinecorePlayer2026-Beta4.3-Windows-Setup.exe` from the release tagged 
 - Administrator approval is needed for Program Files and filter registration. Some bundled third-party installers are unsigned.
 - Updates itself from GitHub, verifying the SHA-256 before installing (Beta 3 and later; older betas need one manual install).
 
-### macOS — Beta 1.3 (0.1.3), hotfix
+### macOS — Beta 1.4 (0.1.4)
 
-Download `CinecorePlayer2026-Mac-0.1.3-arm64.dmg` from the release tagged `beta-v0.1.3-Avalonia-MacOs` and move **Cinecore Player** to *Applications*. What's new is in the release notes. Each file has its SHA-256 in the release notes and in a `.sha256` file next to it; `CinecorePlayer-Mac-0.1.3-arm64.zip` is the same app, used by the built-in updater.
+Download `CinecorePlayer2026-Mac-0.1.4-arm64.dmg` from the release tagged `beta-v0.1.4-Avalonia-MacOs` and move **Cinecore Player** to *Applications*. What's new is in the release notes. Each file has its SHA-256 in the release notes and in a `.sha256` file next to it; `CinecorePlayer-Mac-0.1.4-arm64.zip` is the same app, used by the built-in updater.
 
 - **Not notarized:** the first time, right-click › *Open*, or allow it in *System Settings › Privacy & Security*.
 - Everything for mpv, music, photos, streaming and discs is inside the app.
@@ -328,8 +335,8 @@ Same interface; these are the main differences. Smaller ones are marked in [`fea
 | Bitstream: Dolby Digital / DD+ (Atmos), DTS core | ✅ | ✅ |
 | Bitstream: TrueHD, DTS-HD MA, DTS:X | ✅ | TrueHD only with an HDMI adapter carrying HBR; DTS-HD MA / DTS:X decoded to multichannel PCM |
 | Music output | WASAPI shared / exclusive | Core Audio shared / exclusive (hog mode) |
-| Picture in Picture | Video and music | Music mini player only |
-| Watch together | ✅ Experimental | ❌ |
+| Picture in Picture | Video and music | Video and music |
+| Watch together | ✅ Experimental | ✅ Experimental |
 | Glass | Windows acrylic / DWM (also live in the music bar, Photos and menus) | **Liquid Glass** on macOS 26+, real blur on earlier versions |
 | Remote address | Also a `….local` name, no port needed | IP + port 9234 |
 
@@ -354,7 +361,7 @@ Same interface; these are the main differences. Smaller ones are marked in [`fea
 - The *Automatic* preset is tuned on a small set of measurements (RTX 3080): on very different GPUs it may be too cautious or too heavy. Use *Custom* or pick a preset by hand, and please share the `[preset] automatico: …` log lines
 
 **macOS**
-- No video Picture in Picture; the music mini player is there
+- *Watch together* has not been tried between two different homes yet
 - The *Automatic* preset calibrates itself on each Mac, but has only been tried on an M4 MacBook Air. During the first films the level may be too cautious or too heavy; if it stays wrong, please share the `[preset] automatico: …` and `[calibrazione] …` log lines
 - Apple Silicon only; not notarized (ad-hoc signed). Tested on macOS 27; the libraries are built for macOS 15, but the earlier systems have not been tried
 - madVR / MPC-VR under Wine use more energy than mpv

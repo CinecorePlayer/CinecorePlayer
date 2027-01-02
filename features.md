@@ -1,6 +1,6 @@
 # Cinecore Player: All Features
 
-Reference versions: **Windows Beta 4.2 (0.4.2)** and **macOS Beta 1.3 (0.1.3)** (Apple Silicon Mac, macOS 15 or later), January 2027.
+Reference versions: **Windows Beta 4.3 (0.4.3)** and **macOS Beta 1.4 (0.1.4)** (Apple Silicon Mac, macOS 15 or later), January 2027.
 
 Unless a line says otherwise, a feature is on both platforms. **Windows:** and **macOS:** mark what exists on one only or works differently. Features added in Windows Beta 4.1 are marked **(4.1)**, those added in Beta 4.2 **(4.2)**.
 
@@ -67,8 +67,8 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Right-click menu** in glass style with every video, audio, subtitle and extra option, translated down to the last level **(4.1)**; entries stay locked until they can be used.
 - **Low Power Mode / Battery Saver**: the player offers a lighter renderer for the session, with *Don't show again* **(4.1)**; with a preset active the presets handle it.
 - **Media keys** and system media controls (Windows SMTC, macOS *Now Playing*).
-- **Picture in Picture**: music mini player on both; **(4.2, Windows)** also for video, with mpv, MPC-VR and madVR.
-- **Watch together (4.2, Windows, experimental)**: two people with their own copy of the film play, pause and seek in sync over a direct connection.
+- **Picture in Picture**: music mini player on both; also for video, with mpv, MPC-VR and madVR (Windows 4.2, macOS 1.4).
+- **Watch together (Windows 4.2, macOS 1.4, experimental)**: two people with their own copy of the film play, pause and seek in sync over a direct connection.
 
 ## 5. Film audio
 

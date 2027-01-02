@@ -21,13 +21,20 @@ namespace CinecoreMac;
 ///   libera a meta' dimostra che il Mac regge di piu' e il limite sale; uno che perde fotogrammi, subito o dopo mezz'ora
 ///   quando un Mac senza ventola si scalda, lo abbassa. Dopo 30 minuti di campioni su
 ///   almeno 3 film, con l'ultimo pulito, il valore diventa definitivo (gpu-samples.json).
+/// Su Windows (2027-01-02) la stessa cosa: la prova e' Direct3D 11 e l'uso della scheda e' corretto per la frequenza (WinGpu).
 /// </summary>
 internal static class GpuCalibration
 {
+#if CINECORE_WINDOWS
+    private static double CinecoreGpuBench(double seconds) => WinGpu.Bench(seconds);
+    /// <summary>La scheda su cui sono misurati i costi di RenderAuto su Windows (RTX 3080). Le altre si misurano da sole.</summary>
+    private const double Reference = 302;
+#else
     [DllImport("libCinecoreGlass.dylib")] private static extern double CinecoreGpuBench(double seconds);
 
     /// <summary>MacBook Air M4 (GPU 10 core) a piena potenza: il Mac su cui sono misurati i costi di RenderAuto.</summary>
     private const double Reference = 52.3;
+#endif
     private const int Version = 1, Samples = 3, KeepRuns = 60, KeepDays = 60;
     // CINECORE_QA_WINDOW: finestre piu' corte (prove).
     private static readonly int WindowSeconds = int.TryParse(Environment.GetEnvironmentVariable("CINECORE_QA_WINDOW"), out int qa) ? qa : 20;
@@ -55,16 +62,17 @@ internal static class GpuCalibration
     /// Prova la GPU se serve, una volta per sessione. Un secondo avvio mentre la prova gira aspetta la stessa: altrimenti il
     /// motore partiva e falsava la misura.
     /// </summary>
-    public static Task MeasureAsync() => MacPower.LowPowerMode || MacPower.ThermalState > 0 || Saved.Count >= Samples ? Task.CompletedTask : _running ??= RunAsync();
+    public static Task MeasureAsync() => RenderAuto.ReducedPower || MacPower.ThermalState > 0 || Saved.Count >= Samples ? Task.CompletedTask : _running ??= RunAsync();
 
     private static async Task RunAsync()
     {
-        double value;
+        double value = 0;
         try { value = await Task.Run(() => CinecoreGpuBench(0.25)) / Reference; }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { Console.Error.WriteLine("[calibrazione] prova GPU non disponibile"); return; }
-        if (!(value > 0) || MacPower.LowPowerMode) return;
+        catch (Exception ex) { Console.Error.WriteLine("[calibrazione] prova GPU non disponibile: " + ex.Message); } // il film parte lo stesso
+        if (RenderAuto.ReducedPower) return;
+        // Anche un tentativo fallito conta: dopo tre non si fa piu' aspettare ogni film (resta la stima dal modello).
         var (best, count) = Saved;
-        best = Math.Max(best, value); count++;
+        best = Math.Max(best, value > 0 ? value : 0); count++;
         MacSettings.Set("gpuBench", string.Create(CultureInfo.InvariantCulture, $"{Identity}|{best:0.0000}|{count}"));
         Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[calibrazione] GPU {value:0.000} (migliore {best:0.000}, prova {count} di {Samples})"));
     }
@@ -153,7 +161,7 @@ internal static class GpuCalibration
     private static double _sessionLow = double.MaxValue, _sessionFull = double.MaxValue;
 
     /// <summary>Comincia una visione con Automatico. Il file si scrive solo dopo il primo minuto buono.</summary>
-    public static void Begin(string film, bool lowPower, bool downscale, double load) => _run = Definitive(lowPower, downscale) != null ? null : new Run
+    public static void Begin(string film, bool lowPower, bool downscale, double load) => _run = new Run
     {
         Gpu = Identity, Day = DateTime.UtcNow, LowPower = lowPower, Downscale = downscale, Load = load,
         Film = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(film)))[..12],
@@ -165,7 +173,7 @@ internal static class GpuCalibration
     /// <summary>Un campione al secondo: fotogrammi persi finora e uso della GPU.</summary>
     public static void Sample(int dropped)
     {
-        if (_run is not { } run) return;
+        if (_run is not { } run || Definitive(run.LowPower, run.Downscale) != null) return;
         if (_seconds == 0) { _windowStartDrops = dropped; UsageWindow.Clear(); }
         else if (GpuUsage() is double usage) UsageWindow.Add(usage);
         if (++_seconds <= WindowSeconds) return;
@@ -193,11 +201,23 @@ internal static class GpuCalibration
         if (lowPower) _sessionLow = Math.Min(_sessionLow, limit); else _sessionFull = Math.Min(_sessionFull, limit);
     }
 
+    /// <summary>Il limite della sessione, da rimettere com'era se non c'e' niente di piu' leggero a cui scendere.</summary>
+    public static double SessionLimit(bool lowPower) => lowPower ? _sessionLow : _sessionFull;
+
+    public static void RestoreLimit(bool lowPower, double limit) { if (lowPower) _sessionLow = limit; else _sessionFull = limit; }
+
     public static void MarkFailed()
     {
         if (_run is not { } run) return;
         run.Failed = true;
         if (!Runs.Contains(run)) Runs.Add(run);
+        // Un valore definitivo troppo alto si corregge: due film diversi che non reggono lo abbassano, come durante la calibrazione.
+        if (Definitive(run.LowPower, run.Downscale) is { } final)
+        {
+            var failed = Runs.Where(r => r.Failed && r.LowPower == run.LowPower && r.Downscale == run.Downscale && r.Load > 0)
+                .GroupBy(r => r.Film).Select(g => g.Min(r => r.Load)).OrderBy(l => l).ToList();
+            if (failed.Count >= 2) final.Power = Math.Min(final.Power, failed[1] * 0.97);
+        }
         Trim(); SaveRuns();
         _run = null;
     }
@@ -228,6 +248,10 @@ internal static class GpuCalibration
 
     // ---------------------------------------------------------------- uso della GPU
 
+#if CINECORE_WINDOWS
+    private static double? GpuUsage() => WinGpu.Usage();
+}
+#else
     private const string IOKit = "/System/Library/Frameworks/IOKit.framework/IOKit";
     private const string CF = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     [DllImport(IOKit)] private static extern IntPtr IOServiceMatching(string name);
@@ -260,3 +284,4 @@ internal static class GpuCalibration
         finally { CFRelease(stats); }
     }
 }
+#endif

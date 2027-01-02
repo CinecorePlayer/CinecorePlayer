@@ -39,6 +39,11 @@ internal sealed partial class SettingsView
         }).ToList();
     }
 
+    private static readonly (string Key, string Name)[] EnhanceLevels = { ("Off", "Spento"), ("Low", "Leggero"), ("Medium", "Medio"), ("High", "Forte") };
+    private static readonly (string Key, string Name)[] BassLevels = { ("Off", "Spenti"), ("Low", "Dinamici leggeri"), ("Medium", "Dinamici medi"), ("High", "Dinamici forti"), ("Virtual", "Virtuali (casse piccole)") };
+    private static string LevelName(string key) => EnhanceLevels.FirstOrDefault(l => l.Key == key).Name ?? "Spento";
+    private static string BassName(string key) => BassLevels.FirstOrDefault(l => l.Key == key).Name ?? "Spenti";
+
     private static string Db(double v) => (v > 0 ? "+" : "") + v.ToString("0.#", CultureInfo.CurrentCulture) + " dB";
     private static string Hz(double hz) => hz >= 1000 ? (hz / 1000).ToString("0.#", CultureInfo.InvariantCulture) + " kHz" : hz.ToString("0", CultureInfo.InvariantCulture) + " Hz";
 
@@ -146,6 +151,11 @@ internal sealed partial class SettingsView
         Choice(Row("Bilanciamento"), s.Balance == 0 ? "Centro" : s.Balance < 0 ? $"Sinistra {-s.Balance:0}" : $"Destra {s.Balance:0}", "balance");
         Choice(Row("Ampiezza stereo", "100% = originale."), s.Width.ToString("0", CultureInfo.InvariantCulture) + "%", "width");
         Toggle(Row("Mono"), s.Mono, "mono");
+        Section("Miglioramento del suono");
+        Choice(Row("Voce in primo piano", "Rinforza la voce al centro dell’immagine stereo, solo quando c’è voce (come i dialoghi chiari dei televisori)."), LevelName(s.Dialogue), "dialogue");
+        Choice(Row("Volume costante", "Modalità notte: i passaggi forti scendono, quelli deboli salgono. Il limiter tiene i picchi."), LevelName(s.Night), "night");
+        Choice(Row("Bassi", "Dinamici: più bassi quando mancano, meno quando ci sono già. Virtuali: armoniche per casse piccole e portatili."), BassName(s.Bass), "bass");
+        Choice(Row("Brillantezza", "Ridà armoniche agli alti dei file compressi (MP3, streaming)."), LevelName(s.Brilliance), "brilliance");
         return y - body.Y + 40;
     }
 
@@ -210,6 +220,19 @@ internal sealed partial class SettingsView
                 return;
             case "balance": ShowChoices(hit.Bounds, Values(Range(-50, 50, 10), s.Balance, v => v == 0 ? "Centro" : v < 0 ? $"Sinistra {-v:0}" : $"Destra {v:0}", v => s.Balance = v)); return;
             case "width": ShowChoices(hit.Bounds, Values(new double[] { 0, 50, 75, 100, 125, 150, 200 }, s.Width, v => v.ToString("0", CultureInfo.InvariantCulture) + "%", v => s.Width = v)); return;
+            case "dialogue": case "night": case "brilliance":
+            {
+                string current = hit.Key switch { "dialogue" => s.Dialogue, "night" => s.Night, _ => s.Brilliance };
+                ShowChoices(hit.Bounds, EnhanceLevels.Select(o => (o.Name, current == o.Key, (Action)(() =>
+                {
+                    switch (hit.Key) { case "dialogue": s.Dialogue = o.Key; break; case "night": s.Night = o.Key; break; default: s.Brilliance = o.Key; break; }
+                    Done();
+                }))));
+                return;
+            }
+            case "bass":
+                ShowChoices(hit.Bounds, BassLevels.Select(o => (o.Name, s.Bass == o.Key, (Action)(() => { s.Bass = o.Key; Done(); }))));
+                return;
             default:
                 int idx = hit.Key.IndexOf(':') is int colon && colon > 0 && int.TryParse(hit.Key[(colon + 1)..], out int parsed) ? parsed : -1;
                 string kind = hit.Key.Split(':')[0];

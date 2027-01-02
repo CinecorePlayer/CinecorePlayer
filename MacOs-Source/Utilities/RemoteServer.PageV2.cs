@@ -19,13 +19,40 @@ internal sealed partial class RemoteServer
         return "data:image/svg+xml;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(fallbackSvg));
     }
 
+    private static string? AssetsRoot() => AssetIconService.Resolve("add") is { } file ? Path.GetDirectoryName(Path.GetDirectoryName(file)) : null;
+
+    /// <summary>
+    /// Le icone del menu del player come variabili CSS (--i-nome), per i fogli e le impostazioni del telefono: stesso ordine
+    /// di ContextMenuView.MenuIcon (Custom, Uniform, Lucide).
+    /// </summary>
+    private static string RemoteIconVariables()
+    {
+        if (AssetsRoot() is not { } root) return "";
+        var files = new System.Collections.Generic.SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (string dir in new[] { "Icons.Lucide", "Icons.Uniform", "Icons.Custom" })
+        {
+            string folder = Path.Combine(root, dir);
+            if (!Directory.Exists(folder)) continue;
+            foreach (string file in Directory.GetFiles(folder, "*.svg"))
+                if (!Path.GetFileName(file).StartsWith("adj-", StringComparison.Ordinal)) files[Path.GetFileNameWithoutExtension(file)] = file;
+        }
+        var css = new StringBuilder("<style>:root{");
+        foreach (var (name, file) in files)
+        {
+            string svg = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(file), @"<\?xml.*?\?>|<!--.*?-->|<!DOCTYPE.*?>", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+            svg = System.Text.RegularExpressions.Regex.Replace(svg, @"\s+", " ").Trim();
+            css.Append("--i-").Append(name).Append(":url(\"data:image/svg+xml;base64,").Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(svg))).Append("\");");
+        }
+        return css.Append("}</style>").ToString();
+    }
+
     /// <summary>Pagina del telecomando con il dizionario spagnolo (inglese -> spagnolo) per la traduzione nel browser.</summary>
     private static string RemoteHtmlV2WithSpanish()
     {
         string html = RemoteHtmlV2();
         string dictionary = System.Text.Json.JsonSerializer.Serialize(global::CinecorePlayer2025.Utilities.SpanishTexts.All);
         // "</" dentro uno script chiuderebbe il tag: si spezza.
-        string script = "<script>window.ES=" + dictionary.Replace("</", "<" + (char)92 + "/") + ";</script>" + RemoteV3Addon() + RemoteV4Addon();
+        string script = "<script>window.ES=" + dictionary.Replace("</", "<" + (char)92 + "/") + ";</script>" + RemoteIconVariables() + RemoteV3Addon() + RemoteV4Addon();
         int end = html.LastIndexOf("</body>", StringComparison.Ordinal);
         return end > 0 ? html.Insert(end, script) : html + script;
     }
@@ -35,7 +62,7 @@ internal sealed partial class RemoteServer
         const string fallback = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='7' fill='none' stroke='white' stroke-width='2'/></svg>";
         string play = RemoteIconData("play", fallback);
         string pause = RemoteIconData("pause", fallback);
-        string stop = RemoteIconData("eject", fallback);
+        string stop = RemoteIconData("close", fallback);
         string prev = RemoteIconData("previous", fallback);
         string next = RemoteIconData("next", fallback);
         string skipBack = RemoteIconData("skip-back", fallback);
@@ -51,7 +78,7 @@ internal sealed partial class RemoteServer
         string settings = RemoteIconData("settings", fallback);
         string folder = RemoteIconData("folder", fallback);
         string cc = RemoteIconData("subtitles", fallback);
-        string audio = RemoteIconData("wave", fallback);
+        string audio = RemoteIconData("audio", fallback);
         string power = RemoteIconData("power", "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M12 3v8m5.7-5.1a8 8 0 1 1-11.4 0' fill='none' stroke='white' stroke-width='1.9' stroke-linecap='round'/></svg>");
         string keyboard = RemoteIconData("keyboard", "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect x='3' y='6' width='18' height='12' rx='2' fill='none' stroke='white' stroke-width='1.8'/><path d='M6 10h1m3 0h1m3 0h1m3 0h1M6 14h9m2 0h2' stroke='white' stroke-width='1.8' stroke-linecap='round'/></svg>");
         string movie = RemoteIconData("movie", fallback);

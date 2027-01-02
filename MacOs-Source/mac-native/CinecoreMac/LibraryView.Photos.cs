@@ -47,8 +47,8 @@ internal sealed partial class LibraryView
         bool photos = TemporalCategory == "Photos";
         double gap = Math.Max(S(20), Math.Round(viewport.Width * 0.010));
         double rowGap = S(20), sectionGap = S(30), headerH = S(32);
-        double targetCardW = S(248);
-        int columns = (int)Math.Max(2, Math.Min(8, Math.Floor((viewport.Width + gap) / Math.Max(1, targetCardW + gap))));
+        double targetCardW = S(330); // con 248 foto e video risultavano molto piu' piccoli dei film
+        int columns = (int)Math.Max(2, Math.Min(6, Math.Floor((viewport.Width + gap) / Math.Max(1, targetCardW + gap))));
         double cardW = Math.Max(1, Math.Floor((viewport.Width - gap * (columns - 1)) / columns));
         double mediaH = Math.Max(S(140), Math.Round(cardW * 9 / 16.0));
         double infoH = S(photos ? 46 : 60), cardH = mediaH + infoH;
@@ -104,6 +104,7 @@ internal sealed partial class LibraryView
             if (Image(art, media.Width) is { } bmp) DrawContain(ctx, bmp, media);
             else if (!photo) DrawGeneratedArt(ctx, media, item.Title, false, item.Category);
         }
+        DrawPick(ctx, media, item, radius);
         bool light = UiTheme.IsLight;
         var pen = hover ? new Pen(B(light ? Color.FromArgb(150, 0, 0, 0) : Color.FromArgb(215, 255, 255, 255)), 2)
                         : new Pen(B(light ? Color.FromArgb(22, 0, 0, 0) : Color.FromArgb(18, 255, 255, 255)), 1);

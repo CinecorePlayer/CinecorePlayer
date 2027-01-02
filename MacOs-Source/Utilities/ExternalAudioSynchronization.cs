@@ -95,6 +95,19 @@ internal static class ExternalAudioSynchronization
         return null;
     }
 
+    /// <summary>
+    /// How clearly the scenes were recognised. At a speed 0.1% off the scenes are still found, each with a weaker peak:
+    /// counting the scenes alone let 0.999 win over the right speed, and a different edit ended as "uncertain".
+    /// </summary>
+    private static double Evidence(AudioTrackAligner.Fit fit) => fit.Scenes.Where(scene => scene.Valid).Sum(scene => scene.Peak) / Math.Max(1, fit.Total);
+
+    private static bool Better(AudioTrackAligner.Fit fit, AudioTrackAligner.Fit than) =>
+        fit.Reliable != than.Reliable ? fit.Reliable : Evidence(fit) > Evidence(than);
+
+    /// <summary>Once most scenes are recognised, only speeds close to that one are still worth trying.</summary>
+    private static bool Plausible(AudioTrackAligner.Fit found, double speed) =>
+        found.Valid < Math.Max(3, found.Total * 0.6) || Math.Abs(speed / found.Speed - 1) < 0.01;
+
     private static double Snap(double ratio)
     {
         if (Math.Abs(ratio - 1) < 0.0003) return 1;
@@ -217,13 +230,14 @@ internal static class ExternalAudioSynchronization
         {
             double speed = hypotheses[h];
             string phase = h == 0 ? T("Confronto delle scene", "Comparing scenes")
-                : T($"Prova a velocità diversa ({Math.Abs(speed - 1) * 100:0.0}% {(speed > 1 ? "più veloce" : "più lenta")})", $"Trying a different speed ({Math.Abs(speed - 1) * 100:0.0}% {(speed > 1 ? "faster" : "slower")})");
+                : T($"Prova a velocità diversa ({Math.Abs(speed - 1) * 100:0.0#}% {(speed > 1 ? "più veloce" : "più lenta")})", $"Trying a different speed ({Math.Abs(speed - 1) * 100:0.0}% {(speed > 1 ? "faster" : "slower")})");
             var fit = await AudioTrackAligner.MeasureAsync(ffmpeg, video, referenceOrdinal, audio, targetOrdinal, referenceDuration, speed, maxOffset, reference,
                 (done, total, at) => progress.Report(new Step(done / (double)Math.Max(1, total), done < total ? $"{phase}, {done + 1}/{total}, {Clock(at)}" : phase)), ct).ConfigureAwait(false);
             Dbg.Log($"[AUDIOSYNC] speed {speed:0.00000}: reliable={fit.Reliable}, inliers {fit.Inliers}/{fit.Valid}/{fit.Total}, delay {fit.Delay * 1000:0} ms, fitted speed {fit.Speed:0.000000}, residual {fit.ResidualMs:0} ms, " +
                     string.Join(" ", fit.Scenes.Select(s => string.Create(CultureInfo.InvariantCulture, $"[{s.Time:0}s {s.Delay * 1000:0}ms p{s.Peak:0.00} m{s.Margin:0.00}{(s.Side ? " side" : "")}{(s.Valid ? "" : " x")}]"))), Dbg.LogLevel.Info);
-            if (best == null || (fit.Reliable && !best.Reliable) || (fit.Reliable == best.Reliable && fit.Inliers > best.Inliers)) best = fit;
+            if (best == null || Better(fit, best)) best = fit;
             if (fit.Reliable) break;
+            hypotheses = hypotheses.Take(h + 1).Concat(hypotheses.Skip(h + 1).Where(other => Plausible(best, other))).ToList();
         }
 
         // Nessuna risposta sicura: analisi approfondita. Il doppio delle scene, piu' lunghe, cercate
@@ -247,16 +261,17 @@ internal static class ExternalAudioSynchronization
                     sceneCount: 16, windowSeconds: 60).ConfigureAwait(false);
                 Dbg.Log($"[AUDIOSYNC] deep, speed {speed:0.00000}: reliable={fit.Reliable}, inliers {fit.Inliers}/{fit.Valid}/{fit.Total}, delay {fit.Delay * 1000:0} ms, fitted speed {fit.Speed:0.000000}, " +
                         string.Join(" ", fit.Scenes.Select(s => string.Create(CultureInfo.InvariantCulture, $"[{s.Time:0}s {s.Delay * 1000:0}ms p{s.Peak:0.00} m{s.Margin:0.00}{(s.Valid ? "" : " x")}]"))), Dbg.LogLevel.Info);
-                if ((fit.Reliable && !best.Reliable) || (fit.Reliable == best.Reliable && fit.Inliers > best.Inliers)) best = fit;
-                if (widest == null || fit.Valid > widest.Valid) widest = fit;
+                if (Better(fit, best)) best = fit;
+                if (widest == null || Evidence(fit) > Evidence(widest)) widest = fit;
                 if (fit.Reliable) break;
+                deepHypotheses = deepHypotheses.Take(h + 1).Concat(deepHypotheses.Skip(h + 1).Where(other => Plausible(widest, other))).ToList();
             }
         }
 
         // Scene riconosciute bene ma con ritardi diversi fra loro (doppiaggio sincronizzato a rulli,
         // montaggio diverso): nessun valore unico e' giusto. Si misura come cambia il ritardo lungo
         // il film e lo si consegna come curva, che il player segue durante la visione.
-        var basis = best.Reliable ? best : widest != null && widest.Valid > best.Valid ? widest : best;
+        var basis = best.Reliable ? best : widest != null && Evidence(widest) > Evidence(best) ? widest : best;
         if (Snap(basis.Speed) == 1 && basis.Total >= 5 && basis.Valid >= Math.Max(4, (int)Math.Ceiling(basis.Total * 0.6)) && (basis.Varies || !basis.Reliable))
         {
             var known = basis.Scenes.Where(scene => scene.Valid).ToList();

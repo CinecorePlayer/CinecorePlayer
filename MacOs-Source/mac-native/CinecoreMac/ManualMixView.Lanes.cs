@@ -126,9 +126,9 @@ internal sealed partial class ManualMixView
     /// <summary>Colore di ogni corsia: lo stesso della sua riga in basso e della sua linea sul grafico.</summary>
     internal static Color LaneColor(string lane) => lane switch
     {
-        "bass" => Color.FromRgb(255, 214, 10),
-        "filter" => Color.FromRgb(255, 105, 170),
-        "echo" => Color.FromRgb(196, 130, 255),
+        "bass" => Color.FromRgb(255, 205, 96),
+        "filter" => Color.FromRgb(244, 146, 178),
+        "echo" => Color.FromRgb(185, 163, 232),
         "loop" => Color.FromRgb(255, 159, 10),
         _ => Hi,
     };
@@ -196,12 +196,13 @@ internal sealed partial class ManualMixView
             bool flat = line.All(q => Math.Abs(q.Y - line[0].Y) < .5);
             if (flat && !touched)
             {
-                // Linea a riposo: tratteggiata e leggera.
-                ctx.DrawGeometry(null, new Pen(B(A(color, 120)), Math.Max(1.2, 1.5 * K), new DashStyle(new double[] { 3, 3 }, 0), lineCap: PenLineCap.Round), geo);
+                // Linea a riposo: piu' sottile ma intera e staccata dall'onda (tratteggiata e chiara spariva).
+                ctx.DrawGeometry(null, new Pen(B(A(Sheet, 130)), Math.Max(3, 4 * K), lineCap: PenLineCap.Round), geo);
+                ctx.DrawGeometry(null, new Pen(B(A(color, 205)), Math.Max(1.2, 1.5 * K), lineCap: PenLineCap.Round), geo);
                 return;
             }
             ctx.DrawGeometry(null, new Pen(B(A(Sheet, touched ? 150 : 90)), Math.Max(3.5, 5 * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geo);
-            ctx.DrawGeometry(null, new Pen(B(touched ? color : A(color, 175)), Math.Max(1.6, (touched ? 2.8 : 1.9) * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geo);
+            ctx.DrawGeometry(null, new Pen(B(touched ? color : A(color, 216)), Math.Max(1.6, (touched ? 2.8 : 1.9) * K), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geo);
             string key = LaneIndexOf(lane).ToString(CultureInfo.InvariantCulture);
             if (!touched) return;
             for (int i = 0; i < pts.Count; i++)

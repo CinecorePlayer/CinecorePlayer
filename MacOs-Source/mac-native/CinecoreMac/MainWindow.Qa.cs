@@ -72,6 +72,18 @@ public sealed partial class MainWindow
                         case "seek": SeekTo(double.Parse(argument, System.Globalization.CultureInfo.InvariantCulture)); break;
                         case "closefile": CloseFile(); break;
                         case "fullscreen": ToggleFullscreen(); break;
+                        case "pip": ToggleVideoPip(); break;
+                        case "pip-wake": if (_beforePip != null) _pipOverlay.Start(); break;
+                        case "pip-volume": _pipOverlay.TestVolume(); break;
+                        case "pip-state": Console.Error.WriteLine($"[qa] pip={_beforePip != null} top={Topmost} size={ClientSize} pos={Position} film={_hud.Position:F2} play={_hud.IsPlaying} ready={_videoReady} stato={WindowState}"); break;
+                        case "pip-drag": // a passi, come la mano: "x,y" in punti
+                        {
+                            var to = argument.Split(','); var start = Position; int n = 0;
+                            var drag = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+                            drag.Tick += (_, _) => { n++; Position = new Avalonia.PixelPoint(start.X + (int.Parse(to[0]) - start.X) * n / 90, start.Y + (int.Parse(to[1]) - start.Y) * n / 90); if (n >= 90) drag.Stop(); };
+                            drag.Start(); break;
+                        }
+                        case "frame": _video.Send("frame " + VideoHostClient.ToWinePath(argument)); break;
                         case "cast": ToggleCast(); Console.Error.WriteLine("[qa] cast available=" + _hud.CastAvailable + " open=" + _hud.CastOpen + " count=" + _castList.Count); break;
                         case "cast-fake":
                             // Solo per le prove (server spento): interpreti di esempio, uno con fotografia.
@@ -87,6 +99,9 @@ public sealed partial class MainWindow
                             Console.Error.WriteLine($"[qa] quality position={_hud.Position:0.00} playing={_hud.IsPlaying} height={_probe?.Height} label={_hud.QualityLabel} search={_library.SearchSurfaceState} choices={string.Join(" | ", (CurrentStreamQualityEntries() ?? new()).Select(Describe))}");
                             break;
                         case "hudpoke": _hud.Poke(); break;
+                        case "video-perf":
+                            Console.Error.WriteLine($"[qa-video] motore={_runtime.Renderer} pos={_hud.Position:0.00} persi={_runtime.Dropped} {_hud.QaTiming}");
+                            break;
                         // Prove: finestra dell'app trasparente del tutto (quanto costa a WindowServer comporla sul video).
                         case "overlay-alpha": MacWindowChrome.SetWindowAlpha(this, double.Parse(argument, System.Globalization.CultureInfo.InvariantCulture)); break;
                         case "prompts": _introOutro = new CinecorePlayer2025.Utilities.IntroOutroEpisodeMarkers { Intro = new() { StartSeconds = 0, EndSeconds = 30 }, Outro = new() { StartSeconds = 0, EndSeconds = 45 } }; _videoQueue.Add(new LibraryItem { Path = _file ?? "", Title = "Episodio dopo" }); break;
@@ -169,6 +184,7 @@ public sealed partial class MainWindow
                         case "settings-close": _settings.Close(); break;
                         case "color-picker": Console.Error.WriteLine("[qa] picker " + _settings.TestPicker(argument)); break;
                         case "keychain-status": Console.Error.WriteLine("[qa] keychain authorizationRequired=" + CinecorePlayer2025.Utilities.Keychain.AccessRequired + " authorizing=" + CinecorePlayer2025.Utilities.Keychain.Authorizing); break;
+                        case "pick": _library.TestPick(argument); break;
                         case "item-menu": _library.TestItemContextMenu(argument); break;
                         case "lyrics-prefetch": _library.TestPrefetchLyrics(argument.Split('|')); break;
                         case "ui-freeze": System.Threading.Thread.Sleep(int.Parse(argument)); break; // prova del sorvegliante dei blocchi
@@ -176,6 +192,7 @@ public sealed partial class MainWindow
                         case "text-menu": Console.Error.WriteLine("[qa] testo " + _library.TestTextMenu(argument)); break;
                         case "closemenu": _menu.Close(); break;
                         case "info": _hud.OpenInfo(); break;
+                        case "info-tab": _hud.SelectInfoTab(argument); break;
                         case "renderer-stats": ToggleRendererStats(); break;
                         case "info-close": _hud.CloseInfo(); break;
                         case "cast-close": _hud.CloseCast(); break;
@@ -267,6 +284,7 @@ public sealed partial class MainWindow
                         case "mix-seek": _library.TestMusicSeekBeforeMix(argument.Length > 0 ? double.Parse(argument, System.Globalization.CultureInfo.InvariantCulture) : 6); break;
                         case "cd-open": OpenAudioCd(argument); break;
                         case "lib-search": _library.TestSearch(argument); break;
+                        case "lib-search-back": Console.Error.WriteLine("[qa] cancella " + _library.TestSearchBackspace(argument == "all")); break;
                         case "lib-search-state": Console.Error.WriteLine("[qa] ricerca " + _library.QaSearchState); break;
                         case "spot-search": _spotlight.TestSearch(argument); break;
                         case "spot-step": _spotlight.TestStep(int.Parse(argument)); break;
@@ -283,8 +301,10 @@ public sealed partial class MainWindow
                         case "report-state": Console.Error.WriteLine("[qa] report " + _report.QaSummary); break;
                         case "audiosync": OpenAudioSync(); break;
                         case "audiosync-analyze": _audioSync.TestAnalyze(); break;
+                        case "audiosync-drag": _audioSync.TestDrag(double.Parse(argument, System.Globalization.CultureInfo.InvariantCulture)); break;
                         case "audiosync-apply": _audioSync.TestApply(); break;
                         case "audiosync-ext": _audioSync.TestExternal(argument); break;
+                        case "audiosync-track": _audioSync.TestExternalTrack(int.Parse(argument)); break;
                         case "audiosync-convert": _audioSync.TestConvert(); break;
                         case "audiosync-state": Console.Error.WriteLine("[qa] audiosync " + _audioSync.QaSummary + " offset=" + _audioOffsetMs); break;
                         case "trakt": _trakt.Open(LibraryView.CollectTitlesForRecommendations()); break;
@@ -398,6 +418,8 @@ public sealed partial class MainWindow
                         case "youtube-play": _library.TestYouTubeChoose(int.Parse(argument)); break;
                         case "sizing": _imageSizing.Mode = Enum.Parse<ImageSizingMode>(argument); ImageSizingChanged(); break;
                         case "sizing-state": Console.Error.WriteLine($"[qa] sizing modo={_imageSizing.Mode} scala={_sizingScale:0.###} formato={_sizingAspect?.Current:0.##} applica={ImageSizingApplies()}"); break;
+                        case "host": _video.Send(argument); break; // un comando diretto al VideoHost
+                        case "sub-select": { var s = _tracks.Where(t => t.Group == 2).ElementAtOrDefault(int.Parse(argument)); if (s.Name != null) _video.Send($"select {s.Index} sub"); break; }
                         case "audio-select": { var a = _tracks.Where(t => t.Group == 1).ElementAtOrDefault(int.Parse(argument)); if (a.Name != null) SelectAudioTrack(a.Index); break; }
                         case "audio-tracks": Console.Error.WriteLine("[qa] audio-tracks " + string.Join(" | ", _tracks.Where(t => t.Group == 1).Select(t => (t.Selected ? "*" : "") + t.Name)) + " esterno=" + (_video.ExternalAudio ?? "-")); break;
                         case "goto": OpenGoTo(); if (argument.Length > 0) _goTo.TestSubmit(argument); Console.Error.WriteLine($"[qa] goto '{argument}' -> {_hud.Position:0.0} aperta={_goTo.IsOpen}"); break;
@@ -416,6 +438,8 @@ public sealed partial class MainWindow
                         case "prompt-choose": _hud.TestChoosePrompt(int.Parse(argument)); break;
                         case "renderer-prompt-show": _hud.ShowRendererPrompt(("mpv", "Passa a MPV"), ("mpcvr", "Passa a MPC-VR"), ("madvr", "Resta su madVR")); break;
                         case "goto-close": _goTo.Close(); break;
+                        case "toggle-play": TogglePlay(); break;
+                        case "watch-invite": case "watch-join": case "watch-answer": case "watch-state": case "watch-close": case "watch-shot": QaWatch(action, argument); break;
                         case "renderer-choose": MacSettings.ChooseRenderer(argument); SetRenderer(MacSettings.EffectiveRenderer); Console.Error.WriteLine($"[qa] renderer scelto={argument} motore={_renderer}"); break;
                         case "web-max": MacWebResolver.MaxHeight = int.Parse(argument); break;
                         case "hdr-fps": _hdr.TestFps(int.Parse(argument)); break;
@@ -431,6 +455,8 @@ public sealed partial class MainWindow
                                 $"hdr={r.IsHdr} err={r.Error} {r.Transfer} {r.Primaries} {r.Width}x{r.Height} {r.BitDepth}bit cll={r.DeclaredMaxCll} fall={r.DeclaredMaxFall} master={r.MasteringMaxNits}/{r.MasteringMinNits} hdr10+={r.Hdr10Plus} " +
                                 $"campioni={r.Samples.Count}/{r.RequestedSamples} picco={r.MeasuredPeakNits:0}@{r.MeasuredPeakTime:0.0} max={r.MeasuredMaxNits:0} mediaMax={r.MeasuredMaxAverageNits:0} mediana={r.MedianNits:0.0} nero={r.BlackNits:0.0000} " +
                                 $"gamut={r.GamutRec709:P1}/{r.GamutP3:P1}/{r.GamutRec2020:P1} attiva={r.ActiveWidth}x{r.ActiveHeight} inCorso={_hdr.Running}") +
+                                (r?.Channels is { } rc ? $" | rgb picco={string.Join("/", rc.PeakNits.Select(n => n.ToString("0.0")))} media={string.Join("/", rc.AverageNits.Select(n => n.ToString("0.00")))} limite={rc.LimitNits:0} al-limite={string.Join("/", rc.Clipped.Select(n => n.ToString("P2")))}" : "") +
+                                (l?.Channels is { } lc ? $" | rgb live picco={string.Join("/", lc.PeakNits.Select(n => n.ToString("0.0")))} media={string.Join("/", lc.AverageNits.Select(n => n.ToString("0.00")))} al-limite={string.Join("/", lc.Clipped.Select(n => n.ToString("P2")))}" : "") +
                                 (l == null ? " live=-" : $" live t={l.Time:0.00} picco={l.PeakNits:0} media={l.AverageNits:0.0} nero={l.BlackNits:0.0000}") + " | " + _hdr.QaLive);
                             break;
                         }
@@ -457,7 +483,7 @@ public sealed partial class MainWindow
                         case "subs-query": _subtitleSearch.TestQuery(argument); break;
                         case "subs-langmenu": _subtitleSearch.TestLanguageMenu(argument != "0"); break;
                         case "subs-state": Console.Error.WriteLine("[qa] subs " + _subtitleSearch.QaSummary); break;
-                        case "remote-key": HandleRemoteCommand(argument, new System.Collections.Generic.Dictionary<string, string>()); break;
+                        case "remote-key": RemoteCommandWithFeedback(argument, new System.Collections.Generic.Dictionary<string, string>()); break;
                         case "remote-open": HandleRemoteCommand("open", new System.Collections.Generic.Dictionary<string, string> { ["url"] = argument }); break;
                         case "icons":
                             foreach (string k in argument.Split(','))

@@ -52,13 +52,31 @@ internal sealed partial class LibraryView : Control
     private string _category = "Movies"; // Movies | TV Series | Music | Videos | Photos | Favourites | WatchHistory | Playlists
     private List<LibraryItem> _items = new();
     private double _scroll, _scrollTarget, _scrollMax;
-    private readonly DispatcherTimer _frames;
+    private readonly FrameTimer _frames;
     private readonly DispatcherTimer _heroTimer;
     private readonly SurfaceCrossfade _pageTransition;
+    /// <summary>Apertura di una scheda (film, serie, album): si vede quando sfondo, locandina e volti sono pronti.</summary>
+    private readonly SurfaceCrossfade _sheetTransition;
+    private int _sheetLoads; // dati della scheda ancora in arrivo dal server
+    private void BeginSheetTransition() { _qaSheetAt = Environment.TickCount64; _qaSheetSeen = false; _sheetTransition.Begin(); }
+    private static readonly bool QaSheets = Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") is { Length: > 0 };
+    private long _qaSheetAt; private bool _qaSheetSeen;
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Bitmap, object> ArtArrived = new();
+
+    /// <summary>Immagine di una scheda: se arriva dopo il segnaposto entra in dissolvenza invece che di colpo.</summary>
+    private void DrawSheetArt(DrawingContext ctx, Bitmap bmp, Rect dest, double fx, double fy, Action? placeholder = null)
+    {
+        double t = ArtArrived.TryGetValue(bmp, out var at) ? Math.Clamp((Environment.TickCount64 - (long)at) / 220.0, 0, 1) : 1;
+        if (t >= 1) { DrawCover(ctx, bmp, dest, fx, fy); return; }
+        placeholder?.Invoke();
+        using (ctx.PushOpacity(1 - (1 - t) * (1 - t))) DrawCover(ctx, bmp, dest, fx, fy);
+        Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
+    }
 
     public LibraryView()
     {
         _pageTransition = new SurfaceCrossfade(this);
+        _sheetTransition = new SurfaceCrossfade(this);
         // [NOI, 2026-11-26] Automix: la voce dei brani dal testo sincronizzato gia' salvato (righe non vuote, al massimo 6 s
         // ciascuna: una riga che dura fino alla successiva comprende anche le pause strumentali).
         CinecorePlayer2025.Audio.AutomixAnalyzer.VoiceSpans = path =>
@@ -82,7 +100,7 @@ internal sealed partial class LibraryView : Control
         VisualChildren.Add(_spotLayer);
         _barLayer = new PaintLayer(RenderBarLayer);
         VisualChildren.Add(_barLayer);
-        _frames = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => StepFrames());
+        _frames = new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => StepFrames());
         _heroTimer = new DispatcherTimer(TimeSpan.FromSeconds(45), DispatcherPriority.Background, (_, _) => { if (_view == "Home" && _menu == null) NextHero(); });
         _heroTimer.Start();
         MacNetwork.Restored += OnNetworkRestored;
@@ -249,7 +267,7 @@ internal sealed partial class LibraryView : Control
                 if (file != null)
                 {
                     await ImageDecodes.WaitAsync();
-                    try { using var fs = File.OpenRead(file); loaded = Bitmap.DecodeToWidth(fs, width, BitmapInterpolationMode.HighQuality); }
+                    try { using var fs = File.OpenRead(HeicPhotos.Readable(file)); loaded = Bitmap.DecodeToWidth(fs, width, BitmapInterpolationMode.HighQuality); }
                     catch { }
                     finally { ImageDecodes.Release(); }
                 }
@@ -258,6 +276,7 @@ internal sealed partial class LibraryView : Control
                     Loading.TryRemove(key, out _);
                     if (loaded != null)
                     {
+                        if (!ReadySize.ContainsKey(path)) ArtArrived.AddOrUpdate(loaded, Environment.TickCount64);
                         Images[key] = loaded; ImageUse[key] = Environment.TickCount64; ReadySize[path] = key;
                         _imageBytes += (long)loaded.PixelSize.Width * loaded.PixelSize.Height * 4;
                         // Mai scartare cio' che e' a schermo (usato negli ultimi 2 s): con il limite di prima le copertine
@@ -426,11 +445,16 @@ internal sealed partial class LibraryView : Control
         _mouse = realMouse;
         _hitFloor = sheet ? _hits.Count : 0;
         DrawOnboarding(ctx, page);
+        int pagePending = _pendingImages;
         DrawDetail(ctx, page);
         DrawSeries(ctx, page);
         DrawAlbumSheet(ctx, page);
         DrawPlaylistSheet(ctx, page);
         DrawFolders(ctx, page);
+        if (QaSheets && _sheetTransition.Active && !_sheetTransition.Capturing && _sheetTransition.Reveal is > 0 and < 1 && !_qaSheetSeen)
+        { _qaSheetSeen = true; Console.Error.WriteLine($"[scheda] visibile dopo {Environment.TickCount64 - _qaSheetAt} ms, immagini in arrivo {_pendingImages - pagePending}, dati {_sheetLoads}"); }
+        if (!_glassCapture && !_fsPageCapture) _sheetTransition.Draw(ctx, page, _pendingImages == pagePending && _sheetLoads == 0, true);
+        if (_sheetTransition.Capturing) return;
         if (_fsPageCapture) return;
     fullscreen:
         DrawMusicFullscreen(ctx, page);
@@ -1115,7 +1139,7 @@ internal sealed partial class LibraryView : Control
                     && !CinecorePlayer2025.Engines.PlaybackResumeStore.IsHidden(e.MediaPath, e.SavedAt))
                 {
                     _localResume[e.MediaPath] = (e.PositionSeconds, e.DurationSeconds, e.SavedAt);
-                    if (Path.IsPathRooted(e.MediaPath) && !e.MediaPath.StartsWith("/Volumes/", StringComparison.Ordinal) && !File.Exists(e.MediaPath))
+                    if (Path.IsPathRooted(e.MediaPath) && !e.MediaPath.StartsWith("/Volumes/", StringComparison.Ordinal) && Directory.Exists(Path.GetPathRoot(e.MediaPath)) && !File.Exists(e.MediaPath))
                         moved.Add((e.MediaPath, e.PositionSeconds, e.DurationSeconds, e.SavedAt));
                 }
             // [NOI, 2026-11-27] File spostato dopo averlo guardato (es. da Download a Download/Film): la ripresa salvata col
@@ -1583,7 +1607,7 @@ internal sealed partial class LibraryView : Control
         if (PhotoOpen && (DateTime.UtcNow - _photoOpenedAt).TotalMilliseconds < 220) busy = true;
         if (_album != null && (DateTime.UtcNow - _albumOpenedAt).TotalMilliseconds < 240) busy = true;
         if (_seriesName != null && ((DateTime.UtcNow - _seriesOpenedAt).TotalMilliseconds < 260 || (DateTime.UtcNow - _seriesScrollAt).TotalMilliseconds < SeriesScrollMs + 20)) busy = true;
-        if (Math.Abs(_scroll - _scrollTarget) > 0.5) { _scroll += (_scrollTarget - _scroll) * 0.25; busy = true; }
+        if (Math.Abs(_scroll - _scrollTarget) > 0.5) { _scroll += (_scrollTarget - _scroll) * _frames.Ease(.25); busy = true; }
         else _scroll = _scrollTarget;
         InvalidateVisual();
         if (!busy) _frames.Stop();
@@ -1601,6 +1625,7 @@ internal sealed partial class LibraryView : Control
             _query = ""; _alsoIn.Clear();
             SetSearchOpen(false);
         }
+        ClearPicks();
         if (key is "Home" or "Movies" or "TV Series" or "Music" or "Videos" or "Photos" or "Favourites" or "WatchHistory" or "Playlists" or "Network") BeginPageTransition();
         if (key is "Home" or "Movies" or "TV Series" or "Music" or "Videos" or "Photos" or "Favourites" or "WatchHistory" or "Playlists" && _query.Length > 0)
         {
@@ -1830,6 +1855,7 @@ internal sealed partial class LibraryView : Control
         e.Handled = true;
         Focus();
         var button = e.GetCurrentPoint(this).Properties;
+        if (button.IsLeftButtonPressed && PickPressed(e.GetPosition(this), e.KeyModifiers)) return;
         if (button.IsRightButtonPressed || (button.IsLeftButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Control)))
         {
             _contextPress = true;
@@ -1917,6 +1943,7 @@ internal sealed partial class LibraryView : Control
     {
         if (_signIn != null && e.Key == Key.Escape) { CloseSignIn(null); e.Handled = true; return; }
         if (HandlePhotoKey(e)) return;
+        if (PickKey(e)) { e.Handled = true; return; }
         // Solo i tasti della procedura (Esc, Invio, frecce): segnare "gestito" anche Maiuscolo+lettera faceva perdere a
         // macOS il testo del tasto e il nome della playlist non prendeva le maiuscole.
         if (_playlistCreate != null) { PlaylistCreateKey(e); return; }

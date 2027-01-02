@@ -322,8 +322,9 @@ internal sealed partial class LibraryView
     // ----- scheda dell'album -----
     private void OpenAlbum(string key)
     {
+        BeginSheetTransition();
         _album = Albums(_items.Where(i => i.Category == "Music")).FirstOrDefault(a => a.Key == key);
-        _albumOpenedAt = DateTime.UtcNow; _albumScroll = 0; _albumSelected = 0; _albumRecPage = 0; _albumRowArmed = false;
+        _albumOpenedAt = DateTime.UtcNow.AddSeconds(-5); _albumScroll = 0; _albumSelected = 0; _albumRecPage = 0; _albumRowArmed = false;
         _frames.Start();
         InvalidateVisual();
     }
@@ -369,7 +370,7 @@ internal sealed partial class LibraryView
         // Brano nuovo con la vista a schermo intero aperta: testo, informazioni e sfondo del brano nuovo.
         if (_musicView == 4) LoadMusicLyricsIfNeeded();
         if (_musicView == 5) LoadMusicInfoIfNeeded();
-        if (MusicFullscreenOpen) RequestMusicBackground();
+        if (MusicFullscreenOpen || _miniPlayer) RequestMusicBackground();
         InvalidateVisual();
     }
 
@@ -432,7 +433,7 @@ internal sealed partial class LibraryView
             _queueIndex++;
             if (_musicView == 4) LoadMusicLyricsIfNeeded();
             if (_musicView == 5) LoadMusicInfoIfNeeded();
-            if (MusicFullscreenOpen) RequestMusicBackground();
+            if (MusicFullscreenOpen || _miniPlayer) RequestMusicBackground();
             UpdateNextSource();
             InvalidateVisual();
         }

@@ -39,7 +39,22 @@ internal sealed unsafe class MacBlurayNav : IDiscNav, IDisposable
     [StructLayout(LayoutKind.Sequential)] private struct BdTitle { public IntPtr Name; public byte Interactive, Accessible, Hidden, Bdj; public uint IdRef; }
     [StructLayout(LayoutKind.Sequential)]
     private struct TitleInfo { public uint Idx, Playlist; public ulong Duration; public uint ClipCount; public byte AngleCount; public uint ChapterCount, MarkCount; public IntPtr Clips, Chapters, Marks; }
-    [StructLayout(LayoutKind.Sequential)] private struct ChapterInfo { public uint Idx; public ulong Start, Duration, Offset; public uint ClipRef; public IntPtr Name; }
+    [StructLayout(LayoutKind.Sequential)] private struct ChapterInfo
+    {
+        public uint Idx; public ulong Start, Duration, Offset; public uint ClipRef;
+#if !CINECORE_WINDOWS
+        public IntPtr Name;
+#endif
+    }
+
+    // BLURAY_CLIP_INFO e BLURAY_STREAM_INFO cambiano fra le versioni: la libbluray 1.2.0 dei LAV Filters ha un campo in
+    // piu' in testa alla clip (conteggi e puntatori spostati), voci dei flussi di 12 byte e capitoli senza nome.
+#if CINECORE_WINDOWS
+    private const int ClipAudioCount = 13, ClipPgCount = 14, ClipIgCount = 15, ClipAudioStreams = 32, ClipPgStreams = 40, StreamSize = 12;
+#else
+    private const int ClipAudioCount = 9, ClipPgCount = 10, ClipIgCount = 11, ClipAudioStreams = 24, ClipPgStreams = 32, StreamSize = 16;
+#endif
+    private const int ClipSize = 104;
 
     private static IntPtr _lib;
     private static delegate* unmanaged[Cdecl]<byte*, byte*, IntPtr> _open;
@@ -71,11 +86,21 @@ internal sealed unsafe class MacBlurayNav : IDiscNav, IDisposable
 
     private static string? LibraryPath()
     {
+#if CINECORE_WINDOWS
+        // La libbluray dei LAV Filters, gia' usata da madVR / MPC-VR: le chiavi (libaacs, MakeMKV) le cerca come loro.
+        foreach (var folder in new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles })
+        {
+            string dll = Path.Combine(Environment.GetFolderPath(folder), "LAV Filters", "x64", "libbluray.dll");
+            if (File.Exists(dll)) return dll;
+        }
+        return null;
+#else
         foreach (string p in new[] {
             Path.Combine(AppContext.BaseDirectory, "..", "Frameworks", "libbluray.4.dylib"),
             "/opt/homebrew/opt/libbluray/lib/libbluray.4.dylib", "/usr/local/opt/libbluray/lib/libbluray.4.dylib" })
             if (File.Exists(p)) return Path.GetFullPath(p);
         return null;
+#endif
     }
 
     public static bool Available => LibraryPath() != null;
@@ -130,17 +155,21 @@ internal sealed unsafe class MacBlurayNav : IDiscNav, IDisposable
             if (!Load()) return null;
             for (int attempt = 0; attempt < 2; attempt++)
             {
+#if !CINECORE_WINDOWS
                 if (Directory.Exists(Path.Combine(root, "AACS"))) MacDisc.PrepareProtection(root);
+#endif
                 IntPtr bd;
                 byte[] p = System.Text.Encoding.UTF8.GetBytes(root + "\0");
                 fixed (byte* pp = p) bd = _open(pp, null);
                 if (bd == IntPtr.Zero) { Console.Error.WriteLine("[bd-menu] libbluray non apre " + root); return null; }
                 DiscInfo* info = _discInfo(bd);
-                if (info->AacsDetected != 0 && info->AacsHandled == 0)
+                if (info->AacsDetected != 0 && info->AacsHandled == 0 || info->BdplusDetected != 0 && info->BdplusHandled == 0)
                 {
                     _close(bd);
+#if !CINECORE_WINDOWS
                     // MakeMKV non l'ha aperto: un secondo tentativo con libaacs e il KEYDB.cfg (come MPV).
                     if (attempt == 0 && MacDisc.FallBackFromMakeMkv(root)) continue;
+#endif
                     Console.Error.WriteLine("[bd-menu] disco protetto non decifrato: si apre senza menu");
                     return null;
                 }
@@ -181,7 +210,7 @@ internal sealed unsafe class MacBlurayNav : IDiscNav, IDisposable
             TitleInfo* ti = _playlistInfo(bd, n, 0);
             if (ti == null) continue;
             bool ig = false;
-            for (int i = 0; i < ti->ClipCount && !ig; i++) ig = ((byte*)ti->Clips)[i * 104 + 11] > 0;   // ig_stream_count
+            for (int i = 0; i < ti->ClipCount && !ig; i++) ig = ((byte*)ti->Clips)[i * ClipSize + ClipIgCount] > 0;
             _freeTitleInfo(ti);
             if (ig) return true;
         }
@@ -596,18 +625,18 @@ internal sealed unsafe class MacBlurayNav : IDiscNav, IDisposable
     {
         var map = new Dictionary<int, string>();
         if (ti->ClipCount == 0 || ti->Clips == IntPtr.Zero) return map;
-        byte* clip = (byte*)ti->Clips;                    // BLURAY_CLIP_INFO: conteggi da 9, puntatori da 16
+        byte* clip = (byte*)ti->Clips;                    // prima clip
         void Add(byte count, IntPtr streams)
         {
             for (int i = 0; i < count && streams != IntPtr.Zero; i++)
             {
-                byte* si = (byte*)streams + i * 16;           // BLURAY_STREAM_INFO: lingua a 4, PID a 8
+                byte* si = (byte*)streams + i * StreamSize;           // BLURAY_STREAM_INFO: lingua a 4, PID a 8
                 string lang = new(new[] { (char)si[4], (char)si[5], (char)si[6] });
                 if (lang.All(char.IsAsciiLetterLower)) map[*(ushort*)(si + 8)] = lang;
             }
         }
-        Add(clip[9], *(IntPtr*)(clip + 24));
-        Add(clip[10], *(IntPtr*)(clip + 32));
+        Add(clip[ClipAudioCount], *(IntPtr*)(clip + ClipAudioStreams));
+        Add(clip[ClipPgCount], *(IntPtr*)(clip + ClipPgStreams));
         return map;
     }
 

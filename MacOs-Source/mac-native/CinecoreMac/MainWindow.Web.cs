@@ -26,6 +26,7 @@ public sealed partial class MainWindow
         _web.Closed += () => { if (_library.IsVisible) _library.Focus(); else _hud.Focus(); };
         _web.AddressChosen += url => OpenWebAddress(url);
         _goTo.Closed += () => { if (_library.IsVisible) _library.Focus(); else _hud.Focus(); };
+        InitWatchTogether();
         _goTo.TimeChosen += seconds => { if (_video.IsRunning && _file != null) { SeekTo(seconds); _osd.Show("Vai a " + Fmt(seconds), 1800); } };
         // YouTube e' una pagina della libreria (come Windows): il video scelto si apre nel player.
         _library.YouTubeVideoChosen += (url, title) => OpenWebAddress(url, title.Length > 0 ? title : null);
@@ -33,6 +34,8 @@ public sealed partial class MainWindow
         _youtube.Closed += () => { if (_library.IsVisible) _library.Focus(); else _hud.Focus(); };
         _youtube.VideoChosen += (url, title) => { _youtube.Close(); OpenWebAddress(url, title.Length > 0 ? title : null); };
     }
+
+    private string? _webRetried;
 
     private void CancelWebResolve()
     {
@@ -82,6 +85,7 @@ public sealed partial class MainWindow
                     if (!_video.IsRunning) ShowLibrary(true);
                     return;
                 }
+                if (_webRetried != url) _webRetried = null;
                 double position = resume ? _hud.Position : 0;
                 bool paused = resume && !_hud.IsPlaying;
                 _webAudio = resolved.Audio != null ? (resolved.Video, resolved.Audio) : null;

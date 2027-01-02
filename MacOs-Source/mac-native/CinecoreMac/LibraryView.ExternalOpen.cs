@@ -51,7 +51,7 @@ internal sealed partial class LibraryView
         }
         var photos = paths.Where(File.Exists).Select(p => _items.FirstOrDefault(i => i.Path == p) ?? new LibraryItem
         {
-            Path = p, Title = Path.GetFileNameWithoutExtension(p), Category = "Photos", SortDateUtc = File.GetLastWriteTimeUtc(p),
+            Path = p, Title = Path.GetFileNameWithoutExtension(p), Category = "Photos", ArtPath = p, SortDateUtc = File.GetLastWriteTimeUtc(p),
         }).ToList();
         if (photos.Count == 0) return;
         // Si lascia quello che c'era davanti (schede, menu, musica a schermo intero) e si va in Foto.
@@ -59,6 +59,16 @@ internal sealed partial class LibraryView
         if (MusicFullscreenOpen) CloseMusicFullscreen();
         Navigate("Photos");
         int index = Math.Max(0, photos.FindIndex(i => string.Equals(Path.GetFullPath(i.Path), SafeFullPath(start), StringComparison.OrdinalIgnoreCase)));
+        // Lo stesso visualizzatore della sezione Foto (miniature, zoom, modifica, menu): prima da fuori si apriva quello
+        // vecchio disegnato nella libreria e mancavano pezzi dei comandi.
+        if (PhotoViewerRequested != null)
+        {
+            Console.Error.WriteLine($"[foto] aperte da fuori: {photos.Count} foto, si parte dalla {index + 1}");
+            if (_searchBox?.IsFocused == true) SetSearchOpen(false);
+            PhotoViewerRequested(photos, index);
+            return;
+        }
+        _photoList = photos; _photoIndex = index; _photoOpenedAt = DateTime.UtcNow;
         Console.Error.WriteLine($"[foto] aperte da fuori: {photos.Count} foto, si parte dalla {index + 1}: " + string.Join(", ", photos.Select(i => Path.GetFileName(i.Path))));
         // Lo stesso visualizzatore delle foto della libreria (capsula di comandi, miniature, frecce): prima si apriva
         // quello vecchio, senza comandi.

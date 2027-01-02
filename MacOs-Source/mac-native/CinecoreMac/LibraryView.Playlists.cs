@@ -228,7 +228,7 @@ internal sealed partial class LibraryView
         var items = PlaylistItems(playlist);
         double t = Math.Clamp((DateTime.UtcNow - _playlistOpenedAt).TotalMilliseconds / 220, 0, 1), e = 1 - Math.Pow(1 - t, 3);
         var bounds = new Rect(0, 0, page.Width, page.Height - MusicBarH);
-        ctx.FillRectangle(B(Color.FromArgb((byte)(178 * e), 0, 0, 0)), new Rect(page.Size));
+        MenuShade.Draw(ctx, new Rect(page.Size), e);
         _hitFloor = _hits.Count;
         _hits.Add(new Hit(bounds, "playlist-close"));
         double scale = DetailScale(bounds);

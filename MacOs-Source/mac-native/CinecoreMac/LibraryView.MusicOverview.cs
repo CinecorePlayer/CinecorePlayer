@@ -27,7 +27,7 @@ internal sealed partial class LibraryView
     private int _musicHeroIndex;
     private int _musicHeroFrom = -1;
     private long _musicHeroSwitchAt = -1, _musicHeroShownAt;
-    private DispatcherTimer? _musicHeroTimer;
+    private FrameTimer? _musicHeroTimer;
     private const double MusicHeroFadeMs = 900, MusicHeroIntervalMs = 9000;
 
     private bool MusicOverviewActive => _view == "Collection" && _category == "Music" && _musicOverview && _query.Trim().Length == 0;
@@ -41,6 +41,25 @@ internal sealed partial class LibraryView
             .GroupBy(x => MusicTextIdentity.ArtistKey(x.Name))
             .Select(g => new ArtistGroup(MusicTextIdentity.PreferredArtistName(g.Select(x => x.Name)), g.Select(x => x.Track).ToList()))
             .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    private bool _artistCheckHooked;
+
+    /// <summary>Gli artisti da elencare: senza i nomi che i servizi musicali non conoscono, e con i brani dei gruppi di
+    /// collaboratori sotto l'artista principale (MusicArtistDirectory).</summary>
+    private List<ArtistGroup> ListedArtists(IEnumerable<LibraryItem> tracks)
+    {
+        if (!_artistCheckHooked)
+        {
+            _artistCheckHooked = true;
+            MusicArtistDirectory.Changed += () => Dispatcher.UIThread.Post(() => { _musicMemo.Remove("artists"); _musicMemo.Remove("artists-grid"); InvalidateVisual(); });
+        }
+        return MusicArtists(tracks)
+            .Select(a => (Artist: a, Name: IsVariousArtists(a.Name) ? a.Name : MusicArtistDirectory.ListedName(a.Name)))
+            .Where(x => x.Name != null)
+            .GroupBy(x => MusicTextIdentity.ArtistKey(x.Name))
+            .Select(g => new ArtistGroup(MusicTextIdentity.PreferredArtistName(g.Select(x => x.Name!)), g.SelectMany(x => x.Artist.Tracks).ToList()))
+            .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
 
     // ------------------------------------------------------------------ foto degli artisti
     private static readonly ConcurrentDictionary<string, MusicArtistArtworkService.Artwork> ArtistArt = new();
@@ -116,7 +135,7 @@ internal sealed partial class LibraryView
         // Questo costruttore avvia gia' il timer: l'inizio del primo artista va segnato anche qui, altrimenti restava 0
         // e al primo ingresso in Musica l'hero passava subito all'artista dopo (sembrava ricaricare la foto).
         if (_musicHeroTimer == null) _musicHeroShownAt = Environment.TickCount64;
-        _musicHeroTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) =>
+        _musicHeroTimer ??= new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) =>
         {
             if (!IsVisible || !MusicOverviewActive) { _musicHeroTimer?.Stop(); return; }
             long now = Environment.TickCount64;
@@ -153,7 +172,7 @@ internal sealed partial class LibraryView
     {
         EnsureMusicHeroTimer();
         var albums = MusicMemo("albums", tracks, null, tracks.Count, () => Albums(tracks));
-        var artists = MusicMemo("artists", tracks, null, tracks.Count, () => MusicArtists(tracks));
+        var artists = MusicMemo("artists", tracks, null, tracks.Count, () => ListedArtists(tracks));
         if (_musicHeroDeck.Count == 0 || _musicHeroDeck.Any(a => artists.All(x => x.Name != a.Name)) || _musicHeroDeck.Count < Math.Min(3, artists.Count))
         {
             // Il mazzo si rifa' mentre arrivano le foto degli artisti: l'artista gia' in vista resta (prima al primo
@@ -458,7 +477,7 @@ internal sealed partial class LibraryView
 
     private void DrawArtistGrid(DrawingContext ctx, Rect viewport, IReadOnlyList<LibraryItem> tracks)
     {
-        var artists = MusicMemo("artists-grid", tracks, null, tracks.Count, () => MusicArtists(tracks).Where(a => !IsVariousArtists(a.Name)).ToList());
+        var artists = MusicMemo("artists-grid", tracks, null, tracks.Count, () => ListedArtists(tracks).Where(a => !IsVariousArtists(a.Name)).ToList());
         double gap = S(24);
         int columns = (int)Math.Clamp(Math.Floor((viewport.Width + gap) / Math.Max(1, S(170) + gap)), 3, 10);
         double cellW = Math.Max(1, Math.Floor((viewport.Width - gap * (columns - 1)) / columns));
@@ -517,13 +536,14 @@ internal sealed partial class LibraryView
     /// <summary>La scheda dell'artista: come quella dell'album, con tutti i suoi brani.</summary>
     private void OpenArtist(string name)
     {
-        var artist = MusicArtists(_items.Where(i => i.Category == "Music")).FirstOrDefault(a => a.Name == name);
+        var artist = ListedArtists(_items.Where(i => i.Category == "Music")).FirstOrDefault(a => a.Name == name);
         if (artist == null) return;
         var tracks = artist.Tracks.OrderBy(t => t.AlbumTitle, StringComparer.CurrentCultureIgnoreCase).ThenBy(t => TrackNumber(t) ?? 999).ToList();
         string? art = ArtistArtwork(artist).Portrait ?? tracks.Select(t => t.ArtPath).FirstOrDefault(a => a != null);
         if (art != null && tracks.All(t => t.ArtPath == null)) foreach (var t in tracks) t.ArtPath ??= art;
+        BeginSheetTransition();
         _album = new Album("artist:" + artist.Name, artist.Name, MusicHeroSummary(artist), tracks);
-        _albumOpenedAt = DateTime.UtcNow; _albumScroll = 0; _albumSelected = 0; _albumRecPage = 0; _albumRowArmed = false;
+        _albumOpenedAt = DateTime.UtcNow.AddSeconds(-5); _albumScroll = 0; _albumSelected = 0; _albumRecPage = 0; _albumRowArmed = false;
         _frames.Start();
         InvalidateVisual();
     }
@@ -534,7 +554,7 @@ internal sealed partial class LibraryView
         {
             case "music-hero-play":
             {
-                var artist = MusicArtists(_items.Where(i => i.Category == "Music")).FirstOrDefault(a => a.Name == hit.Key);
+                var artist = ListedArtists(_items.Where(i => i.Category == "Music")).FirstOrDefault(a => a.Name == hit.Key);
                 if (artist != null) PlayQueue(artist.Tracks.OrderBy(t => t.AlbumTitle).ThenBy(t => TrackNumber(t) ?? 999).ToList(), 0);
                 return true;
             }

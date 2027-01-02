@@ -140,12 +140,7 @@ public sealed partial class HudView
             // titolo, testo e scelte stanno direttamente sul velo; la prima scelta in evidenza, le altre tenui.
             var card = _rcRendererCard;
             var page = new Rect(Bounds.Size);
-            ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), page);
-            var vignette = new RadialGradientBrush
-            {
-                GradientStops = { new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.35), new GradientStop(Color.FromArgb(110, 0, 0, 0), 1) },
-            };
-            ctx.FillRectangle(vignette, page);
+            MenuShade.Draw(ctx, page);
             CardLine(ctx, _promptTitle, 15 * 96 / 72 * 1.05, SemiBold, Colors.White, new Rect(card.X, card.Y, card.Width, 34), TextAlignment.Center);
             var body = UiText.Get(L10n.T(_promptBody), Regular, 9.5 * 96 / 72 * .98, Color.FromArgb(200, 255, 255, 255), card.Width, 3, TextAlignment.Center, TextTrimming.WordEllipsis);
             ctx.DrawText(body, new Point(card.X, card.Y + 44));

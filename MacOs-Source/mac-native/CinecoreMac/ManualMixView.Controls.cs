@@ -94,12 +94,18 @@ internal sealed partial class ManualMixView
     private double? MatchRatio => _from?.Tail is { Reliable: true } tail && _to?.Head is { Reliable: true, Bpm: > 0 } head
         ? CinecorePlayer2025.Audio.AutomixPlanner.MatchTempo(tail.Bpm, head.Bpm) : null;
 
+    /// <summary>In Auto il piano puo' cambiare il tempo anche quando i BPM non sono vicini (meta', doppio).</summary>
+    private double? PlanRatio => _auto && CinecoreAudioSettings.Current.AutomixTempoSync && _autoPlan is { } plan && double.IsFinite(plan.Ratio) && plan.Ratio > 0 && Math.Abs(plan.Ratio - 1) >= .002 ? plan.Ratio : null;
+    private bool BeatmatchPossible => MatchRatio != null || _incomingSpeed != null || PlanRatio != null || _beatSpeed != null;
+    /// <summary>Il rapporto in uso quando il beatmatching e' stato spento: riaccendendolo torna quello.</summary>
+    private double? _beatSpeed;
+
     /// <summary>Acceso se il brano che entra viene davvero portato al tempo dell'altro (non solo se l'opzione e' scelta).</summary>
     private bool BeatmatchOn => _incomingSpeed is double speed ? Math.Abs(speed - 1) > .0005
-        : CinecoreAudioSettings.Current.AutomixTempoSync && MatchRatio != null;
+        : PlanRatio != null || CinecoreAudioSettings.Current.AutomixTempoSync && MatchRatio != null;
 
     private bool ControlDisabled(int control) => _vol == TransitionCurves.VolumeNone && !_auto && control is > 0 and < DjControl
-        || control == BeatmatchControl && MatchRatio == null && _incomingSpeed == null;
+        || control == BeatmatchControl && !BeatmatchPossible;
 
     private string ControlValue(int control)
     {
@@ -126,42 +132,17 @@ internal sealed partial class ManualMixView
     private double PillFont => 13.5 * K;
     private double PillTextWidth((string Text, int Index) item) => Measure(item.Text, PillFont, DisplaySemibold) + P(30) + (item.Index >= 100 ? P(18) : 0);
 
-    // [NOI, 2026-11-24] Impaginazione come l'Analisi HDR/SDR: niente pillole e niente griglia fitta. In alto due titoli
-    // grandi che sono tendine (lo stile del passaggio e la durata), in basso le sei voci su una riga sola, come i numeri
-    // grandi dell'analisi: la scelta in grande, il nome piccolo e spento sotto, con il pallino del colore della sua linea.
-    private const double HeaderTitle = 28, ColumnValue = 17, ColumnLabel = 13;
-
-    /// <summary>Altezza della riga delle voci in fondo, con il suo margine.</summary>
-    private double BottomHeight(double width) => P(BottomGap) + P(ControlHeight) + P(22);
-    // [NOI, 2026-11-25] Stacco ampio dalla riga del brano che entra: le voci erano attaccate alla parte sopra.
-    private const double BottomGap = 56;
+    private const double HeaderTitle = 28, BottomGap = 24;
+    private double BottomHeight(double width) => P(BottomGap + 2 * ControlHeight + 20);
 
     private void LayoutBottom(double left, double width, double top)
     {
         _presetHits.Clear();
         _customPill = default;
-        double rowsTop = top + P(BottomGap);
-        _controlsArea = new Rect(left, rowsTop, width, P(ControlHeight));
-        // [NOI, 2026-11-25] Colonne larghe quanto il loro contenuto e lo spazio libero diviso fra loro, come i numeri
-        // dell'analisi: la prima sul bordo sinistro, Beatmatching su quello destro (prima sei colonne uguali lasciavano
-        // un vuoto grande dopo "Attivo"). Se non ci stanno, il carattere scende un poco e poi si tagliano le piu' lunghe.
-        double minGap = P(28), size = ColumnValue * K;
-        double[] Widths(double px) => Enumerable.Range(0, 6).Select(i =>
-            Math.Max(Measure(L10n.T(ControlNames[i]), ColumnLabel * K, DisplayRegular) + (i == BeatmatchControl ? 0 : P(13)),
-                Math.Ceiling(Measure(L10n.T(i == BeatmatchControl ? BeatmatchValue : ControlValue(i)), px, DisplaySemibold)) + P(4) + (i == BeatmatchControl ? 0 : P(22)))).ToArray();
-        var widths = Widths(size);
-        while (size > 15.5 * K && widths.Sum() + minGap * 5 > width) { size -= .5 * K; widths = Widths(size); }
-        _columnValueSize = size;
-        double room = width - minGap * 5;
-        if (widths.Sum() > room)
-        {
-            // Ancora troppo larghe: ogni colonna tiene almeno una quota uguale, le lunghe cedono il resto.
-            double fair = room / 6, extra = room - widths.Where(w => w <= fair).Sum();
-            double longSum = widths.Where(w => w > fair).Sum();
-            widths = widths.Select(w => w <= fair ? w : Math.Max(fair, w / longSum * extra)).ToArray();
-        }
-        double gap = Math.Max(minGap, (width - widths.Sum()) / 5), x = left;
-        for (int i = 0; i < 6; i++) { _controls[i] = new Rect(x, rowsTop, widths[i], P(ControlHeight)); x += widths[i] + gap; }
+        double gap = P(40), col = (width - 2*gap)/3, h = P(ControlHeight);
+        _controlsArea = new Rect(left, top + P(BottomGap), width, 2*h);
+        for (int i=0; i<6; i++)
+            _controls[i] = new Rect(left + (col+gap)*(i%3), _controlsArea.Top + h*(i/3), col, h);
     }
 
     /// <summary>I due titoli in alto: stile del passaggio (tendina dei preset) e durata (tendina delle battute).</summary>
@@ -198,7 +179,7 @@ internal sealed partial class ManualMixView
         DrawHeaderPicker(ctx, _djPill, DjPillText, true, _hover == "djpill", _openControl == DjControl, true);
         DrawHeaderPicker(ctx, _barsChip, LengthText, false, _hover == "bars", _openControl == BarsControl, !none);
         // Sotto, piccolo e spento: i due brani (come il nome del film sotto i titoli dell'analisi).
-        string sub = _fromTitle + "  →  " + _toTitle;
+        string sub = L10n.T("Mix manuale") + "   ·   " + _fade.ToString("0.0") + " s";
         if (_auto && AutoKindText.Length > 0) sub += "   ·   " + L10n.T(AutoKindText);
         TextIn(ctx, sub, 14 * K, DisplayRegular, A(UiTheme.Text, 120), new Rect(_header.Left, _djPill.Bottom + P(2), (_hasSaved ? _removeButton.Left : _undoButton.Left) - P(20) - _header.Left, P(22)));
         if (_hasSaved)
@@ -215,11 +196,8 @@ internal sealed partial class ManualMixView
         if (_openControl >= 0) DrawPopup(ctx, K);
     }
 
-    /// <summary>Un solo corpo per le sei scelte (quello che fa stare la piu' lunga), cosi' la riga resta uniforme.</summary>
-    private double ColumnValueSize(double k) => _columnValueSize > 0 ? _columnValueSize : ColumnValue * k;
-    private double _columnValueSize;
-
-    private string BeatmatchValue => MatchRatio == null && _incomingSpeed == null ? "Non disponibile" : BeatmatchOn ? "Attivo" : "Spento";
+    private string BeatmatchValue => BeatmatchPossible ? BeatmatchOn ? "Attivo" : "Spento"
+        : _from?.Tail is { Reliable: true } && _to?.Head is { Reliable: true } ? "Tempi troppo diversi" : "Battute incerte";
 
     /// <summary>
     /// [NOI, 2026-11-25] Una voce in due righe sole: sopra il nome piccolo e spento con il pallino del colore della sua
@@ -230,21 +208,28 @@ internal sealed partial class ManualMixView
     {
         var r = _controls[i];
         bool disabled = ControlDisabled(i), hot = _hover == "ctl" + i && !disabled, open = _openControl == i;
-        string lane = i switch { 0 => "vol", 1 => "bass", 2 => "filter", 3 => "echo", 4 => "loop", _ => "" };
-        double labelTop = r.Top, labelH = P(18), labelLeft = r.Left;
-        if (lane != "")
-        {
-            ctx.DrawEllipse(B(A(LaneColor(lane), disabled ? 80 : 255)), null, new Point(r.Left + P(3.5), labelTop + labelH / 2), P(3.5), P(3.5));
-            labelLeft += P(13);
-        }
-        TextIn(ctx, ControlNames[i], ColumnLabel * k, DisplayRegular, A(UiTheme.Text, disabled ? 70 : 125), new Rect(labelLeft, labelTop, r.Right - labelLeft, labelH));
+        ctx.DrawLine(new Pen(B(A(UiTheme.Text, 30)),1),r.TopLeft,r.TopRight);
+        // Il pallino ha il colore della linea sul grafico.
+        double dot = P(3.5);
+        if (i < 5) ctx.DrawEllipse(B(A(LaneColor(i switch { 1 => "bass", 2 => "filter", 3 => "echo", 4 => "loop", _ => "vol" }), disabled ? 90 : 235)), null, new Point(r.Left + dot, r.Center.Y), dot, dot);
+        double labelW = Math.Min(r.Width*.48, Measure(L10n.T(ControlNames[i]),14*k,DisplayRegular)+P(4));
+        TextIn(ctx, ControlNames[i],14*k,DisplayRegular,A(UiTheme.Text, disabled?85:hot||open?255:170),new Rect(r.Left+(i<5?P(17):0),r.Top,labelW,r.Height));
         string value = i == BeatmatchControl ? BeatmatchValue : ControlValue(i);
-        double size = ColumnValueSize(k), room = r.Width - (i == BeatmatchControl ? 0 : P(22));
-        double valueTop = labelTop + labelH + P(4), valueH = P(26);
-        TextIn(ctx, value, size, DisplaySemibold, A(UiTheme.Text, disabled ? 90 : hot || open ? 255 : 235), new Rect(r.Left, valueTop, room, valueH));
-        if (i != BeatmatchControl && !disabled)
-            DrawChevronDown(ctx, new Rect(Math.Min(r.Left + Measure(value, size, DisplaySemibold) + P(4), r.Right - P(16)), valueTop, P(14), valueH),
-                open, A(UiTheme.Text, hot || open ? 255 : 110), P(3.5));
+        bool arrow = i != BeatmatchControl && !disabled;
+        bool toggle = i == BeatmatchControl && !disabled;
+        double room = Math.Max(1,r.Width-labelW-P(arrow?45:toggle?56:8));
+        double size = Math.Clamp(16*k*room/Math.Max(1,Measure(L10n.T(value),16*k,DisplaySemibold)+2),12*k,16*k);
+        TextIn(ctx,value,size,DisplaySemibold,A(UiTheme.Text,disabled?105:hot||open?255:230),
+            new Rect(r.Left+labelW+P(arrow?25:8),r.Top,room,r.Height),TextAlignment.Right);
+        if (toggle)
+        {
+            bool lit = BeatmatchOn;
+            var track = new Rect(r.Right-P(38),r.Center.Y-P(11),P(38),P(22));
+            ctx.DrawRectangle(B(lit ? UiTheme.PrimaryFill(hot) : A(UiTheme.Text,hot?80:56)),null,track,track.Height/2,track.Height/2);
+            double knob = track.Height/2-P(3);
+            ctx.DrawEllipse(B(lit ? Color.FromRgb(20,22,27) : Colors.White),null,new Point(lit ? track.Right-track.Height/2 : track.Left+track.Height/2,track.Center.Y),knob,knob);
+        }
+        if (arrow) DrawChevronDown(ctx,new Rect(r.Right-P(14),r.Top,P(14),r.Height),open,A(UiTheme.Text,hot||open?255:125),P(3.5));
     }
 
     private void DrawChevronDown(DrawingContext ctx, Rect r, bool up, Color ink, double size)
@@ -278,7 +263,6 @@ internal sealed partial class ManualMixView
         if (ms < 190 + options.Length * 25) Avalonia.Threading.Dispatcher.UIThread.Post(InvalidateVisual, Avalonia.Threading.DispatcherPriority.Background);
         double veil = Math.Clamp(ms / 190, 0, 1); veil = 1 - (1 - veil) * (1 - veil);
         var page = new Rect(Bounds.Size);
-        ctx.FillRectangle(B(Color.FromArgb((byte)(185 * veil), 0, 0, 0)), page);
 
         var anchor = c == DjControl ? _djPill : c == BarsControl ? _barsChip : _controls[c];
         double font = 15 * k, pad = P(14), helpFont = 12.5 * k;
@@ -299,15 +283,7 @@ internal sealed partial class ManualMixView
         x = Math.Clamp(x, P(8), Math.Max(P(8), Bounds.Width - w - P(8)));
         double y = below ? anchor.Bottom + P(12) : Math.Max(P(8), bottom - h);
         _popup = new Rect(x, y, w, h);
-        // Vignettatura dietro le voci: quasi nera vicino, piu' leggera verso i bordi (come il selettore dei colori).
-        double reach = Math.Max(w, h) * .95 + P(80);
-        var centre = new RelativePoint(_popup.Center, RelativeUnit.Absolute);
-        ctx.FillRectangle(new RadialGradientBrush
-        {
-            Center = centre, GradientOrigin = centre,
-            RadiusX = new RelativeScalar(reach, RelativeUnit.Absolute), RadiusY = new RelativeScalar(reach, RelativeUnit.Absolute),
-            GradientStops = { new GradientStop(Color.FromArgb((byte)(235 * veil), 0, 0, 0), .45), new GradientStop(Color.FromArgb(0, 0, 0, 0), 1) },
-        }, page);
+        MenuShade.Draw(ctx, page, veil);
         // La voce aperta resta leggibile sopra il velo.
         if (c < 6) DrawControl(ctx, c, k);
         else DrawHeaderPicker(ctx, anchor, c == DjControl ? DjPillText : LengthText, true, false, true, true);
@@ -395,7 +371,8 @@ internal sealed partial class ManualMixView
                 _openControl = -1; _userChanged = true;
                 // Spento: il brano che entra resta al suo tempo (1). Acceso: l'aggancio automatico, o il rapporto dei BPM
                 // se l'aggancio e' spento nelle impostazioni.
-                SetTempo(BeatmatchOn ? 1.0 : CinecoreAudioSettings.Current.AutomixTempoSync ? null : MatchRatio);
+                if (BeatmatchOn) { double now = EffectiveSpeed; _beatSpeed = Math.Abs(now - 1) > .0005 ? now : null; SetTempo(1.0); }
+                else SetTempo(MatchRatio != null && CinecoreAudioSettings.Current.AutomixTempoSync ? null : _beatSpeed ?? MatchRatio);
                 RefinePhaseAsync();
             }
             else _openControl = _openControl == ctl ? -1 : ctl;

@@ -87,17 +87,7 @@ internal sealed class SubtitleSearchView : Control
     private void DrawBackdrop(DrawingContext ctx, Rect page)
     {
         if (!OverVideo) { WizardSheet.DrawVeil(ctx, page, 1); return; }
-        // Velo scuro leggero al centro, piu' fitto verso i bordi (come la vignettatura dell'HUD).
-        ctx.FillRectangle(B(Color.FromArgb(120, 0, 0, 0)), page);
-        var edge = Color.FromArgb(225, 0, 0, 0);
-        ctx.FillRectangle(new RadialGradientBrush
-        {
-            Center = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
-            GradientOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
-            RadiusX = new RelativeScalar(0.72, RelativeUnit.Relative),
-            RadiusY = new RelativeScalar(0.78, RelativeUnit.Relative),
-            GradientStops = { new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.35), new GradientStop(edge, 1) },
-        }, page);
+        MenuShade.Draw(ctx, page);
     }
 
     public void Open(string video, string title, double? duration)

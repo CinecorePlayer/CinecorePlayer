@@ -92,8 +92,11 @@ internal static class MacSettings
     }
     public static bool MadVrLowPowerLight => MadVrLowPower == "light";
     /// <summary>Uscita audio scelta (UID di CoreAudio e nome); vuoti = predefinita del Mac, che segue i cambi di macOS.</summary>
-    public static string AudioDeviceUid { get => Get("audioDeviceUid", ""); set => Set("audioDeviceUid", value); }
-    public static string AudioDeviceName { get => Get("audioDeviceName", ""); set => Set("audioDeviceName", value); }
+    private static readonly bool QaPcm = Environment.GetEnvironmentVariable("CINECORE_QA_PCM") == "1"
+        && Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null;
+    /// <summary>Uscita audio scelta (UID di CoreAudio e nome); vuoti = predefinita del Mac, che segue i cambi di macOS.</summary>
+    public static string AudioDeviceUid { get => (QaPcm ? Environment.GetEnvironmentVariable("CINECORE_QA_OUTPUT_ID") : null) ?? Get("audioDeviceUid", ""); set => Set("audioDeviceUid", value); }
+    public static string AudioDeviceName { get => (QaPcm ? Environment.GetEnvironmentVariable("CINECORE_QA_OUTPUT_NAME") : null) ?? Get("audioDeviceName", ""); set => Set("audioDeviceName", value); }
     /// <summary>Ricorda il volume di ogni film (menu Audio, come Windows).</summary>
     public static bool RememberFilmVolume { get => Get("rememberFilmVolume", true); set => Set("rememberFilmVolume", value); }
 

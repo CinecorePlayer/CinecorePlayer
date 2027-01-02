@@ -15,7 +15,7 @@ namespace CinecoreMac;
 /// </summary>
 internal static class Vignette
 {
-    public enum Kind { Normal, Cast }
+    public enum Kind { Normal, Cast, Info }
 
     private static readonly Dictionary<Kind, (PixelSize Size, Bitmap? Bitmap)> Ready = new();
     private static readonly HashSet<(Kind, PixelSize)> Building = new();
@@ -54,11 +54,12 @@ internal static class Vignette
         {
             byte* row = basePtr + (long)y * stride;
             float shadeRow;
-            if (kind == Kind.Cast)
+            if (kind != Kind.Normal)
             {
                 // CreateCastVignette: molto piu' scura nella meta' bassa (ritratti e nomi), appena in alto.
                 float top = Math.Clamp(1f - y / Math.Max(1f, h * .3f), 0, 1);
-                float bottom = Math.Clamp((y / (float)h - .24f) / .30f, 0, 1);
+                // La scheda Info e' piu' bassa del Cast: l'ombra comincia piu' giu' e il film resta visibile.
+                float bottom = Math.Clamp((y / (float)h - (kind == Kind.Info ? .38f : .24f)) / .30f, 0, 1);
                 shadeRow = .18f + Math.Max(.35f * top * top, .80f * bottom * bottom * (3 - 2 * bottom));
             }
             else

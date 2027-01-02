@@ -34,6 +34,7 @@ internal sealed partial class LibraryView
         _seriesEpisodes = pool.Where(i => i.Category == "TV Series" && string.Equals(SeriesKey(i), name, StringComparison.CurrentCultureIgnoreCase))
             .OrderBy(i => i.SeasonNumber ?? 1).ThenBy(i => i.EpisodeNumber ?? 0).ThenBy(i => i.Title).ToList();
         if (_seriesEpisodes.Count == 0) return;
+        BeginSheetTransition();
         _seriesName = name;
         NativeDiagnostics.Context = "serie: " + name + " (" + _seriesEpisodes.Count + " episodi)";
         // Si parte dalla stagione dell'episodio da cui ripartire.
@@ -44,9 +45,9 @@ internal sealed partial class LibraryView
         _seriesSelected = Math.Max(0, season.IndexOf(_seriesEpisodes[target]));
         _seriesFirst = 0; _seriesScrollFrom = 0; _seriesScrollAt = DateTime.MinValue;
         _detailInfo = false;
-        _seriesOpenedAt = DateTime.UtcNow;
+        _seriesOpenedAt = DateTime.UtcNow.AddSeconds(-5);
         var first = _seriesEpisodes[0];
-        _ = System.Threading.Tasks.Task.Run(async () => { if (await NetworkStore.LoadSeriesAsync(first)) Avalonia.Threading.Dispatcher.UIThread.Post(InvalidateVisual); });
+        LoadForSheet(first.IsNetwork, () => NetworkStore.LoadSeriesAsync(first));
         LibraryStore.QueueArtwork(first, includeBackdrop: true);
         _frames.Start();
         InvalidateVisual();

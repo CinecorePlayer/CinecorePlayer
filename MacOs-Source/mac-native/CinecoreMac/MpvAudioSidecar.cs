@@ -92,7 +92,7 @@ internal sealed class MpvAudioSidecar : IDisposable
     public string? OutputFormat { get; private set; }
 
     // Ultima posizione del video (VideoHost) e quando e' arrivata.
-    private double _videoPos = -1; private long _videoAt; private bool _videoPlaying;
+    private double _videoPos = -1; private long _videoAt; private volatile bool _videoPlaying;
     private bool _audioPlaying;
     private double _userOffset, _autoOffset; // ritardo scelto nel menu e quello che compensa il ponte di madVR (positivo = audio dopo)
     private double _offsetSeconds => _userOffset + _autoOffset;

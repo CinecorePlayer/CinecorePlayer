@@ -300,17 +300,26 @@ internal sealed unsafe class MacMusicEngine : IDisposable
         if (next != null && SameAlbumInOrder(cur, next) && !(s.AutomixWithinAlbum && pa is { } e && (e.Duration - e.End > 1.0 || e.End - e.OutroStart >= 4))) return;
 
         string key = cur.Path + "\n" + nextPath;
-        // [NOI, 2026-11-25] Arrivati a meno di 30 s dalla fine prima che l'Automix decidesse (salto in avanti): niente
-        // Automix, che con poco spazio sceglieva tagli brutti; dissolvenza semplice.
-        if (_lateFor == key && endAt - pos > 75) _lateFor = null; // stessa coppia riascoltata dall'inizio
-        // Piano gia' fatto ma il punto d'inizio e' passato (salto in avanti): anche qui dissolvenza semplice.
-        if (_planFor == key && _plan is { } passed && pos > passed.Start + 3) { _lateFor = key; _plan = null; }
-        if (_lateFor == key) { LateFade(cur, next, nextPath, s, "Automix in ritardo"); return; }
-        if (_planFor != key && endAt - pos < 30) { _lateFor = key; LateFade(cur, next, nextPath, s, "Automix in ritardo"); return; }
+        // Anche dopo un salto si puo' misurare una dissolvenza sui profili gia' pronti.
+        // Riserviamo gli ultimi secondi al precaricamento, senza riaprire i file per i contatti.
+        if (_lateFor == key && endAt - pos > 30) { _lateFor = null; _planFor = null; }
+        if (_planFor == key && _plan is { } passed && pos > passed.Start + 0.25)
+        {
+            _planFor = null;
+            _plan = null;
+        }
+        if (_lateFor == key || (_planFor != key && endAt - pos < 10))
+        {
+            _lateFor = key;
+            LateFade(cur, next, nextPath, s, "Automix in ritardo");
+            return;
+        }
         if (pa != null && pb != null && _planFor != key && endAt - pos < 75)
         {
             _planFor = key;
-            _plan = AutomixPlanner.Plan(pa, pb, endAt, pos, AutomixPreferences.From(s), cur.Path, nextPath);
+            _plan = endAt - pos < 30
+                ? AutomixPlanner.PlanLateFade(pa, pb, endAt, pos + 2, AutomixPreferences.From(s))
+                : AutomixPlanner.Plan(pa, pb, endAt, pos, AutomixPreferences.From(s), cur.Path, nextPath);
             if (_plan != null)
             {
                 Console.Error.WriteLine($"[musica] Automix: {_plan.Kind} ({_plan.Style}) da {_plan.Start:0.0} s per {_plan.Fade:0.0} s, entra da {_plan.S0:0.0} s, tempo {_plan.Ratio:0.000}x");
@@ -318,7 +327,7 @@ internal sealed unsafe class MacMusicEngine : IDisposable
             }
         }
         // [NOI, 2026-11-25] Automix non riuscito (nessun piano per questi due brani): dissolvenza semplice, come per il mix
-        // manuale. Senza analisi ancora pronte si aspetta (a 30 s dalla fine scatta la regola del ritardo).
+        // manuale. Senza analisi ancora pronte si aspetta (a 10 s dalla fine scatta la regola del ritardo).
         if ((_planFor == key ? _plan : null) is not { } plan)
         {
             if (_planFor == key) LateFade(cur, next, nextPath, s, "Automix non riuscito");
@@ -470,7 +479,7 @@ internal sealed unsafe class MacMusicEngine : IDisposable
             var prepared = StartTrack(nextPath, 0);
             lock (_gate)
             {
-                if (!ReferenceEquals(_current, cur) || _mix != null || _nextSource != nextPath) { DisposeTrack(prepared); return; }
+                if (!ReferenceEquals(_current, cur) || _mix != null || NextSource != nextPath) { DisposeTrack(prepared); return; }
                 if (_next != null && !ReferenceEquals(_next, prepared)) DisposeTrack(_next);
                 _next = prepared;
             }
@@ -478,7 +487,7 @@ internal sealed unsafe class MacMusicEngine : IDisposable
         }
         bool used = false;
         lock (_gate)
-            if (_mix == null && ReferenceEquals(_current, cur) && ReferenceEquals(_next, next) && _nextSource == nextPath && next.Available > 0)
+            if (_mix == null && ReferenceEquals(_current, cur) && ReferenceEquals(_next, next) && NextSource == nextPath && next.Available > 0)
             {
                 _mix = NewMix(cur, next, Math.Max((long)cur.MediaFrame, (long)(start * Rate) - cur.StartFrame), length, length,
                     new TransitionShape(TransitionStyle.Plain), 0, "dissolvenza (" + why + ")");
@@ -963,15 +972,46 @@ internal sealed unsafe class MacMusicEngine : IDisposable
         track.Eof = true;
     }
 
-    /// <summary>Durata e ReplayGain dai tag (ffprobe).</summary>
+    /// <summary>
+    /// Durata e ReplayGain dai tag (ffprobe). Senza durata la barra resta senza timeline: a freddo ("Apri con", primo
+    /// avvio di ffprobe) la lettura puo' scadere, quindi si riprova; i formati che non la dichiarano (THD, DTS grezzi)
+    /// si misurano sommando i pacchetti.
+    /// </summary>
     private static void ReadInfo(Track track)
+    {
+        for (int attempt = 0; attempt < 3 && !track.Failed; attempt++)
+        {
+            if (ReadInfoOnce(track, 8000 + attempt * 8000)) break;
+            Console.Error.WriteLine("[musica] informazioni non lette, tentativo " + (attempt + 1) + ": " + Path.GetFileName(track.Path));
+            Thread.Sleep(400);
+        }
+        if (track.DurationFrames <= 0 && !track.Failed && !track.Path.Contains("://", StringComparison.Ordinal)) MeasureDuration(track);
+    }
+
+    private static void MeasureDuration(Track track)
     {
         try
         {
             if (MacTools.Ffprobe is not { } probe) return;
+            var (exit, stdout, _) = ProcessLauncher.Run(probe, new[] { "-v", "error", "-select_streams", "a:0", "-show_entries", "packet=duration_time", "-of", "csv=p=0", track.Path }, false, 60000, CancellationToken.None);
+            if (exit != 0) return;
+            double seconds = 0;
+            foreach (var line in System.Text.Encoding.UTF8.GetString(stdout).Split('\n'))
+                if (double.TryParse(line.Trim().TrimEnd(','), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && d > 0) seconds += d;
+            if (seconds > 0) track.DurationFrames = (long)(seconds * track.Rate);
+        }
+        catch { }
+    }
+
+    /// <summary>False se ffprobe non ha risposto (da riprovare).</summary>
+    private static bool ReadInfoOnce(Track track, int timeoutMs)
+    {
+        try
+        {
+            if (MacTools.Ffprobe is not { } probe) return true;
             string input = track.Path.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? CinecorePlayer2025.Utilities.JellyfinClient.PlaybackUrl(track.Path) : track.Path;
-            var (exit, stdout, _) = ProcessLauncher.Run(probe, new[] { "-v", "error", "-show_entries", "format=duration:format_tags:stream_tags:stream=sample_rate,bits_per_raw_sample,sample_fmt", "-select_streams", "a:0", "-of", "json", input }, false, 8000, CancellationToken.None);
-            if (exit != 0 || stdout.Length == 0) return;
+            var (exit, stdout, _) = ProcessLauncher.Run(probe, new[] { "-v", "error", "-show_entries", "format=duration:format_tags:stream_tags:stream=sample_rate,bits_per_raw_sample,sample_fmt", "-select_streams", "a:0", "-of", "json", input }, false, timeoutMs, CancellationToken.None);
+            if (exit != 0 || stdout.Length == 0) return false;
             using var doc = JsonDocument.Parse(stdout);
             if (doc.RootElement.TryGetProperty("format", out var format))
             {
@@ -994,8 +1034,9 @@ internal sealed unsafe class MacMusicEngine : IDisposable
                 if (tags.TryGetValue("album", out var album)) track.Album = album.Trim();
                 if (tags.TryGetValue("track", out var number) && int.TryParse(number.Split('/')[0], out int n)) track.TrackNumber = n;
             }
+            return true;
         }
-        catch { }
+        catch { return false; }
     }
 
     /// <summary>Durata contata leggendo tutto il file (copia dei pacchetti, pochi centesimi di secondo); 0 per flussi e radio.</summary>

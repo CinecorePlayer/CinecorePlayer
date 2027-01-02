@@ -82,11 +82,11 @@ internal static partial class AutomixPlanner
             double w = gentle ? 0.4 : dj ? 3.2 : 2.2;
             // Il loop di A ripete la battuta prima della seconda meta'; quello di B la sua prima battuta: meglio senza voce.
             double half = best.A0 + len / 2;
-            if (MeanVoice(a, half - barA, half) >= rules.VocalThreshold) w *= 0.4;
-            if (MeanVoice(b, best.B0, best.B0 + barB) >= rules.VocalThreshold) w *= 0.4;
-            options.Add(("build", w));
+            if (InstrumentalSpan(a, half - barA, barA, rules) && InstrumentalSpan(b, best.B0, barB, rules))
+                options.Add(("build", w));
         }
-        if (danceA && best.Bars >= 4 && best.Bars <= 16) options.Add(("gate", gentle ? 0.2 : dj ? 1.6 : 1.1));
+        if (danceA && best.Bars >= 4 && best.Bars <= 16 && MeanVoice(a, best.A0 + len / 2, best.A1) < rules.VocalThreshold)
+            options.Add(("gate", gentle ? 0.2 : dj ? 1.6 : 1.1));
         string pick = Pick(fromPath, nextPath, options);
         var result = pick switch
         {

@@ -264,8 +264,7 @@ html body #settingsPage#settingsPage .v3pc .m{padding:10px 0!important}
 (function(){try{
  const en=()=>typeof uiLang!=='undefined'&&uiLang==='en';
  const T=(a,b)=>en()?b:a;
- const IC={play:'<path d="M7 4.5v15l12-7.5z"/>',queue:'<path d="M4 6h12M4 12h12M4 18h8M18 15v6M15 18h6"/>',fav:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',pl:'<path d="M4 6h11M4 11h11M4 16h6"/><circle cx="17" cy="17" r="2.5"/><path d="M19.5 17V7l2-1"/>'};
- const ico=k=>'<svg class="v3ico" viewBox="0 0 24 24">'+IC[k]+'</svg>';
+ const ico=k=>'<i class="v3ico" style="--g:var(--i-'+({play:'play',queue:'queue-add',fav:'star',pl:'playlist-add'}[k]||k)+')"></i>';
  const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const ART=p=>'/api/art?path='+encodeURIComponent(p);
 

@@ -33,7 +33,7 @@ public sealed partial class MainWindow
         string label = "x" + ScanSpeeds[_scanSpeed].ToString("0.#", MacTools.Italian);
         _hud.SetScanState(_scanDir, label);
         // Dall'HUD la velocita' si legge sopra il pulsante; dal telefono serve l'avviso a schermo.
-        if (!fromHud) _osd.Show(label, 900);
+        if (!fromHud) _osd.Key(dir < 0 ? "skip-back" : "skip-forward", label, nudge: dir, ms: 900);
         _hud.Poke();
     }
 

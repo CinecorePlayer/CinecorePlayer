@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -12,7 +12,7 @@ internal sealed record MixCue(double Time, double Strength, string Origin);
 
 /// <summary>
 /// Planner a cue (artifacts/automix-cued/SPEC.md). Le regole marcate [COD] riproducono il planner Auto di Soloist
-/// 1.3.10.12 verificato in un'analisi a parte; quelle marcate [NOI] sono scelte nostre.
+/// 1.3.10.12 verificato in artifacts/spotify-soloist-lab/claude-re/VERIFICA.md; quelle marcate [NOI] sono scelte nostre.
 /// </summary>
 internal static partial class AutomixPlanner
 {
@@ -57,7 +57,6 @@ internal static partial class AutomixPlanner
         var candidates = BarCandidates(a, b, endAt, position, s0Base, da, db, dj, s, bestExit, exits, bestEntry, entries, rules, phrasesOnly: dj);
         if (dj && candidates.Count == 0)
             candidates = BarCandidates(a, b, endAt, position, s0Base, da, db, dj, s, bestExit, exits, bestEntry, entries, rules, phrasesOnly: false);
-        bool forceFade = false;
         var strongContacts = new HashSet<CuedCandidate>();
         var unverifiedBeat = new HashSet<CuedCandidate>(); // colpi non verificabili (niente cassa regolare): niente tecniche a tempo
         if (candidates.Count > 0)
@@ -102,30 +101,35 @@ internal static partial class AutomixPlanner
                         .OrderByDescending(m => m.r.Score * (0.7 + 0.3 * m.c.Score / topScore)).ToList();
                     if (good.Count == 0)
                     {
-                        forceFade = true;
                         Dbg.Log($"[AUTOMIX] cued '{Path.GetFileName(fromPath)}' -> '{Path.GetFileName(nextPath)}': pochi contatti (migliore {measured.Max(m => m.r.Score):0.00}) -> dissolvenza", Dbg.LogLevel.Info);
                         goto PlainFade;
                     }
-                    ranked = good.Select(m => m.c with { B0 = Math.Max(0, m.c.B0 + m.r.LagSeconds), B1 = m.c.B1 + m.r.LagSeconds }).ToList();
-                    unverifiedBeat = good.Where(m => m.r.Beat == AutomixContacts.NeutralBeat)
-                        .Select(m => m.c with { B0 = Math.Max(0, m.c.B0 + m.r.LagSeconds), B1 = m.c.B1 + m.r.LagSeconds }).ToHashSet();
-                    strongContacts = good.Where(m => m.r.Score >= 0.75 && m.r.Harmony >= 0.4)
-                        .Select(m => m.c with { B0 = Math.Max(0, m.c.B0 + m.r.LagSeconds), B1 = m.c.B1 + m.r.LagSeconds }).ToHashSet();
+                    ranked.Clear();
+                    foreach (var (candidate, contact) in good)
+                    {
+                        double shift = Math.Max(s0Base - candidate.B0, contact.LagSeconds);
+                        var aligned = candidate with { B0 = candidate.B0 + shift, B1 = candidate.B1 + shift };
+                        ranked.Add(aligned);
+                        if (contact.Beat == AutomixContacts.NeutralBeat) unverifiedBeat.Add(aligned);
+                        if (contact.Score >= 0.75 && contact.Harmony >= 0.4) strongContacts.Add(aligned);
+                    }
                 }
             }
-            // [NOI] Primo in classifica che non lascia un vuoto di livello oltre 8 dB nemmeno con la rampa lineare.
-            var linear = TransitionCurves.Preset(0);
-            var holes = ranked.Select(c => PredictedHoleDb(a, b, c.A0, c.A1 - c.A0, c.B0, c.B1 - c.B0, linear)).ToList();
+            // Confronto a parita' di curva, senza filtri.
+            var reference = TransitionCurves.Crossfade();
+            var holes = ranked.Select(c => PredictedHoleDb(a, b, c.A0, c.A1 - c.A0, c.B0, c.B1 - c.B0, reference)).ToList();
             int pick = holes.FindIndex(h => h <= 8);
             if (pick < 0) pick = holes.IndexOf(holes.Min());   // nessuno sotto 8 dB: il vuoto minore
             // [NOI] Fra i candidati senza vuoto e con punteggio vicino al migliore (>= 85%), il piu' lungo: la classifica
             // di Spotify premia la conservazione dei brani e finiva quasi sempre su 2 battute (4 s, un crossfade).
+            if (holes[pick] > 8 && CuedPresetMode != "spotify") goto PlainFade;
             if (holes[pick] <= 8)
             {
+                double maxHole = Math.Min(8, holes[pick] + 2);
                 double floor = ranked[pick].Score * 0.85;
                 int maxBars = s.AutomixIntensity == "gentle" ? 8 : 16;
                 for (int i = 0; i < ranked.Count; i++)
-                    if (holes[i] <= 8 && ranked[i].Score >= floor && ranked[i].Bars <= maxBars && ranked[i].Bars > ranked[pick].Bars) pick = i;
+                    if (holes[i] <= maxHole && !ranked[i].VoiceClash && !unverifiedBeat.Contains(ranked[i]) && ranked[i].Score >= floor && ranked[i].Bars <= maxBars && ranked[i].Bars > ranked[pick].Bars) pick = i;
             }
             if (Environment.GetEnvironmentVariable("CINECORE_AUTOMIX_DEBUG") != null)
                 Dbg.Log("[AUTOMIX] classifica: " + string.Join(" | ", ranked.Select((c, i) => FormattableString.Invariant(
@@ -147,7 +151,7 @@ internal static partial class AutomixPlanner
             {
                 double bar = 4 * a.Tail.Period;
                 var looped = ranked.Select((c, i) => (c, hole: holes[i]))
-                    .Where(x => x.hole <= 8 && x.c.Bars is >= 4 and <= 16 && x.c.Key >= 0.5 && InstrumentalSpan(a, x.c.A0, bar, rules))
+                    .Where(x => x.hole <= 8 && !unverifiedBeat.Contains(x.c) && x.c.Bars is >= 4 and <= 16 && x.c.Key >= 0.5 && InstrumentalSpan(a, x.c.A0, bar, rules))
                     .OrderByDescending(x => x.c.Bars <= 8).ThenByDescending(x => x.c.Score).Select(x => x.c).FirstOrDefault();
                 if (Environment.GetEnvironmentVariable("CINECORE_LOOP_DEBUG") != null)
                     Dbg.Log("[AUTOMIX] loop debug: voice per bar " + string.Join(" ", Enumerable.Range(0, 40).Select(k => endAt - (40 - k) * bar).Where(t => t > 0).Select(t => FormattableString.Invariant($"{t:0}:{a.VoiceAt(t):0.00}"))) + FormattableString.Invariant($" thr {rules.VocalThreshold:0.00}") + " cand " + string.Join(" ", ranked.Take(30).Select(c => FormattableString.Invariant($"{c.Bars}@{c.A0:0}"))), Dbg.LogLevel.Info);
@@ -167,7 +171,7 @@ internal static partial class AutomixPlanner
                 double barB = 4 * b.Head.Period;
                 if (Environment.GetEnvironmentVariable("CINECORE_LOOP_DEBUG") != null) Dbg.Log("[AUTOMIX] loop-in debug: B voice " + string.Join(" ", Enumerable.Range(0, 24).Select(k => k * barB / 2).Select(t => FormattableString.Invariant($"{t:0}:{b.VoiceAt(t):0.00}"))) + " cand " + string.Join(" ", ranked.Take(30).Select(c => FormattableString.Invariant($"{c.Bars}@B{c.B0:0.0}"))), Dbg.LogLevel.Info);
                 var looped = ranked.Select((c, i) => (c, hole: holes[i]))
-                    .Where(x => x.hole <= 8 && x.c.Bars is >= 4 and <= 16 && x.c.Key >= 0.5 && InstrumentalSpan(b, x.c.B0, barB, rules))
+                    .Where(x => x.hole <= 8 && !unverifiedBeat.Contains(x.c) && x.c.Bars is >= 4 and <= 16 && x.c.Key >= 0.5 && InstrumentalSpan(b, x.c.B0, barB, rules))
                     .OrderByDescending(x => x.c.Bars <= 8).ThenByDescending(x => x.c.Score).Select(x => x.c).FirstOrDefault();
                 if (looped != null)
                 {
@@ -175,15 +179,16 @@ internal static partial class AutomixPlanner
                     Dbg.Log($"[AUTOMIX] cued '{Path.GetFileName(fromPath)}' -> '{Path.GetFileName(nextPath)}': voices clash -> loop in {best.Bars} bars, B loops its bar from {best.B0:0.00}s", Dbg.LogLevel.Info);
                 }
             }
-            // [NOI, 2026-11-26] Contatti forti misurati sul suono: niente accorciamento a priori per voci o tonalita' stimate.
-            if (!loopRescue && !loopIn && !strongContacts.Contains(best) && (best.Vocal < 0.45 || best.Key < 0.5 && best.Bars >= 4))
+            // Anche con casse allineate due parti cantate possono coprirsi.
+            if (!loopRescue && !loopIn && (best.VoiceClash || best.Vocal < 0.45 ||
+                !strongContacts.Contains(best) && best.Key < 0.5 && best.Bars >= 4))
             {
                 var gentle = ranked.Select((c, i) => (c, hole: holes[i]))
-                    .Where(x => x.hole <= 8 && x.c.Bars >= 2 && x.c.Bars <= 4 && (x.c.Key >= 0.5 || x.c.Bars <= 2))
+                    .Where(x => x.hole <= 8 && !x.c.VoiceClash && x.c.Vocal >= 0.45 &&
+                        x.c.Bars >= 2 && x.c.Bars <= 4 && (x.c.Key >= 0.5 || x.c.Bars <= 2))
                     .OrderByDescending(x => x.c.Vocal).ThenByDescending(x => x.c.Score).Select(x => x.c).FirstOrDefault();
                 if (gentle == null)
                 {
-                    forceFade = true;
                     Dbg.Log($"[AUTOMIX] cued '{Path.GetFileName(fromPath)}' -> '{Path.GetFileName(nextPath)}': beat mix not safe (V {best.Vocal:0.00}, K {best.Key:0.00}, {best.Bars} bars) -> crossfade", Dbg.LogLevel.Info);
                     goto PlainFade;
                 }
@@ -227,8 +232,9 @@ internal static partial class AutomixPlanner
             // tempo (banco: Wrecking Ball -> Ether Disco, "blend" senza casse regolari, -9 dB a meta').
             bool plainOverlap = unverifiedBeat.Contains(best) && !loopRescue && !loopIn;
             if (plainOverlap) presetCurves = TransitionCurves.Crossfade();
-            var curves = AvoidHole(a, b, best.A0, best.A1 - best.A0, best.B0, best.B1 - best.B0, presetCurves, best.Bars);
+            var curves = presetCurves;
             if (CuedPresetMode != "spotify" && !softOverlap && !loopRescue && !loopIn && !plainOverlap) curves = ChooseMatchedTechnique(a, b, best, curves, s, fromPath, nextPath, rules);
+            if (!plainOverlap) curves = AvoidHole(a, b, best.A0, best.A1 - best.A0, best.B0, best.B1 - best.B0, curves, best.Bars);
             double fade = best.A1 - best.A0;
             double ratio = s.AutomixTempoSync ? best.Ratio : 1;
             double gain = LevelMatch(a, b, best.A0, best.B0 + fade * ratio, s);
@@ -240,16 +246,9 @@ internal static partial class AutomixPlanner
         }
 
         PlainFade:
-        // [NOI, 2026-10-26] Quando i due brani non si possono sovrapporre a tempo, un DJ non fa una dissolvenza: taglia A su
-        // una battuta lasciandone solo l'eco e fa partire B sul suo battito (brani ritmati), oppure scioglie A in un
-        // riverbero mentre entra B (brani lenti o senza battito). La dissolvenza resta solo come ultima possibilita'.
-        // [NOI, 2026-11-22] Delicata: mai tagli ne' effetti, si va per dissolvenza.
-        // [NOI, 2026-11-24] Mix a tempo scartato perche' le voci o le tonalita' si scontrano: dissolvenza, mai un taglio.
-        // Prima finiva qui nei tagli da DJ (Filthy Pop -> Glitter And Grease: spinback di 1,4 s, "mi taglia le transition").
-        // [NOI, 2026-11-26] Niente piu' tagli da DJ (spinback, frenata, eco) come ripiego: sul banco finivano anche fra due
-        // pezzi disco a 120/118 BPM. Quando il mix a tempo non c'e', dissolvenza semplice (richiesta dell'utente).
-        forceFade = true;
-        // [COD #19, #20] ripiego: cue d'uscita piu' tardo, cue d'ingresso piu' precoce.
+        // Senza aggancio restiamo su una dissolvenza, anche in modalita' DJ.
+        if (CuedPresetMode != "spotify")
+            return AdaptiveFade(a, b, endAt, position, s0Base, s, exits, entries);
         double? cueA = exits.Count > 0 ? exits.Max(c => c.Time) : null;
         double? cueB = entries.Count > 0 ? entries.Min(c => c.Time) : null;
         var fb = AutomixRules.Fallback(da, db, cueA, cueB, rules);
@@ -260,63 +259,8 @@ internal static partial class AutomixPlanner
         double startA = Math.Min(fb.StartA, da - length);
         // B parte dal primo suono se il ripiego e' "normale" (Spotify: da 0).
         double startB = fb.CueBased ? fb.StartB : s0Base;
-        // [NOI] Ripiego musicale: Spotify qui fa una dissolvenza di 5 s (preset 1), che a orecchio e' un crossfade.
-        // Noi allunghiamo il passaggio attorno agli stessi punti (6 / 10 / 14 s secondo l'intensita', mai oltre il
-        // 20% di un brano) e lo facciamo con i filtri, cosi' due ritmi diversi non si scontrano a piena banda.
-        double target = forceFade ? 5 : s.AutomixIntensity == "gentle" ? 8 : s.AutomixIntensity == "dj" ? 12 : 10;
-        double longer = Math.Min(target, Math.Min(0.2 * da, 0.2 * db));
-        if (CuedPresetMode != "spotify" && longer > length + 0.5)
-        {
-            double centerA = fb.CueBased ? startA + length / 2 : da - longer / 2;
-            double centerB = fb.CueBased ? startB + length / 2 : s0Base + longer / 2;
-            double newA = Math.Min(centerA - longer / 2, da - longer);
-            double newB = Math.Max(s0Base, centerB - longer / 2);
-            if (newA > position + 0.5 && newB + longer < db) { startA = newA; startB = newB; length = longer; }
-            // Atterraggio: se B ha un ingresso forte (cambio di sezione, entrata d'energia) poco dopo l'inizio, il passaggio
-            // finisce li': A si chiude quando B "parte", invece di sovrapporsi alla sua esplosione.
-            var landing = entries.Where(c => c.Origin is "section" or "energy" && c.Strength >= 0.7 &&
-                                             c.Time >= s0Base + Math.Max(5, length * 0.6) && c.Time <= s0Base + length * 1.5)
-                                 .OrderByDescending(c => c.Strength).ThenBy(c => Math.Abs(c.Time - (s0Base + length))).FirstOrDefault();
-            if (landing != null && !forceFade)
-            {
-                // In "Brani interi" B non salta l'introduzione: il passaggio parte dal primo suono di B.
-                double l = dj ? Math.Min(longer * 1.2, landing.Time - s0Base) : landing.Time - s0Base;
-                double a0 = Math.Min(startA + length - l, da - l);
-                if (l >= 5 && l <= longer * 1.2 + 1e-6 && a0 > position + 0.5) { startA = a0; length = l; startB = landing.Time - l; }
-            }
-        }
-        if (startA <= position + 0.5) return null;
-        // Sfumatura obbligata: dissolvenza a S semplice, nessun filtro ne' scambio di bande.
-        // [NOI, 2026-11-26] Dissolvenza obbligata: a potenza costante e basta. Il preset 1 toglieva i bassi di A a meta' e
-        // fra brani non a tempo il volume crollava (banco: My Moment -> Clocks, -14 dB in mezzo secondo).
-        int fbPreset = CuedPresetMode == "spotify" ? 1 : forceFade ? CrossfadeId : ChooseFallbackPreset(a, b, startA, length, startB, rules, s, fromPath, nextPath);
-        var fbCurves = fbPreset == CrossfadeId ? TransitionCurves.Crossfade() : TransitionCurves.Preset(fbPreset, 0);
-        var fallbackCurves = AvoidHole(a, b, startA, length, startB, length, fbCurves, 0); // [COD #17] preset 1 / [NOI]
-        // [NOI, 2026-11-26] B che comincia piano (intro sommessa, almeno 6 dB sotto il corpo del brano): parte prima, a volume
-        // pieno sotto A, e A scende solo quando B "arriva". Prima A si spegneva sopra l'intro e il volume crollava (banco:
-        // Brain Dance -> Blipotron -13 dB).
-        if (forceFade && CuedPresetMode != "spotify" && double.IsFinite(b.BodyDb))
-        {
-            double quiet = 0;
-            // Al massimo 4 s, e solo dove B non canta: sotto A che suona pieno, due voci insieme per 8 s erano una
-            // porcata (banco: Booty Call -> Our Place, +8 dB e armonia nulla).
-            for (double t = Math.Floor(startB); t < startB + 4; t += 1)
-            {
-                double level = b.LevelAt(t), voice = b.VoiceAt(t);
-                if (double.IsFinite(level) && level < b.BodyDb - 6 && !(voice >= rules.VocalThreshold)) quiet = t + 1 - startB; else break;
-            }
-            if (quiet >= 1 && startA - quiet > position + 0.5)
-            {
-                double total = length + quiet, h = quiet / total, r = 1 - h;
-                startA -= quiet; length = total;
-                fallbackCurves = TransitionCurves.Crossfade().WithLanes(new Dictionary<string, double[]>
-                {
-                    ["out.vol"] = new[] { 0, 1, h, 1, h + r * 0.25, 0.92, h + r * 0.5, 0.71, h + r * 0.75, 0.38, 1, 0 },
-                    ["in.vol"] = new[] { 0, 1.0, 1, 1 },
-                }, 0.5, 0.5) with { Name = "fade-over-intro" };
-                Dbg.Log(FormattableString.Invariant($"[AUTOMIX] cued '{Path.GetFileName(fromPath)}' -> '{Path.GetFileName(nextPath)}': B parte piano per {quiet:0} s, entra prima sotto A"), Dbg.LogLevel.Info);
-            }
-        }
+        if (startA <= position + 0.5 || startB + length >= db) return null;
+        var fallbackCurves = AvoidHole(a, b, startA, length, startB, length, TransitionCurves.Preset(1, 0), 0);
         LastCuedDecision = $"fallback {(fb.CueBased ? "cue" : "normal")} L {fb.Length:0.00}s -> {length:0.00}s {fallbackCurves.Name} A {startA:0.00}-{startA + length:0.00}s B from {startB:0.00}s " +
             $"(exit cues {exits.Count}, entry cues {entries.Count})";
         Dbg.Log($"[AUTOMIX] cued '{Path.GetFileName(fromPath)}' -> '{Path.GetFileName(nextPath)}': {LastCuedDecision}", Dbg.LogLevel.Info);
@@ -324,7 +268,114 @@ internal static partial class AutomixPlanner
             LevelMatch(a, b, startA, startB + length, s), fb.CueBased ? "cued fallback" : "fallback crossfade", 0, Curves: fallbackCurves);
     }
 
-    /// <summary>[NOI] Nessuna voce in A da <paramref name="from"/> per <paramref name="length"/> secondi (si puo' ripetere in loop).</summary>
+    internal static MixPlan? PlanLateFade(TrackMixProfile a, TrackMixProfile b, double end, double position, AutomixPreferences settings)
+    {
+        if (settings.AutomixIntensity == "crossfade") return PlanCued(a, b, end, position, settings);
+        if (!double.IsFinite(end) || !double.IsFinite(position) || !double.IsFinite(b.LeadIn) ||
+            !double.IsFinite(a.Duration) || !double.IsFinite(b.Duration) || a.Duration < 8 || b.Duration < 8) return null;
+        end = Math.Min(end, a.Duration);
+        double entry = settings.AutomixTrimSilence ? Math.Max(0, b.LeadIn) : 0;
+        return AdaptiveFade(a, b, end, position, entry, settings, ExitCues(a, end, position), EntryCues(b, entry));
+    }
+
+    private static double CueNear(List<MixCue> cues, double time)
+    {
+        double best = 0;
+        foreach (var cue in cues)
+            best = Math.Max(best, cue.Strength * Math.Max(0, 1 - Math.Abs(time - cue.Time) / 0.75));
+        return best;
+    }
+
+    // Conferma il cambio su due secondi per lato per ignorare respiri e singoli colpi.
+    private static void AddContentCues(TrackMixProfile track, double from, double to, bool incoming,
+        Action<double, double, string> add)
+    {
+        double origin = incoming ? 0 : track.TailStart;
+        for (double t = origin + Math.Max(2, Math.Ceiling(from - origin)); t <= to; t++)
+        {
+            double active = incoming ? t + 0.5 : t - 0.5, quiet = incoming ? t - 0.5 : t + 0.5;
+            int direction = incoming ? 1 : -1;
+            double voice = Math.Min(track.VoiceAt(active), track.VoiceAt(active + direction));
+            double rest = Math.Max(track.VoiceAt(quiet), track.VoiceAt(quiet - direction));
+            if (voice >= 0.6 && rest <= 0.35) add(t, 0.9, incoming ? "voice-in" : "voice-out");
+            double change = Math.Min(track.LevelAt(active), track.LevelAt(active + direction))
+                          - Math.Max(track.LevelAt(quiet), track.LevelAt(quiet - direction));
+            if (change >= 5) add(t, Math.Min(0.95, 0.55 + change / 30), incoming ? "rise" : "drop");
+        }
+    }
+
+    // Conserva l'intera intro e la coda. Cerca durata e punto d'incrocio insieme:
+    // un ingresso piano puo' avere bisogno di piu' tempo prima che A scenda.
+    private static MixPlan? AdaptiveFade(TrackMixProfile a, TrackMixProfile b, double end, double position,
+        double entry, AutomixPreferences settings, List<MixCue> exits, List<MixCue> entries)
+    {
+        double available = Math.Min(end - position - 0.75, b.Duration - entry - 0.5);
+        double cap = Math.Min(available, Math.Min(0.2 * Math.Min(end, b.Duration), settings.AutomixIntensity == "gentle" ? 9 : 14));
+        if (cap < 1) return null;
+        double tail = end - a.OutroStart;
+        bool competingBeats = a.Tail.Reliable && b.Head.Reliable;
+        double target = Math.Clamp(tail is >= 1 and <= 14 ? tail : 5, 1, cap);
+        if (competingBeats) target = Math.Min(target, 4);
+        var lengths = new SortedSet<double> { cap, target };
+        for (double seconds = 1; seconds <= cap; seconds += 0.5) lengths.Add(seconds);
+        foreach (double seconds in exits.Select(c => end - c.Time).Concat(entries.Select(c => c.Time - entry)))
+            if (seconds >= 1 && seconds <= cap) lengths.Add(seconds);
+
+        double bestCost = double.PositiveInfinity;
+        MixPlan? best = null;
+        foreach (double center in new[] { 0.5, 0.35, 0.65 })
+        {
+            var curves = FadeAround(center);
+            foreach (double length in lengths)
+            {
+                double start = end - length;
+                double clash = 0;
+                const int samples = 24;
+                for (int i = 0; i < samples; i++)
+                {
+                    double p = (i + 0.5) / samples;
+                    double v = Math.Min(a.VoiceAt(start + length * p), b.VoiceAt(entry + length * p));
+                    if (v > 0.35) clash += (v - 0.35) * curves.OutVolumeAt(p) * curves.InVolumeAt(p);
+                }
+                double hole = PredictedHoleDb(a, b, start, length, entry, length, curves);
+                double arrival = MeanLevel(b, entry + length, entry + length + 2);
+                double deficit = double.IsFinite(arrival) && double.IsFinite(b.BodyDb)
+                    ? Math.Max(0, b.BodyDb - arrival - 6) : 0;
+                double cost = 0.3 * deficit + 0.36 * Math.Abs(length - target) + Math.Abs(center - 0.5)
+                    + 0.8 * Math.Max(0, hole - 1) + 6 * clash * length / samples
+                    + (competingBeats ? 0.5 * Math.Max(0, length - 4) : 0)
+                    - CueNear(exits, start) - 1.4 * CueNear(entries, entry + length);
+                if (cost >= bestCost) continue;
+                bestCost = cost;
+                best = new MixPlan(TransitionStyle.Curves, start, length, length, double.NaN, entry, 0,
+                    start + center * length, 1, double.NaN, LevelMatch(a, b, start, entry + length, settings),
+                    "adaptive crossfade", Curves: curves);
+            }
+        }
+        if (best != null)
+        {
+            LastCuedDecision = $"adaptive fade A {best.Start:0.00}-{end:0.00}s B {entry:0.00}s swap {best.Swap:0.00}s";
+            Dbg.Log("[AUTOMIX] " + LastCuedDecision, Dbg.LogLevel.Info);
+        }
+        return best;
+    }
+
+    private static TransitionCurves FadeAround(double center)
+    {
+        var fade = TransitionCurves.Crossfade();
+        if (center == 0.5) return fade;
+        var outgoing = new double[34];
+        var incoming = new double[34];
+        for (int i = 0; i <= 16; i++)
+        {
+            double u = i / 16.0;
+            outgoing[2 * i] = incoming[2 * i] = u <= 0.5 ? 2 * u * center : center + (2 * u - 1) * (1 - center);
+            outgoing[2 * i + 1] = fade.OutVolumeAt(u);
+            incoming[2 * i + 1] = fade.InVolumeAt(u);
+        }
+        return fade.WithLanes(new Dictionary<string, double[]> { ["out.vol"] = outgoing, ["in.vol"] = incoming }, 0.5, 0.5);
+    }
+
     private static bool InstrumentalSpan(TrackMixProfile a, double from, double length, AutomixRuleSet rules)
     {
         double voice = 0, peak = 0; int n = 0;
@@ -422,7 +473,12 @@ internal static partial class AutomixPlanner
         void Add(double t, double strength, string origin)
         {
             if (!double.IsFinite(t) || t < from || t > to || strength <= 0) return;
-            if (cues.Any(c => Math.Abs(c.Time - t) < 0.25)) return;
+            int nearby = cues.FindIndex(c => Math.Abs(c.Time - t) < 0.25);
+            if (nearby >= 0)
+            {
+                if (strength > cues[nearby].Strength) cues[nearby] = cues[nearby] with { Strength = Math.Min(1, strength) };
+                return;
+            }
             cues.Add(new MixCue(t, Math.Clamp(strength, 0, 1), origin));
         }
         if (a.OutroStart > 0 && a.OutroStart < endAt && endAt - a.OutroStart < 60) Add(a.OutroStart, 0.9, "outro");
@@ -430,6 +486,7 @@ internal static partial class AutomixPlanner
             for (int i = 0; i < p.Length && i < ps.Length; i++) Add(p[i], ps[i], "phrase");
         if (a.TailMusic is { } map)
             foreach (var bnd in map.Boundaries) Add(bnd.Time, bnd.Strength * (bnd.Drop > 0 ? 1 : 0.8), "section");
+        AddContentCues(a, from, to, false, Add);
         return cues.OrderBy(c => c.Time).ToList();
     }
 
@@ -441,7 +498,12 @@ internal static partial class AutomixPlanner
         void Add(double t, double strength, string origin)
         {
             if (!double.IsFinite(t) || t < s0Base - 0.05 || t > to || strength <= 0) return;
-            if (cues.Any(c => Math.Abs(c.Time - t) < 0.25)) return;
+            int nearby = cues.FindIndex(c => Math.Abs(c.Time - t) < 0.25);
+            if (nearby >= 0)
+            {
+                if (strength > cues[nearby].Strength) cues[nearby] = cues[nearby] with { Strength = Math.Min(1, strength) };
+                return;
+            }
             cues.Add(new MixCue(Math.Max(t, 0), Math.Clamp(strength, 0, 1), origin));
         }
         if (b.Head.Reliable && b.HeadDownbeatConfidence > 0)
@@ -456,6 +518,7 @@ internal static partial class AutomixPlanner
         if (b.HeadEntries is { } en) foreach (double t in en) Add(t, 0.7, "energy");
         if (b.EntryGrids is { } grids) foreach (var g in grids) Add(g.Cue, Math.Clamp(g.DownbeatConfidence - 0.4, 0.3, 0.9), "grid");
         if (b.HeadMusic is { } map) foreach (var bnd in map.Boundaries) Add(bnd.Time, bnd.Strength * (bnd.Rise > 0 ? 1 : 0.8), "section");
+        AddContentCues(b, s0Base, to, true, Add);
         return cues.OrderBy(c => c.Time).ToList();
     }
 
@@ -489,7 +552,7 @@ internal static partial class AutomixPlanner
         ratio /= octave;
         if (Math.Abs(ratio - 1) > tolerance)
         { if (debug) Dbg.Log(FormattableString.Invariant($"[AUTOMIX] candidati 0: tempi troppo diversi ({a.TailBpm:0.0} / {b.HeadBpm:0.0})"), Dbg.LogLevel.Info); return result; }
-        if (Math.Abs(ratio - 1) < 0.002) ratio = 1;
+        if (!s.AutomixTempoSync || Math.Abs(ratio - 1) < 0.002) ratio = 1;
         double barA = 4 * a.Tail.Period, barB = 4 * b.Head.Period / octave;
         // Passo dei punti d'ingresso: sempre su una battuta vera di B (al doppio tempo una battuta di B dura due di A).
         double stepB = Math.Max(barB, 4 * b.Head.Period);
@@ -511,6 +574,9 @@ internal static partial class AutomixPlanner
             double lenA = bars * barA, lenB = bars * barB;
             if (lenA > Math.Min(rules.MaxSegmentSeconds, rules.MaxSegmentFraction * da) || lenB > Math.Min(rules.MaxSegmentSeconds, rules.MaxSegmentFraction * db)) { Rej("segmento"); continue; }
             if (AutomixRules.SpeedDifference(lenA * ratio, lenB) > tolerance) { Rej("velocita"); continue; }
+            // La griglia nominale puo' divergere dal tempo effettivo, soprattutto senza sync.
+            if (Math.Abs(lenA * ratio - lenB) > Math.Min(0.06, 0.12 * barB / 4)) { Rej("deriva"); continue; }
+            lenB = lenA * ratio;
             var length = AutomixRules.LengthOfBars(bars);
             double key = AutomixRules.KeyScore(tier, length, rules), genre = AutomixRules.GenreScore(prefersLong, length, rules);
             for (double a0 = firstA; a0 + lenA <= endAt + 0.05; a0 += barA)
@@ -563,6 +629,12 @@ internal static partial class AutomixPlanner
                         if (double.IsFinite(entryLevel) && double.IsFinite(b.BodyDb) && entryLevel > b.BodyDb - 2) { Rej("ingresso-forte"); continue; }
                     }
                     double score = AutomixRules.Combine(pres, cue, vocal, key, genre, rules);
+                    if (CuedPresetMode != "spotify")
+                    {
+                        // Favorire l'uscita dalla frase cantata e l'arrivo sulla nuova sezione.
+                        double fit = CueNear(exits, a0) + CueNear(entries, b1);
+                        score *= (0.84 + 0.08 * fit) * (voiceClash ? 0.55 : 1);
+                    }
                     if (score <= 0) { Rej("punteggio"); continue; }
                     result.Add(new CuedCandidate(bars, a0, a1, b0, b1, ratio, pres, cue, vocal, key, genre, score, both, voiceClash));
                 }
@@ -655,38 +727,6 @@ internal static partial class AutomixPlanner
         return chosen;
     }
 
-    private const int CrossfadeId = -2;
-
-    /// <summary>
-    /// [NOI, 2026-11-22] Preset del ripiego (tempi non agganciati). Prima era sempre il filter fade (o il passa-basso
-    /// con la voce): su due brani senza battito un filtro che sale non serve, e Delicata deve restare una dissolvenza.
-    /// Ora: se uno dei due non ha un battito (A alla fine, B all'inizio) dissolvenza pura; con due ritmi che non si
-    /// agganciano Delicata usa il filter fade (i due ritmi non si scontrano a piena banda), Bilanciata e DJ scelgono
-    /// fra filter fade, onda (passa-basso) e dissolvenza con lo scambio dei bassi.
-    /// </summary>
-    private static int ChooseFallbackPreset(TrackMixProfile a, TrackMixProfile b, double startA, double length, double startB, AutomixRuleSet rules,
-        AutomixPreferences s, string fromPath, string nextPath)
-    {
-        if (length < 4) return 1;
-        bool beatA = a.Tail.Reliable && a.TailConfidence >= 1.8, beatB = b.Head.Reliable && b.HeadConfidence >= 1.8;
-        bool gentle = s.AutomixIntensity == "gentle";
-        // [NOI, 2026-11-24] Un solo brano col battito: i preset di Spotify fatti apposta. A ritmato e B senza battito: Incrocio
-        // (A resta fino in fondo perdendo i bassi, B sale sotto). A senza battito e B ritmato: Dissolvenza (B entra coi soli
-        // piatti, col passa-alto, e prende i bassi a meta' mentre A scende). Prima era sempre una dissolvenza pura.
-        if (beatA != beatB && !gentle && length >= 6)
-        {
-            string one = Pick(fromPath, nextPath, new() { (beatA ? "crossover" : "dissolve", 1.4), ("crossfade", 1) });
-            if (one != "crossfade") return beatA ? TransitionCurves.CrossoverId : TransitionCurves.DissolveId;
-        }
-        if (!beatA || !beatB) { Pick(fromPath, nextPath, new() { ("crossfade", 1) }); return CrossfadeId; }
-        // Delicata: dissolvenza con lo scambio dei bassi a meta' (i due ritmi non si sommano), senza filtri.
-        if (gentle) return 1;
-        // [NOI, 2026-11-24] Anche Fusione (melt): i due brani passano col passa-alto e si incrociano a meta', i due ritmi
-        // non si sentono mai interi insieme.
-        string pick = Pick(fromPath, nextPath, new() { ("filter-fade", 2), ("wave", 1), ("melt", 1), ("fade", 1) });
-        return pick switch { "wave" => 17, "melt" => 4, "fade" => 1, _ => TransitionCurves.FilterFadeId };
-    }
-
     /// <summary>
     /// [NOI, 2026-11-22] "Solo dissolvenza": A sfuma dove sfuma da se' (coda naturale fra 3 e 14 s) o negli ultimi 6 s
     /// udibili; B parte dal primo suono; curva a potenza costante, livello pareggiato, niente tempo ne' filtri.
@@ -764,13 +804,13 @@ internal static partial class AutomixPlanner
         double hole = PredictedHoleDb(a, b, a0, lenA, b0, lenB, chosen);
         if (hole <= 6) return chosen;
         var best = chosen; double bestHole = hole;
-        foreach (int id in new[] { 0, 2 })
+        foreach (int id in new[] { -1, 0, 2 })
         {
-            var alt = id == 2 && bars > 4
+            var alt = id == -1 ? TransitionCurves.Crossfade() : id == 2 && bars > 4
                 ? TransitionCurves.Compose(TransitionCurves.VolumeFade, TransitionCurves.EqThreeBand, TransitionCurves.FilterNone, bars)
                 : TransitionCurves.Preset(id, bars);
             double h = PredictedHoleDb(a, b, a0, lenA, b0, lenB, alt);
-            if (h < bestHole - 1) { best = alt; bestHole = h; }
+            if (h < bestHole - 1 || bestHole > 8 && h <= 8) { best = alt; bestHole = h; }
         }
         if (!ReferenceEquals(best, chosen)) Dbg.Log($"[AUTOMIX] cued: {chosen.Name} would leave a {hole:0.0} dB hole, using {best.Name} ({bestHole:0.0} dB)", Dbg.LogLevel.Info);
         return best;

@@ -40,6 +40,8 @@ internal sealed partial class RemoteServer : IDisposable
 
     /// <summary>Descrive le impostazioni dei componenti (stesse pagine del player).</summary>
     public Func<object>? SettingsProvider { get; set; }
+    /// <summary>Il menu del player per i tre puntini del telefono.</summary>
+    public Func<object>? MenuProvider { get; set; }
     /// <summary>Scrive un'impostazione: (componente, chiave, valore) -> esito.</summary>
     public Func<string, string, string, object>? SettingsWriter { get; set; }
     private readonly Action<string, Dictionary<string, string>> _handle;
@@ -1322,6 +1324,17 @@ internal sealed partial class RemoteServer : IDisposable
             }
             catch { }
             return JsonResp(new { ok = false, error = "art not found" }, 404);
+        }
+
+        if (req.Path == "/api/menu")
+        {
+            if (!IsAuthed(req, out _))
+            {
+                RaisePairingRequested();
+                return JsonResp(new { ok = false, error = "pin required", pair = true }, 401);
+            }
+            try { return JsonResp(MenuProvider?.Invoke() ?? new { items = Array.Empty<object>() }, 200); }
+            catch (Exception ex) { return JsonResp(new { ok = false, error = ex.Message }, 500); }
         }
 
         // Impostazioni dei componenti (madVR, LAV, MPC, sottotitoli): le stesse del player.

@@ -764,6 +764,17 @@ internal sealed class ContextMenuView : Control, Avalonia.Rendering.ICustomHitTe
     };
 
     /// <summary>Icons.Custom prima, poi il set uniforme Icons.Uniform (lo stesso ordine di AssetIconService.Resolve).</summary>
+    /// <summary>L'icona che il menu usa per quel nome (anche per gli avvisi a schermo e il telecomando).</summary>
+    internal static SvgIcon? NamedIcon(string key) => MenuIcon(key);
+    internal static string IconKeyOf(MenuEntry item) => MenuIconKey(item);
+    /// <summary>Nome del file dell'icona (senza cartella), per il telecomando che usa gli stessi disegni.</summary>
+    internal static string IconFileOf(MenuEntry item)
+    {
+        string key = Regex.Replace(MenuIconKey(item).ToLowerInvariant(), @"[^a-z0-9_-]+", "-").Trim('-');
+        if (IconAliases.TryGetValue(key, out var canonical)) key = canonical;
+        return MenuIcon(key) != null ? key : "list";
+    }
+
     private static SvgIcon? MenuIcon(string key)
     {
         key = Regex.Replace(key.ToLowerInvariant(), @"[^a-z0-9_-]+", "-").Trim('-');

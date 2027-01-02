@@ -12,46 +12,41 @@ using Tool = CinecoreMac.PhotoEditCanvas.Tool;
 
 namespace CinecoreMac;
 
-/// <summary>
-/// Modifica di una foto. La foto sta al centro della finestra sulla sua copia sfocata; in alto, centrate sulla
-/// finestra, le schede (Regola, Filtri, Ritaglia, Disegna) come voci di testo; a sinistra annulla/ripeti, a destra
-/// Annulla e Fine come testo. I comandi della scheda stanno in una sola capsula di vetro vero in basso, grande quanto
-/// serve (niente colonna laterale mezza vuota): Regola = fila di icone e un cursore, Filtri = striscia di anteprime,
-/// Ritaglia = tre icone, Disegna = strumenti, colori e spessori in una riga. PhotoEditCanvas fa il lavoro e salva una
-/// copia accanto all'originale (l'originale non si tocca).
-/// </summary>
+/// <summary>Editor non distruttivo con anteprima e pannello di strumenti laterale.</summary>
 internal sealed class PhotoEditView : Grid
 {
     public event Action<string?>? Closed;
 
     private enum Tab { Adjust, Filters, Crop, Draw }
     private readonly PhotoEditCanvas _canvas = new();
-    private readonly Dictionary<Tab, Border> _tabs = new();
-    private readonly Dictionary<Tab, Border> _tabMarks = new();
-    private readonly Image _backdrop;
-    private readonly Border _backdropShade;
+    private readonly Dictionary<Tab, Button> _tabs = new();
     private readonly Dictionary<Tool, Button> _toolButtons = new();
-    private readonly Button _undo, _redo;
-    private Button? _picker;
+    private readonly Button _undo, _redo, _save, _compare;
+    private readonly TextBlock _dimensions, _strengthValue, _error;
+    private readonly Border _before;
     private readonly List<(Color Ink, Button Button, Ellipse Ring)> _swatches = new();
     private Ellipse? _customRing, _customFill;
     private IBrush? _rainbow;
-    private readonly List<(Button Button, Ellipse Dot)> _sizes = new();
+    private readonly PhotoSlider _amount = new() { Minimum = 1, ResetValue = 25 }, _opacity = new() { Minimum = 5, ResetValue = 100 };
+    private readonly TextBlock _amountName = PhotoUi.Label("Spessore", 13, FontWeight.Medium, PhotoUi.Ink), _amountValue = PhotoUi.Label("", 12.5, FontWeight.SemiBold, PhotoUi.Soft),
+        _opacityValue = PhotoUi.Label("", 12.5, FontWeight.SemiBold, PhotoUi.Soft), _drawHint = PhotoUi.Label("", 12, FontWeight.Normal, PhotoUi.Soft);
+    private readonly InkSample _sample = new();
+    private Button _filled = null!, _dashed = null!, _duplicate = null!, _raise = null!, _remove = null!, _clear = null!;
+    private Control _inkRows = null!, _opacityRow = null!, _amountRow = null!;
     private readonly List<Image> _filterPreviews = new();
     private readonly List<TextBlock> _filterNames = new();
     private readonly List<Border> _filterFrames = new();
-    private readonly List<Button> _adjustButtons = new();
-    private readonly PhotoSlider _adjustSlider = new() { Width = 460, Height = 30 };
-    private readonly TextBlock _adjustName, _adjustValue;
+    private readonly List<(PhotoSlider Slider, TextBlock Value)> _sliders = new();
+    private readonly PhotoSlider _strength = new() { Minimum = 0, ResetValue = 100 };
     private readonly Control _adjustPage, _filterPage, _cropPage, _drawPage;
-    private readonly Border _barHost;
     private readonly ScrollViewer _filterScroll = new();
-    private readonly GlassChrome _chrome;
     private readonly Grid _prompt;
-    private readonly List<TextBlock> _adjustNumbers = new();
+    private readonly Border _inspector;
+    private readonly PhotoUi.Banner _banner = new() { IsHitTestVisible = false };
+    private readonly StackPanel _history;
     private Tool _lastDrawTool = Tool.Pen;
-    private int _adjustIndex;
-    private bool _syncing;
+    private int _previewJob;
+    private string? _previewKey;
 
     public bool IsOpen => IsVisible;
     /// <summary>"Continua a modificare": la chiusura chiesta e' stata rifiutata.</summary>
@@ -59,355 +54,558 @@ internal sealed class PhotoEditView : Grid
     public void AskClose() => RequestClose();
     private void RefuseClose() { HidePrompt(); CloseRefused?.Invoke(); }
 
-    // Icone delle regolazioni, nell'ordine di PhotoEditCanvas.Adjustments.
-    private static readonly string[] AdjustIcons =
-    {
-        "adj-exposure", "adj-brilliance", "adj-highlights", "adj-shadows", "adj-contrast", "sun-medium", "adj-black",
-        "adj-saturation", "adj-vibrance", "thermometer", "adj-tint",
-        "adj-sharpness", "adj-definition", "adj-vignette",
-    };
-
     public PhotoEditView()
     {
         IsVisible = false; Focusable = true; ClipToBounds = true;
-        Background = new SolidColorBrush(Color.FromRgb(14, 15, 18));
+        Background = PhotoUi.Canvas;
+        Children.Add(_banner);
         Styles.Add(PhotoUi.Styles());
 
-        // Sfondo: la foto stessa, sfocata e scurita: il vetro ha qualcosa da rifrangere.
-        _backdrop = new Image { Stretch = Stretch.UniformToFill, IsHitTestVisible = false };
-        RenderOptions.SetBitmapInterpolationMode(_backdrop, Avalonia.Media.Imaging.BitmapInterpolationMode.HighQuality);
-        _backdropShade = new Border
-        {
-            IsHitTestVisible = false,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(Color.FromArgb(215, 8, 9, 12), 0), new GradientStop(Color.FromArgb(150, 8, 9, 12), 0.25), new GradientStop(Color.FromArgb(175, 8, 9, 12), 1) },
-            },
-        };
-        Children.Add(_backdrop); Children.Add(_backdropShade);
+        var close = PhotoUi.IconButton("arrow-left", "Torna alla foto (Esc)", RequestClose);
 
-        // La foto al centro, fra le schede e la capsula in basso (spazio fisso: la foto non salta cambiando scheda).
-        _canvas.Margin = new Thickness(28, 58, 28, 150);
+        _dimensions = PhotoUi.Label("", 12, FontWeight.Normal, PhotoUi.Soft);
+        var title = PhotoUi.Row(close, _dimensions);
+        title.HorizontalAlignment = HorizontalAlignment.Left;
+        title.Spacing = 14;
+
+        _undo = PhotoUi.IconButton("undo", "Annulla modifica", () => _canvas.Choose(Tool.Undo), 19);
+        _redo = PhotoUi.IconButton("redo", "Ripeti modifica", () => _canvas.Choose(Tool.Redo), 19);
+        _compare = PhotoUi.ActionButton("contrast", "Confronta", () => Compare(!_canvas.Comparing));
+        ToolTip.SetTip(_compare, L10n.T("Mostra o nascondi la foto originale"));
+        _save = PhotoUi.ActionButton("image", "Salva copia", _canvas.Save, primary: true);
+        _history = PhotoUi.Row(_undo, _redo, PhotoUi.Divider(), _compare);
+        _history.Spacing = 8;
+        _history.HorizontalAlignment = HorizontalAlignment.Center;
+        _history.VerticalAlignment = VerticalAlignment.Bottom;
+        _save.HorizontalAlignment = HorizontalAlignment.Right;
         Children.Add(_canvas);
-
-        // In alto, centrate sulla finestra: le schede di testo, la scelta bianca con il trattino sotto.
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 34, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 0, 0) };
-        foreach (var (tab, label) in new[] { (Tab.Adjust, "Regola"), (Tab.Filters, "Filtri"), (Tab.Crop, "Ritaglia"), (Tab.Draw, "Disegna") })
+        Children.Add(_history);
+        _before = new Border
         {
-            var text = new TextBlock { Text = L10n.T(label), FontFamily = PhotoUi.Font, FontSize = 15, Foreground = PhotoUi.Soft, HorizontalAlignment = HorizontalAlignment.Center };
-            var mark = new Border { Width = 18, Height = 2.5, CornerRadius = new CornerRadius(1.25), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0), Opacity = 0, IsVisible = false };
-            var hit = new Border { Child = new StackPanel { Children = { text, mark } }, Background = Brushes.Transparent, Padding = new Thickness(2, 8, 2, 4), Cursor = new Cursor(StandardCursorType.Hand) };
-            hit.PointerEntered += (_, _) => RefreshTabs();
-            hit.PointerExited += (_, _) => RefreshTabs();
-            hit.PointerPressed += (_, e) => { e.Handled = true; ShowTab(tab); };
-            tabs.Children.Add(hit);
-            _tabs[tab] = hit; _tabMarks[tab] = mark;
+            Padding = new Thickness(15, 7), CornerRadius = new CornerRadius(14),
+            Background = PhotoUi.Surface, IsVisible = false, IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(24, 94, 0, 0), Child = PhotoUi.Label("Originale", 13, FontWeight.SemiBold, PhotoUi.Ink)
+        };
+        Children.Add(_before);
+
+        var tabs = PhotoUi.Row();
+        tabs.Spacing = 8;
+        tabs.HorizontalAlignment = HorizontalAlignment.Center;
+        foreach (var (tab, label) in new[] { (Tab.Adjust, "Regola"), (Tab.Filters, "Filtri"),
+            (Tab.Crop, "Ritaglia"), (Tab.Draw, "Disegna") })
+        {
+            var b = PhotoUi.TextButton(label, () => ShowTab(tab));
+            b.Padding = new Thickness(8, 8);
+            _tabs.Add(tab, b);
+            tabs.Children.Add(b);
         }
-
-        // A destra la X di sempre, con annulla e ripeti accanto (solo quando servono):
-        // se c'e' qualcosa da salvare, la domanda compare a schermo sulla vignettatura.
-        _undo = PhotoUi.IconButton("undo", "Annulla l’ultima modifica (⌘Z)", () => _canvas.Choose(Tool.Undo), 19);
-        _redo = PhotoUi.IconButton("redo", "Ripeti (⇧⌘Z)", () => _canvas.Choose(Tool.Redo), 19);
-        var close = PhotoUi.IconButton("x", "Chiudi (Esc)", RequestClose, 20);
-        close.Classes.Remove("ph"); close.Classes.Add("phX");
-        // In alto a destra, accanto alla X: annulla e ripeti (compaiono solo quando servono).
-        var history = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 8, 12, 0), Children = { _undo, _redo, new Border { Width = 6 }, close } };
-        _prompt = BuildPrompt();
-
-        // I comandi della scheda: una capsula di vetro in basso al centro.
-        _adjustName = PhotoUi.Label("", 13, FontWeight.SemiBold, PhotoUi.Ink);
-        _adjustValue = PhotoUi.Label("", 13, FontWeight.Normal, PhotoUi.Soft);
+        var bar = new Grid { Height = 64, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(24, 0), Children = { title, tabs, _save } };
+        if (OperatingSystem.IsMacOS()) title.Margin = new Thickness(66, 0, 0, 0);
+        Children.Add(bar);
+        _strengthValue = PhotoUi.Label("", 13, FontWeight.SemiBold, PhotoUi.Ink);
+        _strengthValue.HorizontalAlignment = HorizontalAlignment.Right;
         _adjustPage = BuildAdjustPage();
         _filterPage = BuildFilterPage();
         _cropPage = BuildCropPage();
         _drawPage = BuildDrawPage();
         var pages = new Grid { Children = { _adjustPage, _filterPage, _cropPage, _drawPage } };
-        _barHost = GlassChrome.Capsule(pages, 24, new Thickness(14, 10, 14, 10));
-        _barHost.HorizontalAlignment = HorizontalAlignment.Center; _barHost.VerticalAlignment = VerticalAlignment.Bottom;
-        _barHost.Margin = new Thickness(24, 0, 24, 18);
-
-        Children.Add(_barHost); Children.Add(tabs); Children.Add(history); Children.Add(_prompt);
-        _chrome = new GlassChrome(this, () => new Visual[] { _canvas, _backdrop, _backdropShade, tabs, history, _prompt });
-        _chrome.Add(_barHost, 24);
+        _inspector = new Border
+        {
+            Child = pages, VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 66, 18, 66)
+        };
+        Children.Add(_inspector);
+        _error = PhotoUi.Label("", 14, FontWeight.Medium, PhotoUi.Ink);
+        _error.VerticalAlignment = VerticalAlignment.Bottom;
+        _error.HorizontalAlignment = HorizontalAlignment.Left;
+        _error.Margin = new Thickness(22);
+        Children.Add(_error);
+        _prompt = BuildPrompt();
+        Children.Add(_prompt);
 
         _canvas.StateChanged += Refresh;
         _canvas.CloseRequested += RequestClose;
-        _canvas.Loaded += () => { _backdrop.Source = _canvas.Backdrop; LoadFilterPreviews(); _chrome.DirtyAll(); };
-        _canvas.Closed += saved => { _chrome.Stop(); IsVisible = false; Closed?.Invoke(saved); };
+        _canvas.PhotoLoaded += () => { PlaceInspector(); _banner.Show(_canvas.Backdrop); if (CurrentTab == Tab.Filters) LoadFilterPreviews(); };
+        _canvas.Closed += saved => { _banner.Show(null); ReleasePreviews(); IsVisible = false; Closed?.Invoke(saved); };
     }
 
-    private static Button BarIcon(string icon, string tip, Action run, double size = 20)
+    private void Compare(bool on)
     {
-        var b = PhotoUi.IconButton(icon, tip, run, size);
-        b.Width = 40; b.Height = 38;
+        _canvas.Compare(on);
+        _before.IsVisible = on;
+        _save.IsEnabled = !on && _canvas.HasChanges;
+        _compare.Classes.Set("on", on);
+        _canvas.IsHitTestVisible = !on;
+        _inspector.IsEnabled = !on;
+        _undo.IsEnabled = !on && _canvas.CanUndo;
+        _redo.IsEnabled = !on && _canvas.CanRedo;
+    }
+
+    private static Button ToolButton(string icon, string label, Action click)
+    {
+        var b = PhotoUi.IconButton(icon, label, click);
+        var image = (IconView)b.Content!;
+        b.Content = null;
+        image.HorizontalAlignment = HorizontalAlignment.Center;
+        var name = PhotoUi.Label(label, 12, FontWeight.Medium, PhotoUi.Ink);
+        name.HorizontalAlignment = HorizontalAlignment.Center;
+        name.ClearValue(TextBlock.ForegroundProperty); // segue il pulsante: acceso se scelto o sotto il puntatore
+        b.Foreground = PhotoUi.Muted;
+        b.Content = new StackPanel { Spacing = 7, Children = { image, name } };
+        b.Margin = new Thickness(2);
+        b.Width = double.NaN; b.Height = 62;
+        b.HorizontalAlignment = HorizontalAlignment.Stretch;
         return b;
     }
 
-    private static Border Divider() => new() { Width = 1, Height = 22, Margin = new Thickness(10, 0), Background = new SolidColorBrush(Color.FromArgb(46, 255, 255, 255)), VerticalAlignment = VerticalAlignment.Center };
+    private static Border Rule() => new() { Height = 1, Background = PhotoUi.Line };
 
-    // ------------------------------------------------------------------ Regola: icone + un cursore (come Foto su iPhone)
+    private static Control Heading(string title, Button? command = null)
+    {
+        var name = PhotoUi.Label(title, 11.5, FontWeight.SemiBold, PhotoUi.Muted);
+        name.Text = name.Text?.ToUpperInvariant();
+        var row = new Grid { Height = 36, Children = { name } };
+        if (command != null) { command.HorizontalAlignment = HorizontalAlignment.Right; row.Children.Add(command); }
+        return row;
+    }
+
+    private static ScrollViewer Scroll(Control content) => new()
+    {
+        Content = content, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+        VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto
+    };
+
+    private static StackPanel Section() => new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 15, 20, 24), Spacing = 10 };
+
     private Control BuildAdjustPage()
     {
-        // Ogni icona ha sotto il suo valore (vuoto a zero); sopra il nome della scelta e il righello.
-        Control Item(Button b, TextBlock? number)
-        {
-            var col = new StackPanel { Spacing = 0, Children = { b } };
-            if (number != null) col.Children.Add(number);
-            else col.Children.Add(new Border { Height = 14 });
-            return col;
-        }
-        var auto = BarIcon("wand-sparkles", "Migliora automaticamente: corregge solo ciò che serve", () => { _canvas.AutoEnhance(); SyncSliders(); });
-        var icons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Children = { Item(auto, null), Divider() } };
+        var body = Section();
+        var enhance = PhotoUi.ActionButton("wand-sparkles", "Migliora", _canvas.AutoEnhance);
+        var reset = PhotoUi.TextButton("Azzera", _canvas.ResetAdjust);
+        ToolTip.SetTip(reset, L10n.T("Azzera regolazioni"));
+        var commands = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(reset, 1);
+        reset.Margin = new Thickness(8, 0, 0, 0);
+        commands.Children.Add(enhance); commands.Children.Add(reset);
+        body.Children.Add(PhotoUi.Label("Istogramma", 19, FontWeight.SemiBold, PhotoUi.Ink));
+        body.Children.Add(_canvas.Histogram);
+        body.Children.Add(commands);
+        string section = "";
         for (int i = 0; i < PhotoEditCanvas.Adjustments.Length; i++)
         {
-            int which = i;
-            // Un divisore fra i gruppi di Foto (Luce, Colore, Dettagli).
-            if (i > 0 && PhotoEditCanvas.Adjustments[i].Section != PhotoEditCanvas.Adjustments[i - 1].Section) icons.Children.Add(Divider());
-            var b = BarIcon(AdjustIcons[i], PhotoEditCanvas.AdjustNames[i], () => SelectAdjust(which), 20);
-            b.Width = 42;
-            var number = new TextBlock { FontFamily = PhotoUi.Font, FontSize = 10.5, Foreground = PhotoUi.Soft, Height = 14, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center };
-            icons.Children.Add(Item(b, number));
-            _adjustButtons.Add(b); _adjustNumbers.Add(number);
+            var (name, group) = PhotoEditCanvas.Adjustments[i];
+            if (group != section)
+            {
+                if (i > 0) body.Children.Add(Rule());
+                body.Children.Add(Heading(group));
+                section = group;
+            }
+            int index = i;
+            var caption = PhotoUi.Label(name, 13, FontWeight.Medium, PhotoUi.Ink);
+            var value = PhotoUi.Label("0", 12.5, FontWeight.SemiBold, PhotoUi.Soft);
+            value.HorizontalAlignment = HorizontalAlignment.Right;
+            var slider = new PhotoSlider { Track = Gradient(i) };
+            slider.BeginEdit += _canvas.BeginAdjustment;
+            slider.EndEdit += _canvas.EndAdjustment;
+            slider.ValueChanged += v => _canvas.SetAdjust(index, v / 100);
+            Avalonia.Automation.AutomationProperties.SetName(slider, L10n.T(name));
+            ToolTip.SetTip(slider, L10n.T("Doppio clic per azzerare"));
+            _sliders.Add((slider, value));
+            var line = new Grid { ColumnDefinitions = new ColumnDefinitions("112,*,42"), MinHeight = 28 };
+            Grid.SetColumn(slider, 1); Grid.SetColumn(value, 2);
+            line.Children.Add(caption); line.Children.Add(slider); line.Children.Add(value);
+            body.Children.Add(line);
         }
-        _adjustSlider.ValueChanged += v =>
+        return Scroll(body);
+    }
+
+    private static IBrush? Gradient(int index)
+    {
+        string[] colors = index switch
         {
-            if (_syncing) return;
-            _canvas.SetAdjust(_adjustIndex, v / 100);
-            ShowAdjustValue();
-            _chrome.Dirty(_barHost);
+            7 or 8 => new[] { "#767881", "#C8738C", "#F2AE55", "#86D889", "#56B9E6" },
+            9 => new[] { "#538FFF", "#BBBBB9", "#FFB447" },
+            10 => new[] { "#60C286", "#B1ADB2", "#EB68B9" },
+            _ => Array.Empty<string>()
         };
-        ToolTip.SetTip(_adjustSlider, L10n.T("Trascina per regolare, doppio clic per tornare a zero"));
-        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, Children = { _adjustName, _adjustValue } };
-        _adjustSlider.HorizontalAlignment = HorizontalAlignment.Center;
-        return new StackPanel { Spacing = 2, Children = { title, _adjustSlider, icons } };
+        if (colors.Length == 0) return null;
+        var brush = new LinearGradientBrush { StartPoint = RelativePoint.TopLeft, EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative) };
+        for (int i = 0; i < colors.Length; i++) brush.GradientStops.Add(new GradientStop(Color.Parse(colors[i]), i / (double)(colors.Length - 1)));
+        return brush;
     }
 
-    private void SelectAdjust(int which)
-    {
-        _adjustIndex = which;
-        _syncing = true;
-        _adjustSlider.Value = Math.Round(_canvas.GetAdjust(which) * 100);
-        _syncing = false;
-        _adjustName.Text = L10n.T(PhotoEditCanvas.AdjustNames[which]);
-        ShowAdjustValue();
-        for (int i = 0; i < _adjustButtons.Count; i++) _adjustButtons[i].Classes.Set("on", i == which);
-        _chrome.Dirty(_barHost);
-    }
-
-    private static string Signed(double v) => v == 0 ? "" : (v > 0 ? "+" : "") + v.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
-
-    private void ShowAdjustValue()
-    {
-        double v = Math.Round(_canvas.GetAdjust(_adjustIndex) * 100) + 0.0; // + 0.0: niente "-0"
-        _adjustValue.Text = v == 0 ? "0" : Signed(v);
-        for (int i = 0; i < _adjustNumbers.Count; i++) _adjustNumbers[i].Text = Signed(Math.Round(_canvas.GetAdjust(i) * 100) + 0.0);
-    }
-
-    private void SyncSliders() => SelectAdjust(_adjustIndex);
-
-    // ------------------------------------------------------------------ Filtri: striscia di anteprime
     private Control BuildFilterPage()
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        var grid = new Avalonia.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(14, 8, 14, 16) };
         for (int i = 0; i < PhotoEditCanvas.Filters.Length; i++)
         {
             int index = i;
             var preview = new Image { Stretch = Stretch.UniformToFill };
-            // L'anteprima ritagliata dentro un anello separato (2 px di stacco): un bordo sulla stessa Border finiva
-            // sotto l'immagine e si vedeva a pezzi.
-            var picture = new Border { Width = 116, Height = 78, CornerRadius = new CornerRadius(9), ClipToBounds = true, Child = preview, Background = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255)) };
-            var frame = new Border { CornerRadius = new CornerRadius(13), BorderThickness = new Thickness(2), Padding = new Thickness(2), BorderBrush = Brushes.Transparent, Child = picture };
-            var name = PhotoUi.Label(PhotoEditCanvas.Filters[i].Name, 11.5, FontWeight.Normal, PhotoUi.Soft);
-            name.HorizontalAlignment = HorizontalAlignment.Center; name.MaxWidth = 124; name.FontSize = 12; name.Margin = new Thickness(0, 3, 0, 0);
-            var tile = new StackPanel { Width = 126, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand), Children = { frame, name } };
-            tile.PointerEntered += (_, _) => { name.Foreground = PhotoUi.AccentBrush; _chrome.Dirty(_barHost); };
-            tile.PointerExited += (_, _) => { RefreshFilters(); _chrome.Dirty(_barHost); };
-            tile.PointerPressed += (_, e) => { e.Handled = true; _canvas.SetFilter(index); };
-            row.Children.Add(tile);
+            var picture = new Border
+            {
+                Height = 88, CornerRadius = new CornerRadius(5), ClipToBounds = true,
+                Child = preview, Background = PhotoUi.Tint
+            };
+            var frame = new Border
+            {
+                CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(2),
+                Padding = new Thickness(2), BorderBrush = Brushes.Transparent, Child = picture
+            };
+            var name = PhotoUi.Label(PhotoEditCanvas.Filters[i].Name, 12, FontWeight.Medium, PhotoUi.Soft);
+            name.HorizontalAlignment = HorizontalAlignment.Center;
+            var tile = new Button
+            {
+                Background = Brushes.Transparent, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(14),
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(2, 2, 2, 7), Margin = new Thickness(2), Cursor = new Cursor(StandardCursorType.Hand),
+                Content = new StackPanel { Spacing = 3, Children = { frame, name } }
+            };
+            tile.Click += (_, _) => _canvas.SetFilter(index);
+            grid.Children.Add(tile);
             _filterPreviews.Add(preview); _filterNames.Add(name); _filterFrames.Add(frame);
         }
-        _filterScroll.Content = row;
-        _filterScroll.HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden;
-        _filterScroll.VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled;
-        _filterScroll.ScrollChanged += (_, _) => _chrome.Dirty(_barHost);
-        // La rotella verticale scorre la striscia.
-        _filterScroll.AddHandler(PointerWheelChangedEvent, (_, e) =>
+        _filterScroll.Content = grid;
+        _filterScroll.HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled;
+        _filterScroll.VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto;
+        _strength.BeginEdit += _canvas.BeginAdjustment;
+        _strength.EndEdit += _canvas.EndAdjustment;
+        _strength.ValueChanged += v => _canvas.SetIntensity(v / 100);
+        Avalonia.Automation.AutomationProperties.SetName(_strength, L10n.T("Intensità"));
+        var top = new StackPanel
         {
-            // Il trackpad in orizzontale scorre da se' (fluido); la rotella verticale si gira in orizzontale.
-            if (Math.Abs(e.Delta.X) >= Math.Abs(e.Delta.Y)) return;
-            double max = Math.Max(0, _filterScroll.Extent.Width - _filterScroll.Viewport.Width);
-            _filterScroll.Offset = new Vector(Math.Clamp(_filterScroll.Offset.X - e.Delta.Y * 50, 0, max), 0);
-            e.Handled = true;
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        return _filterScroll;
+            Margin = new Thickness(20, 15, 20, 0), Spacing = 6,
+            Children = { new Grid { Children = { PhotoUi.Label("Intensità", 14, FontWeight.SemiBold, PhotoUi.Ink), _strengthValue } }, _strength, Rule() }
+        };
+        var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        Grid.SetRow(_filterScroll, 1);
+        layout.Children.Add(top); layout.Children.Add(_filterScroll);
+        return layout;
     }
 
-    private void RefreshFilters()
+    private void ReleasePreviews()
     {
-        for (int i = 0; i < _filterFrames.Count; i++)
+        _previewJob++;
+        _previewKey = null;
+        foreach (var image in _filterPreviews)
         {
-            bool on = i == _canvas.CurrentFilter;
-            _filterFrames[i].BorderBrush = on ? Brushes.White : Brushes.Transparent;
-            _filterNames[i].Foreground = on ? PhotoUi.Ink : PhotoUi.Soft;
-            _filterNames[i].FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
+            var old = image.Source as IDisposable;
+            image.Source = null;
+            old?.Dispose();
         }
     }
 
     private void LoadFilterPreviews()
     {
+        if (_canvas.IsLoading || !IsVisible || _previewKey == _canvas.PreviewKey) return;
+        ReleasePreviews();
+        _previewKey = _canvas.PreviewKey;
+        int job = ++_previewJob;
         for (int i = 0; i < _filterPreviews.Count; i++)
         {
             int index = i;
-            _filterPreviews[i].Source = null;
-            Dispatcher.UIThread.Post(() => { if (IsVisible) { _filterPreviews[index].Source = _canvas.FilterPreview(index, 200); _chrome.Dirty(_barHost); } }, DispatcherPriority.Background);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (job == _previewJob && IsVisible) _filterPreviews[index].Source = _canvas.FilterPreview(index, 240);
+            }, DispatcherPriority.Background);
         }
     }
 
-    // ------------------------------------------------------------------ Ritaglia
     private Control BuildCropPage()
     {
-        var reset = PhotoUi.TextButton("Ripristina", () => _canvas.ResetCrop());
-        reset.Padding = new Thickness(8, 6); reset.FontWeight = FontWeight.Normal;
-        ToolTip.SetTip(reset, L10n.T("Torna alla foto intera"));
-        return new StackPanel
+        var body = Section();
+        body.Children.Add(Heading("Orientamento"));
+        var transform = new Avalonia.Controls.Primitives.UniformGrid { Columns = 4 };
+        transform.Children.Add(ToolButton("rotate-ccw", "Sinistra", () => _canvas.Rotate(false)));
+        transform.Children.Add(ToolButton("rotate-cw", "Destra", () => _canvas.Rotate(true)));
+        transform.Children.Add(ToolButton("flip-horizontal-2", "Rifletti", _canvas.Flip));
+        transform.Children.Add(ToolButton("flip-vertical", "Capovolgi", _canvas.FlipVertical));
+        body.Children.Add(transform);
+        body.Children.Add(Rule());
+        body.Children.Add(Heading("Proporzioni"));
+        var ratios = new Avalonia.Controls.Primitives.UniformGrid { Columns = 3 };
+        foreach (var (label, ratio) in new[] { ("1:1", 1d), ("4:3", 4d/3), ("3:2", 1.5), ("16:9", 16d/9), ("4:5", .8), ("9:16", 9d/16) })
         {
-            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center,
-            Children =
+            var outline = new Border
             {
-                BarIcon("rotate-ccw-square", "Ruota a sinistra", () => { _canvas.Choose(Tool.Rotate); _canvas.Choose(Tool.Rotate); _canvas.Choose(Tool.Rotate); _canvas.Choose(Tool.Crop); }),
-                BarIcon("rotate-cw-square", "Ruota a destra", () => { _canvas.Choose(Tool.Rotate); _canvas.Choose(Tool.Crop); }),
-                BarIcon("flip-horizontal-2", "Rifletti", () => _canvas.Flip()),
-                Divider(), reset,
-            },
-        };
+                Width = Math.Min(32, 24 * ratio), Height = Math.Min(24, 32 / ratio),
+                BorderBrush = PhotoUi.Soft, BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(3),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            var caption = PhotoUi.Label(label, 12, FontWeight.Medium, PhotoUi.Ink);
+            caption.HorizontalAlignment = HorizontalAlignment.Center;
+            var b = PhotoUi.TextButton(label, () => _canvas.SetCropRatio(ratio));
+            b.Padding = new Thickness(4); b.Margin = new Thickness(3);
+            b.CornerRadius = new CornerRadius(10);
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.HorizontalContentAlignment = HorizontalAlignment.Center;
+            b.VerticalContentAlignment = VerticalAlignment.Center;
+            b.Height = 62;
+            b.Classes.Add("secondary");
+            b.Content = new StackPanel { Spacing = 7, Children = { new Grid { Height = 24, Children = { outline } },
+                caption } };
+            ratios.Children.Add(b);
+        }
+        body.Children.Add(ratios);
+        var hint = PhotoUi.Label("Scegli un formato o trascina gli angoli della foto per ritagliare liberamente.", 13, FontWeight.Normal, PhotoUi.Soft);
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.TextTrimming = TextTrimming.None;
+        body.Children.Add(hint);
+        var restore = PhotoUi.ActionButton("rotate-ccw", "Ripristina ritaglio", _canvas.ResetCrop);
+        restore.Padding = new Thickness(0); restore.HorizontalAlignment = HorizontalAlignment.Left;
+        body.Children.Add(restore);
+        return Scroll(body);
     }
 
-    // ------------------------------------------------------------------ Disegna: strumenti | colori | spessori
+    private static readonly Tool[] DrawTools =
+    {
+        Tool.Select, Tool.Pen, Tool.Marker, Tool.Eraser,
+        Tool.Line, Tool.Arrow, Tool.Box, Tool.Ellipse,
+        Tool.Text, Tool.Number, Tool.Blur, Tool.Pixelate,
+    };
+
+    /// <summary>Nome a sinistra, cursore e valore: le stesse tre colonne di "Regola".</summary>
+    private static Grid SliderRow(TextBlock name, PhotoSlider slider, TextBlock value)
+    {
+        value.HorizontalAlignment = HorizontalAlignment.Right;
+        var line = new Grid { ColumnDefinitions = new ColumnDefinitions("92,*,46"), MinHeight = 28, Children = { name, slider, value } };
+        Grid.SetColumn(slider, 1); Grid.SetColumn(value, 2);
+        return line;
+    }
+
+    /// <summary>Righe di pulsanti tutti larghi uguali, con lo stesso spazio fra loro.</summary>
+    private static Grid Equal(double gap, params Control[] controls)
+    {
+        var grid = new Grid();
+        for (int i = 0; i < controls.Length; i++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
+            controls[i].Margin = new Thickness(i == 0 ? 0 : gap / 2, 0, i == controls.Length - 1 ? 0 : gap / 2, 0);
+            controls[i].HorizontalAlignment = HorizontalAlignment.Stretch;
+            Grid.SetColumn(controls[i], i);
+            grid.Children.Add(controls[i]);
+        }
+        return grid;
+    }
+
+    private static Button Toggle(string label, Action click)
+    {
+        var b = PhotoUi.TextButton(label, click);
+        b.Classes.Add("secondary");
+        b.Foreground = PhotoUi.Muted;
+        b.Height = 34; b.Padding = new Thickness(6, 0); b.CornerRadius = new CornerRadius(10);
+        b.HorizontalContentAlignment = HorizontalAlignment.Center; b.VerticalContentAlignment = VerticalAlignment.Center;
+        return b;
+    }
+
     private Control BuildDrawPage()
     {
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        foreach (var t in new[] { Tool.Pen, Tool.Marker, Tool.Line, Tool.Arrow, Tool.Box, Tool.Ellipse, Tool.Text, Tool.Pixelate, Tool.Eraser })
+        var body = Section();
+        body.Spacing = 12;
+        for (int row = 0; row < DrawTools.Length / 4; row++)
         {
-            var tool = t;
-            var b = BarIcon(Icon(tool), PhotoEditCanvas.ToolName(tool), () => { _lastDrawTool = tool; _canvas.Choose(tool); });
-            bar.Children.Add(b);
-            _toolButtons[tool] = b;
+            var line = new List<Control>();
+            foreach (var t in DrawTools.Skip(row * 4).Take(4))
+            {
+                var tool = t;
+                var b = ToolButton(Icon(tool), PhotoEditCanvas.ToolName(tool), () => { _lastDrawTool = tool; _canvas.Choose(tool); });
+                b.Height = 60; b.Margin = default;
+                _toolButtons[tool] = b;
+                line.Add(b);
+            }
+            body.Children.Add(Equal(6, line.ToArray()));
         }
-        bar.Children.Add(Divider());
+        body.Children.Add(Rule());
+
+        // Com'e' il tratto, prima di disegnarlo.
+        body.Children.Add(_sample);
+        foreach (var (slider, name) in new[] { (_amount, "Spessore"), (_opacity, "Opacità") })
+        {
+            slider.BeginEdit += _canvas.BeginAdjustment;
+            slider.EndEdit += _canvas.EndAdjustment;
+            Avalonia.Automation.AutomationProperties.SetName(slider, L10n.T(name));
+        }
+        _amount.ValueChanged += _canvas.SetAmount;
+        _opacity.ValueChanged += _canvas.SetOpacity;
+        body.Children.Add(_amountRow = SliderRow(_amountName, _amount, _amountValue));
+        body.Children.Add(_opacityRow = SliderRow(PhotoUi.Label("Opacità", 13, FontWeight.Medium, PhotoUi.Ink), _opacity, _opacityValue));
+        _filled = Toggle("Pieno", () => _canvas.SetFilled(!_canvas.Filled));
+        _dashed = Toggle("Tratteggio", () => _canvas.SetDashed(!_canvas.Dashed));
+        body.Children.Add(Equal(8, _filled, _dashed));
+        body.Children.Add(Rule());
+
+        // Colori: due righe da sette, l'ultima casella di ognuna e' "altro" e contagocce.
+        var inks = new List<Control>();
         foreach (var ink in PhotoEditCanvas.Inks)
         {
-            var ring = new Ellipse { Width = 28, Height = 28, Stroke = Brushes.White, StrokeThickness = 1.5, IsVisible = false };
-            var dot = new Ellipse { Width = 20, Height = 20, Fill = new SolidColorBrush(ink), Stroke = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)), StrokeThickness = 1 };
-            var b = new Button { Content = new Grid { Children = { ring, dot } } };
-            b.Classes.Add("ph"); b.Width = 32; b.Height = 38;
             var chosen = ink;
-            b.Click += (_, _) => _canvas.SetColor(chosen);
-            bar.Children.Add(b);
+            var (b, ring, _) = Swatch(new SolidColorBrush(ink), () => _canvas.SetColor(chosen));
+            inks.Add(b);
             _swatches.Add((ink, b, ring));
         }
-        _customRing = new Ellipse { Width = 28, Height = 28, Stroke = Brushes.White, StrokeThickness = 1.5, IsVisible = false };
-        _customFill = new Ellipse
+        _rainbow = new LinearGradientBrush
         {
-            Width = 20, Height = 20,
-            Fill = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
-                GradientStops = { new(Color.FromRgb(255, 80, 80), 0), new(Color.FromRgb(255, 210, 60), .25), new(Color.FromRgb(70, 200, 120), .5), new(Color.FromRgb(70, 140, 255), .75), new(Color.FromRgb(190, 90, 230), 1) },
-            },
+            StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative),
+            GradientStops = { new(Color.FromRgb(255, 80, 80), 0), new(Color.FromRgb(255, 210, 60), .25), new(Color.FromRgb(70, 200, 120), .5), new(Color.FromRgb(70, 140, 255), .75), new(Color.FromRgb(190, 90, 230), 1) },
         };
-        var custom = new Button { Content = new Grid { Children = { _customRing, _customFill } } };
-        custom.Classes.Add("ph"); custom.Width = 32; custom.Height = 38;
+        (var custom, _customRing, _customFill) = Swatch(_rainbow, () => MacColorPanel.Show(_canvas.CurrentColor, "Colore", c => _canvas.SetColor(c)));
         ToolTip.SetTip(custom, L10n.T("Altri colori…"));
-        custom.Click += (_, _) => MacColorPanel.Show(_canvas.CurrentColor, "Colore", c => _canvas.SetColor(c));
-        bar.Children.Add(custom);
-        _picker = BarIcon("pipette", PhotoEditCanvas.ToolName(Tool.Picker), () => _canvas.Choose(Tool.Picker), 18);
-        bar.Children.Add(_picker);
-        bar.Children.Add(Divider());
-        for (int i = 0; i < 3; i++)
-        {
-            double d = new[] { 5.0, 9.0, 14.0 }[i];
-            var dot = new Ellipse { Width = d, Height = d, Fill = PhotoUi.Soft };
-            var b = new Button { Content = dot };
-            b.Classes.Add("ph"); b.Width = 32; b.Height = 38;
-            ToolTip.SetTip(b, L10n.T(new[] { "Sottile", "Medio", "Spesso" }[i]));
-            int size = i;
-            b.Click += (_, _) => _canvas.SetSize(size);
-            b.PointerEntered += (_, _) => { dot.Fill = PhotoUi.AccentBrush; _chrome.Dirty(_barHost); };
-            b.PointerExited += (_, _) => Refresh();
-            bar.Children.Add(b);
-            _sizes.Add((b, dot));
-        }
-        return bar;
+        var picker = PhotoUi.IconButton("pipette", PhotoEditCanvas.ToolName(Tool.Picker), () => _canvas.Choose(Tool.Picker), 18);
+        picker.Width = double.NaN; picker.Height = 36;
+        _toolButtons[Tool.Picker] = picker;
+        inks.Insert(6, custom); inks.Add(picker);
+        body.Children.Add(_inkRows = new StackPanel { Spacing = 4, Children = { Equal(0, inks.Take(7).ToArray()), Equal(0, inks.Skip(7).ToArray()) } });
+        body.Children.Add(Rule());
+
+        _duplicate = ToolButton("copy", "Duplica", _canvas.DuplicateSelected);
+        _raise = ToolButton("bring-front", "Davanti", _canvas.RaiseSelected);
+        _remove = ToolButton("trash-2", "Elimina", _canvas.DeleteSelected);
+        _clear = ToolButton("x", "Togli tutti", _canvas.ClearMarks);
+        foreach (var b in new[] { _duplicate, _raise, _remove, _clear }) b.Height = 60;
+        body.Children.Add(Equal(6, _duplicate, _raise, _remove, _clear));
+        _drawHint.TextWrapping = TextWrapping.Wrap; _drawHint.TextTrimming = TextTrimming.None; _drawHint.MinHeight = 32;
+        body.Children.Add(_drawHint);
+        return Scroll(body);
+    }
+
+    private static (Button Button, Ellipse Ring, Ellipse Fill) Swatch(IBrush fill, Action click)
+    {
+        var ring = new Ellipse { Width = 30, Height = 30, Stroke = PhotoUi.Ink, StrokeThickness = 1.6, IsVisible = false };
+        var dot = new Ellipse { Width = 22, Height = 22, Fill = fill, Stroke = PhotoUi.Line, StrokeThickness = 1 };
+        var b = new Button { Content = new Grid { Children = { ring, dot } }, Cursor = new Cursor(StandardCursorType.Hand) };
+        b.Classes.Add("ph"); b.Width = double.NaN; b.Height = 36;
+        b.Click += (_, _) => click();
+        return (b, ring, dot);
     }
 
     private static string Icon(Tool tool) => tool switch
     {
-        Tool.Pen => "pen-tool", Tool.Marker => "highlighter", Tool.Line => "slash", Tool.Arrow => "move-up-right", Tool.Box => "square",
-        Tool.Ellipse => "circle", Tool.Pixelate => "grid-3x3", Tool.Eraser => "eraser", _ => "type",
+        Tool.Select => "pointer", Tool.Pen => "pen-tool", Tool.Marker => "highlighter", Tool.Line => "slash", Tool.Arrow => "move-up-right", Tool.Box => "square",
+        Tool.Ellipse => "circle", Tool.Number => "number-one", Tool.Blur => "droplet", Tool.Pixelate => "grid-3x3", Tool.Eraser => "eraser", _ => "type",
     };
 
-    // ------------------------------------------------------------------ schede e stato
-    private void ShowTab(Tab tab)
+    private void RefreshDraw()
     {
-        _canvas.Choose(tab switch { Tab.Adjust => Tool.Adjust, Tab.Filters => Tool.Filter, Tab.Crop => Tool.Crop, _ => _lastDrawTool });
+        var tool = _canvas.CurrentTool; var kind = _canvas.StyleKind;
+        bool styled = kind is not (Tool.Select or Tool.Eraser or Tool.Picker), zone = PhotoEditCanvas.IsZone(kind), inked = styled && !zone;
+        _amountName.Text = L10n.T(zone ? "Intensità" : kind is Tool.Text or Tool.Number ? "Grandezza" : "Spessore");
+        _amountRow.IsEnabled = styled; _amountRow.Opacity = styled ? 1 : .35;
+        _opacityRow.IsEnabled = inked; _opacityRow.Opacity = inked ? 1 : .35;
+        _inkRows.IsEnabled = inked || tool is Tool.Select or Tool.Picker; _inkRows.Opacity = _inkRows.IsEnabled ? 1 : .35;
+        _amount.Value = _canvas.Amount; _opacity.Value = _canvas.InkOpacity;
+        _amountValue.Text = styled ? $"{_amount.Value:0}" : "—"; _opacityValue.Text = inked ? $"{_opacity.Value:0}%" : "—";
+        _filled.IsEnabled = PhotoEditCanvas.IsShape(kind) || kind is Tool.Text or Tool.Number;
+        _filled.Content = L10n.T(kind == Tool.Text ? "Sfondo" : "Pieno");
+        _dashed.IsEnabled = kind is Tool.Pen or Tool.Marker or Tool.Line or Tool.Arrow or Tool.Box or Tool.Ellipse;
+        foreach (var b in new[] { _filled, _dashed }) b.Opacity = b.IsEnabled ? 1 : .35;
+        _filled.Classes.Set("on", _filled.IsEnabled && _canvas.Filled); _dashed.Classes.Set("on", _dashed.IsEnabled && _canvas.Dashed);
+        _duplicate.IsEnabled = _raise.IsEnabled = _remove.IsEnabled = _canvas.HasSelection;
+        _clear.IsEnabled = _canvas.HasMarks;
+        _sample.Show(kind, _canvas.CurrentColor, _canvas.ShownAmount, _canvas.InkOpacity / 100, _canvas.Filled && _filled.IsEnabled, _canvas.Dashed && _dashed.IsEnabled);
+        _drawHint.Text = L10n.T(tool switch
+        {
+            Tool.Select => _canvas.HasSelection ? "Trascina per spostare, usa le maniglie per ridimensionare. Canc elimina." : "Clicca un segno per spostarlo o cambiarlo. Doppio clic su un testo per riscriverlo.",
+            Tool.Pen or Tool.Marker or Tool.Line or Tool.Arrow => "Tieni premuto Maiusc per una linea dritta.",
+            Tool.Box => "Tieni premuto Maiusc per un quadrato.", Tool.Ellipse => "Tieni premuto Maiusc per un cerchio.",
+            Tool.Text => "Clicca sulla foto e scrivi. Invio conferma.", Tool.Number => "Ogni clic mette il numero successivo.",
+            Tool.Blur or Tool.Pixelate => "Trascina sulla zona da coprire.", Tool.Eraser => "Clicca o trascina sui segni da togliere.",
+            _ => "Clicca sulla foto per prendere il colore.",
+        });
     }
 
-    private void RefreshTabs()
+    private void ShowTab(Tab tab)
     {
-        var current = CurrentTab;
-        foreach (var (t, hit) in _tabs)
-        {
-            var text = (TextBlock)((StackPanel)hit.Child!).Children[0];
-            bool on = t == current;
-            text.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
-            text.Foreground = hit.IsPointerOver && !on ? PhotoUi.AccentBrush : on ? PhotoUi.Ink : PhotoUi.Soft;
-        }
+        if (_canvas.Comparing) Compare(false);
+        _canvas.Choose(tab switch { Tab.Adjust => Tool.Adjust, Tab.Filters => Tool.Filter, Tab.Crop => Tool.Crop, _ => _lastDrawTool });
     }
 
     private Tab CurrentTab => _canvas.CurrentTool switch { Tool.Adjust => Tab.Adjust, Tool.Filter => Tab.Filters, Tool.Crop => Tab.Crop, _ => Tab.Draw };
 
     private void Refresh()
     {
+        PlaceInspector();
         var tool = _canvas.CurrentTool;
         var tab = CurrentTab;
-        RefreshTabs();
-        _adjustPage.IsVisible = tab == Tab.Adjust; _filterPage.IsVisible = tab == Tab.Filters; _cropPage.IsVisible = tab == Tab.Crop; _drawPage.IsVisible = tab == Tab.Draw;
+        foreach (var (key, b) in _tabs)
+        {
+            b.Foreground = key == tab ? PhotoUi.Ink : PhotoUi.Muted;
+            b.FontWeight = key == tab ? FontWeight.Bold : FontWeight.Medium;
+        }
+        _adjustPage.IsVisible = tab == Tab.Adjust;
+        _filterPage.IsVisible = tab == Tab.Filters;
+        _cropPage.IsVisible = tab == Tab.Crop;
+        _drawPage.IsVisible = tab == Tab.Draw;
+        _inspector.IsEnabled = !_canvas.Comparing && !_canvas.IsLoading;
+        _undo.IsEnabled = !_canvas.Comparing && _canvas.CanUndo;
+        _redo.IsEnabled = !_canvas.Comparing && _canvas.CanRedo;
+        _compare.IsEnabled = _canvas.HasChanges;
+        _save.IsEnabled = _canvas.HasChanges && !_canvas.Comparing;
+        _dimensions.Text = _canvas.Dimensions;
+        _error.Text = _canvas.Note;
+        if (tab == Tab.Adjust)
+        {
+            for (int i = 0; i < _sliders.Count; i++)
+            {
+                var (slider, text) = _sliders[i];
+                slider.Value = _canvas.GetAdjust(i) * 100;
+                text.Text = slider.Value == 0 ? "0" : slider.Value.ToString("+0;-0;0");
+                text.Foreground = slider.Value == 0 ? PhotoUi.Muted : PhotoUi.Ink;
+            }
+        }
+        if (tab == Tab.Filters)
+        {
+            LoadFilterPreviews();
+            _strength.IsEnabled = _canvas.CurrentFilter > 0;
+            _strength.Value = _canvas.Intensity * 100;
+            _strengthValue.Text = _strength.IsEnabled ? $"{_strength.Value:0}%" : "—";
+            for (int i = 0; i < _filterFrames.Count; i++)
+            {
+                bool on = i == _canvas.CurrentFilter;
+                _filterFrames[i].BorderBrush = on ? PhotoUi.Ink : Brushes.Transparent;
+                _filterNames[i].Foreground = on ? PhotoUi.Ink : PhotoUi.Soft;
+            }
+        }
         foreach (var (t, b) in _toolButtons) b.Classes.Set("on", t == tool);
-        if (_picker != null) _picker.Classes.Set("on", tool == Tool.Picker);
-        _undo.IsVisible = _canvas.CanUndo || _canvas.CanRedo; _undo.IsEnabled = _canvas.CanUndo;
-        _redo.IsVisible = _canvas.CanRedo;
         bool preset = false;
         foreach (var (ink, _, ring) in _swatches) { ring.IsVisible = ink == _canvas.CurrentColor; preset |= ring.IsVisible; }
         if (_customRing != null && _customFill != null)
         {
             _customRing.IsVisible = !preset;
-            _rainbow ??= _customFill.Fill;
             _customFill.Fill = preset ? _rainbow : new SolidColorBrush(_canvas.CurrentColor);
         }
-        for (int i = 0; i < _sizes.Count; i++) _sizes[i].Dot.Fill = i == _canvas.CurrentSize ? PhotoUi.Ink : new SolidColorBrush(Color.FromArgb(110, 255, 255, 255));
-        RefreshFilters();
-        _chrome.DirtyAll();
+        if (tab == Tab.Draw) RefreshDraw();
     }
 
-    // La striscia dei filtri occupa al massimo la larghezza della finestra, le altre capsule solo il necessario.
-    protected override void OnSizeChanged(SizeChangedEventArgs e) { base.OnSizeChanged(e); _filterScroll.MaxWidth = Math.Max(300, e.NewSize.Width - 100); }
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        double width = Math.Clamp(e.NewSize.Width * .27, 344, 420);
+        _inspector.Width = width;
+        _canvas.Margin = new Thickness(12, 57, width + 30, 62);
+        _history.Margin = new Thickness(0, 0, 0, 14);
+        PlaceInspector();
+    }
 
-    // ------------------------------------------------------------------ apertura e tasti
+    /// <summary>I comandi al centro esatto dello spazio fra il bordo destro della foto e quello della finestra.</summary>
+    private void PlaceInspector()
+    {
+        if (Bounds.Width < 10 || !double.IsFinite(_inspector.Width)) return; // non ancora disposta
+        double right = _canvas.Margin.Left + _canvas.FittedRight(Math.Max(1, Bounds.Width - _canvas.Margin.Left - _canvas.Margin.Right), Math.Max(1, Bounds.Height - _canvas.Margin.Top - _canvas.Margin.Bottom));
+        double gap = Bounds.Width - right;
+        _inspector.Margin = new Thickness(0, 66, Math.Max(18, (gap - _inspector.Width) / 2), 66);
+    }
+
     public bool Open(string path)
     {
         if (!_canvas.Open(path)) return false;
+        ReleasePreviews();
         IsVisible = true;
+        ToolTip.SetTip(_dimensions,_canvas.FileName);
         _lastDrawTool = Tool.Pen;
-        foreach (var p in _filterPreviews) p.Source = null;
-        _backdrop.Source = null;
-        _adjustIndex = 0;
-        SyncSliders();
-        // Come Foto: si parte da Regola.
-        _canvas.Choose(Tool.Adjust);
-        Refresh();
+        _filterScroll.Offset = default;
+        Compare(false);
+        ShowTab(Tab.Adjust);
         _canvas.Focus();
-        _chrome.Start();
         return true;
     }
 
@@ -421,6 +619,11 @@ internal sealed class PhotoEditView : Grid
             e.Handled = true;
             return;
         }
+        if (_canvas.Comparing)
+        {
+            if (e.Key == Key.Escape) { Compare(false); e.Handled = true; }
+            return;
+        }
         _canvas.HandleKey(e);
     }
 
@@ -429,11 +632,10 @@ internal sealed class PhotoEditView : Grid
     {
         if (!_canvas.HasChanges) { _canvas.Cancel(); return; }
         _prompt.IsVisible = true;
-        // Il vetro sta in una finestra sopra l'app: coprirebbe la domanda. Torna capsula scura sotto la vignettatura.
-        _chrome.MenuOpen = true;
+        _prompt.Focus();
     }
 
-    private void HidePrompt() { _prompt.IsVisible = false; _chrome.MenuOpen = false; _chrome.DirtyAll(); _canvas.Focus(); }
+    private void HidePrompt() { _prompt.IsVisible = false; _canvas.Focus(); }
 
     private Grid BuildPrompt()
     {
@@ -450,36 +652,119 @@ internal sealed class PhotoEditView : Grid
         var column = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children = { title, detail, buttons, keep } };
         var grid = new Grid
         {
-            IsVisible = false,
-            Background = new RadialGradientBrush
-            {
-                Center = new RelativePoint(0.5, 0.5, RelativeUnit.Relative), GradientOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
-                RadiusX = new RelativeScalar(0.75, RelativeUnit.Relative), RadiusY = new RelativeScalar(0.75, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(Color.FromArgb(205, 0, 0, 0), 0), new GradientStop(Color.FromArgb(150, 0, 0, 0), 1) },
-            },
-            Children = { column },
+            IsVisible = false, Focusable = true,
+            Background = Brushes.Transparent,
         };
+        var card = new Border
+            {
+                Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                CornerRadius = new CornerRadius(18), Padding = new Thickness(34, 30, 34, 22), Child = column
+            };
+        grid.Children.Add(new MenuShadeBack()); grid.Children.Add(card);
         grid.PointerPressed += (_, e) => { if (ReferenceEquals(e.Source, grid)) { e.Handled = true; RefuseClose(); } };
         return grid;
     }
 
     internal void QaTool(string tool)
     {
-        if (tool == "auto") { _canvas.AutoEnhance(); SyncSliders(); return; }
+        if (tool == "flip") { _canvas.Flip(); return; }
+        if (tool == "auto") { _canvas.AutoEnhance(); return; }
+        if (tool == "compare") { Compare(!_canvas.Comparing); return; }
+        if (tool == "save") { _canvas.Save(); return; }
+        if (tool.StartsWith("look:")) { _canvas.SetFilter(int.Parse(tool[5..])); return; }
+        if (tool.StartsWith("intensity:")) { _canvas.SetIntensity(int.Parse(tool[10..]) / 100d); return; }
+        if (tool == "square") { _canvas.SetCropRatio(1); return; }
         if (tool == "close") { RequestClose(); return; }
         if (tool.StartsWith("crop:")) { var v = tool[5..].Split(',').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray(); _canvas.QaCrop(v[0], v[1], v[2], v[3]); return; }
-        if (tool.StartsWith("adj:")) { SelectAdjust(int.Parse(tool[4..])); return; }
+        if (tool.StartsWith("mark:")) { _canvas.QaMark(tool[5..]); return; }
+        if (tool.StartsWith("amount:")) { _canvas.SetAmount(int.Parse(tool[7..])); return; }
+        if (tool == "fill") { _canvas.SetFilled(!_canvas.Filled); return; }
+        if (tool == "dash") { _canvas.SetDashed(!_canvas.Dashed); return; }
+        if (tool.StartsWith("adj:")) { _sliders[int.Parse(tool[4..])].Slider.Focus(); return; }
         if (tool == "scroll")
         {
             int n = 0;
             var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Input, (s, _) =>
             {
-                _filterScroll.Offset = new Vector(_filterScroll.Offset.X + 12, 0);
+                _filterScroll.Offset = new Vector(0, _filterScroll.Offset.Y + 12);
                 if (++n >= 120) ((DispatcherTimer)s!).Stop();
             });
             timer.Start();
             return;
         }
         if (Enum.TryParse<Tool>(tool, true, out var t)) _canvas.Choose(t);
+    }
+}
+
+/// <summary>Esempio del tratto con colore, spessore vero a schermo, opacita' e tratteggio scelti.</summary>
+internal sealed class InkSample : Control
+{
+    private PhotoEditCanvas.Tool _kind; private Color _color; private double _size, _opacity = 1; private bool _filled, _dashed;
+    public InkSample() { Height = 56; IsHitTestVisible = false; ClipToBounds = true; }
+
+    public void Show(PhotoEditCanvas.Tool kind, Color color, double size, double opacity, bool filled, bool dashed)
+    {
+        (_kind, _color, _size, _opacity, _filled, _dashed) = (kind, color, size, opacity, filled, dashed);
+        InvalidateVisual();
+    }
+
+    public override void Render(DrawingContext ctx)
+    {
+        var box = new Rect(Bounds.Size);
+        if (_kind is PhotoEditCanvas.Tool.Select or PhotoEditCanvas.Tool.Eraser or PhotoEditCanvas.Tool.Picker) return;
+        using var clip = ctx.PushClip(new RoundedRect(box, 10));
+        double cy = box.Height / 2, w = box.Width;
+        if (PhotoEditCanvas.IsZone(_kind))
+        {
+            // Quadretti della grandezza scelta; per la sfocatura una sfumatura piu' o meno larga.
+            double s = Math.Clamp(_size, 3, 40);
+            if (_kind == PhotoEditCanvas.Tool.Pixelate)
+                for (int i = 0; i * s < w - 48; i++)
+                    for (int k = 0; k * s < 32; k++)
+                        ctx.FillRectangle(new SolidColorBrush(UiTheme.WithAlpha(UiTheme.Text, 30 + (i * 37 + k * 61) % 110)), new Rect(24 + i * s, 12 + k * s, Math.Min(s, w - 48 - i * s), Math.Min(s, 32 - k * s)));
+            else
+            {
+                double soft = Math.Clamp(s / 40, .04, .48);
+                ctx.FillRectangle(new LinearGradientBrush
+                {
+                    StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
+                    GradientStops = { new(UiTheme.WithAlpha(UiTheme.Text, 20), .5 - soft), new(UiTheme.WithAlpha(UiTheme.Text, 170), .5 + soft) },
+                }, new Rect(24, 12, w - 48, 32));
+            }
+            return;
+        }
+        var ink = new SolidColorBrush(_color);
+        using var fade = ctx.PushOpacity(_opacity);
+        if (_kind is PhotoEditCanvas.Tool.Text or PhotoEditCanvas.Tool.Number)
+        {
+            bool number = _kind == PhotoEditCanvas.Tool.Number;
+            var on = new SolidColorBrush(_color.R * .299 + _color.G * .587 + _color.B * .114 > 140 ? Color.FromRgb(18, 20, 24) : Colors.White);
+            double size = Math.Clamp(number ? _size * 1.2 : _size, 8, 40);
+            var text = new FormattedText(number ? "1" : "Aa", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(PhotoUi.Font, FontStyle.Normal, FontWeight.SemiBold), size, _filled ? on : ink);
+            if (number && _filled) ctx.DrawEllipse(ink, null, new Point(w / 2, cy), size * .8, size * .8);
+            else if (number) ctx.DrawEllipse(null, new Pen(ink, size * .13), new Point(w / 2, cy), size * .76, size * .76);
+            else if (_filled) ctx.DrawRectangle(ink, null, new Rect(w / 2 - text.Width / 2 - size * .35, cy - size * .7, text.Width + size * .7, size * 1.4), size * .28, size * .28);
+            ctx.DrawText(text, new Point((w - text.Width) / 2, cy - text.Height / 2));
+            return;
+        }
+        double t = Math.Max(1, _size);
+        bool marker = _kind == PhotoEditCanvas.Tool.Marker;
+        var pen = new Pen(ink, t, _dashed ? new DashStyle(marker ? new[] { 1.6, .9 } : new[] { 2.2, 2.6 }, 0) : null, marker ? PenLineCap.Flat : PenLineCap.Round, PenLineJoin.Round);
+        if (_filled && PhotoEditCanvas.IsShape(_kind))
+        {
+            var r = new Rect(w / 2 - 40, cy - 16, 80, 32);
+            if (_kind == PhotoEditCanvas.Tool.Box) ctx.FillRectangle(ink, r); else ctx.DrawEllipse(ink, null, r.Center, 40, 16);
+            return;
+        }
+        var wave = new StreamGeometry();
+        using (var c = wave.Open())
+        {
+            c.BeginFigure(new Point(28, cy + (marker ? 0 : 6)), false);
+            if (_kind is PhotoEditCanvas.Tool.Pen) c.CubicBezierTo(new Point(w * .36, cy - 26), new Point(w * .62, cy + 28), new Point(w - 28, cy - 6));
+            else { c.EndFigure(false); c.BeginFigure(new Point(28, cy), false); c.LineTo(new Point(w - 28, cy)); }
+            c.EndFigure(false);
+        }
+        ctx.DrawGeometry(null, pen, wave);
     }
 }

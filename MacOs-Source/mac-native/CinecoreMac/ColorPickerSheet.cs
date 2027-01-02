@@ -89,14 +89,7 @@ internal sealed class ColorPickerSheet
     {
         Layout(page);
         // Vignettatura come l'abbinamento del telecomando: velo, poi quasi nero dietro i comandi e piu' leggero ai bordi.
-        ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(150, 0, 0, 0)), page);
-        double reach = Math.Max(_sheet.Width, _sheet.Height) * .95;
-        ctx.FillRectangle(new RadialGradientBrush
-        {
-            Center = new RelativePoint(_sheet.Center, RelativeUnit.Absolute), GradientOrigin = new RelativePoint(_sheet.Center, RelativeUnit.Absolute),
-            RadiusX = new RelativeScalar(reach, RelativeUnit.Absolute), RadiusY = new RelativeScalar(reach, RelativeUnit.Absolute),
-            GradientStops = { new GradientStop(Color.FromArgb(240, 0, 0, 0), .5), new GradientStop(Color.FromArgb(0, 0, 0, 0), 1) },
-        }, page);
+        MenuShade.Draw(ctx, page);
         Color muted = InkMuted;
         Label(ctx, _title, new Rect(_sheet.X + 32, _sheet.Y + 22, _sheet.Width - 64, 30), Ink, 14, true);
         Label(ctx, "Trascina sulla ruota per tinta e saturazione.", new Rect(_sheet.X + 32, _sheet.Y + 52, _sheet.Width - 64, 20), muted);

@@ -30,7 +30,7 @@ internal sealed partial class LibraryView
     private const int BarRevealMs = 360, BarHideMs = 320, BarSeekRevealMs = 300;
     private long _barRevealStart = -1, _barHideStart = -1, _barSeekRevealStart = -1;
     private Action? _barHidden;
-    private DispatcherTimer? _barAnimTimer;
+    private FrameTimer? _barAnimTimer;
     private LibraryItem? _barLastTrack;
     private double _barLastDuration;
 
@@ -80,7 +80,7 @@ internal sealed partial class LibraryView
 
     private void StartBarAnimation()
     {
-        _barAnimTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => BarAnimationTick());
+        _barAnimTimer ??= new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => BarAnimationTick());
         if (!_barAnimTimer.IsEnabled) _barAnimTimer.Start();
     }
 
@@ -179,49 +179,14 @@ internal sealed partial class LibraryView
         _barEnd = new Rect(seek.Right + timeGap, center - timeH / 2, timeW, timeH);
     }
 
-    private Rect _miniRowBox;
 
     /// <summary>C'e' un brano nella barra della musica (se no il mini player non ha niente da mostrare).</summary>
-    public bool HasMusicBar => MusicBarVisible;
 
-    /// <summary>
-    /// Mini player compatto: copertina grande in alto, sotto titolo e artista (stella e "..." a destra), timeline con i
-    /// tempi sotto, i cinque comandi e la fila di icone. Niente fasce vuote, niente titolo ripetuto.
-    /// </summary>
+    /// <summary>Mini player: disposizione orizzontale della Beta 4.3 (LibraryView.MiniChrome), sul vetro di macOS.</summary>
     private void LayoutMiniPlayer(Rect page)
     {
         _barCard = page;
-#if CINECORE_WINDOWS
-        if (MiniChromeless) { LayoutMiniOnArt(page); return; }
-#endif
-        double pad = 16, w = page.Width, h = page.Height;
-        // Copertina centrata, non a tutta larghezza (scelta dell'utente: "e' piu' figa"), con aria sopra e ai lati.
-        double top = 30, below = 18 + 46 + 10 + 20 + 18 + 44 + 8 + 30 + pad;
-        double side = Math.Max(80, Math.Min(Math.Round(w * .64), h - top - below));
-        _barArt = new Rect(Math.Round((w - side) / 2), top, side, side);
-        double y = _barArt.Bottom + 18;
-        _barTitle = new Rect(pad, y, w - pad * 2 - 72, 24);
-        _barArtist = new Rect(pad, y + 24, w - pad * 2 - 72, 20);
-        _barTargets["favorite"] = new Rect(w - pad - 64, y + 7, 30, 30);
-        _barTargets["more"] = new Rect(w - pad - 30, y + 7, 30, 30);
-        y += 46 + 10;
-        _barTargets["seek"] = new Rect(pad, y, w - pad * 2, 20);
-        _barElapsed = new Rect(pad, y + 18, 70, 16);
-        _barEnd = new Rect(w - pad - 70, y + 18, 70, 16);
-        y += 20 + 18;
-        double step = Math.Min(54, (w - pad * 2) / 5);
-        int i = 0;
-        foreach (string key in new[] { "shuffle", "previous", "play", "next", "repeat" })
-            _barTargets[key] = new Rect(w / 2 + (i++ - 2) * step - 20, y, 40, 40);
-        y += 44 + 8;
-        var keys = MusicActionKeys.Where(k => k != "nowplaying").ToArray();
-        double gap = (w - pad * 2) / keys.Length;
-        i = 0;
-        foreach (string key in keys) _barTargets[key] = new Rect(pad + i++ * gap + (gap - 26) / 2, y, 26, 28);
-        _miniRowBox = new Rect(pad - 6, y - 6, w - pad * 2 + 12, 40);
-        _volumeCollapsed = true;
-        var mute = _barTargets["mute"];
-        _barTargets["volume"] = new Rect(Math.Max(pad, mute.X - 12 - 130), y + 2, 130, 24);
+        LayoutMiniOnArt(page);
     }
 
     /// <summary>Prove: porta il puntatore su un comando della barra (es. "mute" apre il volume) e descrive le zone.</summary>
@@ -323,7 +288,11 @@ internal sealed partial class LibraryView
             }
         }
         if (reveal <= 0 || !paint) return;
-        if (_overlayAboveBar) ctx.FillRectangle(B(Back), bar);
+        if (_overlayAboveBar)
+        {
+            ctx.FillRectangle(B(Back), bar);
+            if (BehindBar != null) using (ctx.PushClip(bar)) BehindBar(ctx, new Rect(page.Size));
+        }
         bool native = SyncNativeGlass(track, reveal, page);
         // Dissolvenza quasi sul posto (come le schede): solo un accenno di movimento.
         using var opacity = ctx.PushOpacity(reveal);
@@ -744,6 +713,8 @@ internal sealed partial class LibraryView
     /// <summary>Un livello a pagina intera e' aperto sopra la libreria: la striscia della barra prende il fondo.</summary>
     public bool OverlayAboveBar { get => _overlayAboveBar; set { if (_overlayAboveBar == value) return; _overlayAboveBar = value; InvalidateVisual(); } }
     private bool _overlayAboveBar;
+    /// <summary>Sfondo del livello aperto sopra la barra (editor del passaggio), che continua dietro di essa.</summary>
+    public Action<DrawingContext, Rect>? BehindBar;
 
     /// <summary>Lo imposta la finestra: serve per il testo della voce "schermo intero".</summary>
     public bool IsWindowFullscreen { get; set; }

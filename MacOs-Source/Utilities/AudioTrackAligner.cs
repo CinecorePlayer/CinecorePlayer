@@ -57,16 +57,65 @@ internal static class AudioTrackAligner
     {
         double window = windowSeconds > 0 ? Math.Min(windowSeconds, Math.Max(12, duration / 3)) : WindowSeconds(duration);
         double[] starts = SceneStarts(duration, window, sceneCount);
-        var scenes = new List<Scene>();
-        for (int i = 0; i < starts.Length; i++)
+        int done = 0;
+        var scenes = await InParallelAsync(starts, Lanes(referencePath, targetPath), async start =>
         {
-            ct.ThrowIfCancellationRequested();
-            progress(i, starts.Length, starts[i]);
-            scenes.Add(await MeasureOneAsync(ffmpeg, referencePath, referenceOrdinal, targetPath, targetOrdinal, starts[i], window, speed, centreDelay, maxOffsetSeconds, reference, ct).ConfigureAwait(false));
-        }
+            progress(Volatile.Read(ref done), starts.Length, start);
+            var scene = await MeasureOneAsync(ffmpeg, referencePath, referenceOrdinal, targetPath, targetOrdinal, start, window, speed, centreDelay, maxOffsetSeconds, reference, ct).ConfigureAwait(false);
+            Interlocked.Increment(ref done);
+            return scene;
+        }, ct).ConfigureAwait(false);
         progress(starts.Length, starts.Length, duration);
         return FitScenes(scenes, speed);
     }
+
+    /// <summary>The same work on every item, a few at a time; results in the order of the items.</summary>
+    private static async Task<List<TOut>> InParallelAsync<TIn, TOut>(IReadOnlyList<TIn> items, int lanes, Func<TIn, Task<TOut>> work, CancellationToken ct)
+    {
+        using var gate = new SemaphoreSlim(Math.Max(1, lanes));
+        var results = await Task.WhenAll(items.Select(async item =>
+        {
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try { ct.ThrowIfCancellationRequested(); return await work(item).ConfigureAwait(false); }
+            finally { gate.Release(); }
+        })).ConfigureAwait(false);
+        return results.ToList();
+    }
+
+    /// <summary>
+    /// Scenes measured together: three on solid-state drives, two over the network, one on a mechanical disk, where
+    /// reading two places at once makes the heads jump and takes longer than reading them in turn.
+    /// </summary>
+    internal static int Lanes(params string[] paths)
+    {
+        int cores = Math.Max(1, Environment.ProcessorCount / 4);
+        int lanes = 3;
+        foreach (string path in paths.Distinct())
+            lanes = Math.Min(lanes, path.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? 2 : path.StartsWith(@"\\", StringComparison.Ordinal) ? 1 : SolidState(path) ? 3 : 1);
+        return Math.Min(lanes, cores);
+    }
+
+    private static bool SolidState(string path)
+    {
+        // Mac: the internal drive is always solid state; what is mounted under /Volumes may not be.
+        if (!OperatingSystem.IsWindows()) return !path.StartsWith("/Volumes/", StringComparison.Ordinal);
+        try
+        {
+            string root = Path.GetPathRoot(Path.GetFullPath(path)) ?? "";
+            if (root.Length < 2 || root[1] != ':') return false;
+            using var drive = CreateFileW(@"\\.\" + root[..2], 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            if (drive.IsInvalid) return false;
+            int[] query = { 7 /* StorageDeviceSeekPenaltyProperty */, 0, 0 };
+            var answer = new byte[12];
+            return DeviceIoControl(drive, 0x2D1400, query, 12, answer, answer.Length, out int read, IntPtr.Zero) && read >= 9 && answer[8] == 0;
+        }
+        catch { return false; }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+    [System.Runtime.InteropServices.DllImport("kernel32", SetLastError = true)]
+    private static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle device, uint code, int[] input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
 
     /// <summary>One scene: where the target has the audio that the reference plays from <paramref name="start"/>.</summary>
     internal static async Task<Scene> MeasureOneAsync(string ffmpeg, string referencePath, int referenceOrdinal, string targetPath, int targetOrdinal,
@@ -74,7 +123,9 @@ internal static class AudioTrackAligner
     {
         try
         {
-            Task<Features?> referenceTask = reference != null && reference.TryGetValue(start, out object? cached)
+            object? cached = null;
+            if (reference != null) lock (reference) reference.TryGetValue(start, out cached);
+            Task<Features?> referenceTask = cached != null
                 ? Task.FromResult((Features?)cached)
                 : ExtractFeaturesAsync(ffmpeg, referencePath, referenceOrdinal, start, window, ct);
             // The same scene in the target, widened by the largest offset searched on both sides.
@@ -83,7 +134,7 @@ internal static class AudioTrackAligner
             Task<Features?> targetTask = ExtractFeaturesAsync(ffmpeg, targetPath, targetOrdinal, targetStart, targetLength, ct);
             await Task.WhenAll(referenceTask, targetTask).ConfigureAwait(false);
             Features? a = referenceTask.Result, b = targetTask.Result;
-            if (a != null && reference != null) reference[start] = a;
+            if (a != null && reference != null) lock (reference) reference[start] = a;
             if (a == null || b == null) return new Scene(start + window / 2, 0, 0, 0, false, false);
             return await Task.Run(() => MeasureScene(a, b, start, targetStart, window, speed, centreDelay, maxOffsetSeconds, ct), ct).ConfigureAwait(false);
         }
@@ -131,39 +182,138 @@ internal static class AudioTrackAligner
                 points.RemoveAt(i);
 
         const int budget = 72;
+        int lanes = Lanes(referencePath, targetPath);
         var unresolved = new HashSet<double>();
         int done = 0;
         while (done < budget)
         {
             ct.ThrowIfCancellationRequested();
-            int at = -1;
-            double widest = 0;
+            var gaps = new List<(Scene A, Scene B, double Gap)>();
             for (int i = 0; i + 1 < points.Count; i++)
             {
                 double gap = points[i + 1].Time - points[i].Time, step = Math.Abs(points[i + 1].Delay - points[i].Delay);
                 // A real change (the player treats more than 120 ms as one) is pinned down to 16 s between
                 // points, 8 s of error at most; a slow slide only needs a point every couple of minutes.
                 double wanted = step > 0.12 ? 16 : 120;
-                if (step > 0.1 && gap > wanted && gap > widest && !unresolved.Contains(points[i].Time)) { widest = gap; at = i; }
+                if (step > 0.1 && gap > wanted && !unresolved.Contains(points[i].Time)) gaps.Add((points[i], points[i + 1], gap));
             }
-            if (at < 0) break;
+            if (gaps.Count == 0) break;
             progress(done, budget);
-            Scene a = points[at], b = points[at + 1];
-            double middle = (a.Time + b.Time) / 2;
-            // Close to the change the window shrinks, or it would contain both delays at once.
-            double window = widest > 90 ? 30 : widest > 40 ? 20 : 12;
-            var scene = await MeasureOneAsync(ffmpeg, referencePath, referenceOrdinal, targetPath, targetOrdinal, middle - window / 2, window, 1,
-                (a.Delay + b.Delay) / 2, Math.Abs(a.Delay - b.Delay) / 2 + 1.5, null, ct).ConfigureAwait(false);
-            done++;
-            // The new scene must sit on one of the two sides: anything else is a false match.
-            if (scene.Valid && (Math.Abs(scene.Delay - a.Delay) <= 0.15 || Math.Abs(scene.Delay - b.Delay) <= 0.15)) points.Insert(at + 1, scene);
-            else unresolved.Add(a.Time);
+            // Every open gap is independent of the others: one round measures the middle of them all.
+            var round = gaps.OrderByDescending(gap => gap.Gap).Take(budget - done).ToList();
+            var found = await InParallelAsync(round, lanes, async gap =>
+            {
+                double middle = (gap.A.Time + gap.B.Time) / 2;
+                // Close to the change the window shrinks, or it would contain both delays at once.
+                double window = gap.Gap > 90 ? 30 : gap.Gap > 40 ? 20 : 12;
+                return await MeasureOneAsync(ffmpeg, referencePath, referenceOrdinal, targetPath, targetOrdinal, middle - window / 2, window, 1,
+                    (gap.A.Delay + gap.B.Delay) / 2, Math.Abs(gap.A.Delay - gap.B.Delay) / 2 + 1.5, null, ct).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
+            for (int i = 0; i < round.Count; i++)
+            {
+                done++;
+                var (a, b, _) = round[i];
+                var scene = found[i];
+                // The new scene must sit on one of the two sides: anything else is a false match.
+                if (scene.Valid && (Math.Abs(scene.Delay - a.Delay) <= 0.15 || Math.Abs(scene.Delay - b.Delay) <= 0.15)) points.Insert(points.IndexOf(a) + 1, scene);
+                else unresolved.Add(a.Time);
+            }
         }
         progress(budget, budget);
         // The two sets of scenes share their first and last position: one point per place.
         for (int i = points.Count - 1; i >= 1; i--)
             if (points[i].Time - points[i - 1].Time < 5) points.RemoveAt(points[i].Peak >= points[i - 1].Peak ? i - 1 : i);
+
+        // The instant of every change, frame by frame: two points a tenth of a second apart replace the 16 s gap.
+        var changes = Enumerable.Range(0, Math.Max(0, points.Count - 1)).Select(i => (A: points[i], B: points[i + 1]))
+            .Where(pair => Math.Abs(pair.A.Delay - pair.B.Delay) > 0.12 && pair.B.Time - pair.A.Time <= 130).ToList();
+        var cuts = await InParallelAsync(changes, lanes, pair => LocateChangeAsync(ffmpeg, referencePath, referenceOrdinal, targetPath, targetOrdinal, pair.A, pair.B, ct), ct).ConfigureAwait(false);
+        for (int i = 0; i < changes.Count; i++)
+            if (cuts[i] is { } cut)
+            {
+                int after = points.IndexOf(changes[i].A) + 1;
+                points.Insert(after, changes[i].B with { Time = cut + 0.05 });
+                points.Insert(after, changes[i].A with { Time = cut - 0.05 });
+            }
         return points;
+    }
+
+    /// <summary>
+    /// Between two points with different delays: each 10 ms frame of the reference is compared with the target under
+    /// both delays, and the change is the instant that gives the most similarity to the first delay before it and to the
+    /// second after it. Null when one delay explains the whole stretch and the instant cannot be told.
+    /// </summary>
+    private static async Task<double?> LocateChangeAsync(string ffmpeg, string referencePath, int referenceOrdinal, string targetPath, int targetOrdinal, Scene a, Scene b, CancellationToken ct)
+    {
+        const double Around = 8;
+        double start = Math.Max(0, a.Time - Around), length = b.Time + Around - start;
+        double low = Math.Min(a.Delay, b.Delay), high = Math.Max(a.Delay, b.Delay);
+        // Delays minutes apart would mean reading all that lies between: two separate stretches instead.
+        try
+        {
+            double startA = Math.Max(0, start + a.Delay - 1), startB = Math.Max(0, start + b.Delay - 1);
+            var referenceTask = ExtractFeaturesAsync(ffmpeg, referencePath, referenceOrdinal, start, length, ct);
+            bool together = high - low < 30;
+            double from = Math.Max(0, start + low - 1);
+            var first = ExtractFeaturesAsync(ffmpeg, targetPath, targetOrdinal, together ? from : startA, together ? length + high - low + 2 : length + 2, ct);
+            var second = together ? first : ExtractFeaturesAsync(ffmpeg, targetPath, targetOrdinal, startB, length + 2, ct);
+            await Task.WhenAll(referenceTask, first, second).ConfigureAwait(false);
+            if (referenceTask.Result is not { } reference || first.Result is not { } one || second.Result is not { } two) return null;
+            bool side = reference.Side != null && one.Side != null && two.Side != null;
+            int frames = reference.Frames;
+            float[] under1 = Likeness(reference, one, start + a.Delay - (together ? from : startA), side);
+            float[] under2 = Likeness(reference, two, start + b.Delay - (together ? from : startB), side);
+            int first0 = (int)Math.Round((a.Time - 3 - start) * FramesPerSecond), last0 = (int)Math.Round((b.Time + 3 - start) * FramesPerSecond);
+            double sum = 0, best = double.NegativeInfinity, total = 0;
+            int at = -1;
+            for (int i = 0; i < frames; i++)
+            {
+                if (i >= Math.Max(0, first0) && i <= last0 && sum > best) { best = sum; at = i; }
+                sum += under1[i] - under2[i];
+                total = sum;
+            }
+            // Both sides must really prefer their own delay.
+            if (at < 0 || best <= 0 || best - total <= 0) return null;
+            Dbg.Log(string.Create(CultureInfo.InvariantCulture, $"[AUDIOSYNC] change between {a.Time:0.0}s and {b.Time:0.0}s: {start + at / (double)FramesPerSecond:0.00}s (before {best:0.0}, after {best - total:0.0})"), Dbg.LogLevel.Info);
+            return start + at / (double)FramesPerSecond;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { Dbg.Warn($"[AUDIOSYNC] change near {a.Time:0}s: {ex.Message}"); return null; }
+    }
+
+    /// <summary>For every reference frame, how much the attacks of the two tracks coincide with the target shifted by <paramref name="shift"/> seconds.</summary>
+    private static float[] Likeness(Features reference, Features target, double shift, bool side)
+    {
+        var result = new float[reference.Frames];
+        int offset = (int)Math.Round(shift * FramesPerSecond);
+        void Add(float[][] x, float[][] y)
+        {
+            for (int band = 0; band < x.Length; band++)
+            {
+                float[] p = Scaled(x[band]), q = Scaled(y[band]);
+                for (int i = 0; i < p.Length && i < result.Length; i++)
+                {
+                    int j = i + offset;
+                    if (j < 0 || j >= q.Length) continue;
+                    result[i] += p[i] * q[j];
+                }
+            }
+        }
+        // Different voices in the two mixes only add noise: with a stereo pair the side signal is enough.
+        if (side) Add(reference.Side!, target.Side!);
+        else Add(reference.Mix, target.Mix);
+        return result;
+    }
+
+    private static float[] Scaled(float[] values)
+    {
+        float[] centred = Centered(values);
+        double power = 0;
+        foreach (float value in centred) power += value * value;
+        float scale = (float)(1 / Math.Sqrt(Math.Max(1e-12, power / Math.Max(1, centred.Length))));
+        // One very loud attack must not decide alone.
+        for (int i = 0; i < centred.Length; i++) centred[i] = Math.Clamp(centred[i] * scale, -3f, 3f);
+        return centred;
     }
 
     private static float[][] Retime(float[][] bands, double speed)
@@ -408,7 +558,7 @@ internal static class AudioTrackAligner
         Task<string> errors = process.StandardError.ReadToEndAsync(ct);
         await Task.WhenAll(copy, process.WaitForExitAsync(ct)).ConfigureAwait(false);
         string stderr = await errors.ConfigureAwait(false);
-        if (process.ExitCode != 0) throw new InvalidOperationException(stderr.Trim());
+        if (process.ExitCode != 0) throw new InvalidOperationException(stderr.Replace(path, Path.GetExtension(path).Length is > 0 and < 6 && !path.Contains("://") ? Path.GetFileName(path) : "flusso di rete").Trim());
         byte[] raw = bytes.ToArray();
         int samples = raw.Length / 4;
         if (samples < SampleRate * 8) return null;

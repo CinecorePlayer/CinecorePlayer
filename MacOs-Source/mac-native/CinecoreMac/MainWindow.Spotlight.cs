@@ -17,6 +17,7 @@ public sealed partial class MainWindow
             _videoQueue.Clear(); _library.PauseMusic(); ShowLibrary(false);
             _startResumes = resumeAt > 1;
             try { StartVideo(item.Path, item.Title); } finally { _startResumes = false; }
+            _spotlightReturnPath = item.Path;
             _resumeOnReady = resumeAt > 1 ? resumeAt : null;
         };
         // "In coda": parte dopo il titolo in corso (o subito dopo il prossimo scelto).
@@ -28,7 +29,7 @@ public sealed partial class MainWindow
         };
         // Livelli sopra Spotlight: il vetro vero della ricerca (finestra figlia) si toglie quando la coprono.
         _spotlight.GlassBlocked = rect => _settings.IsOpen || _metadata.IsVisible || _report.IsVisible || _hdr.IsVisible || _components.IsVisible ||
-            _web.IsVisible || _wled.IsVisible || _goTo.IsVisible || _youtube.IsVisible || _audioSync.IsVisible || _trakt.IsVisible || _scrobble.IsVisible || _update.IsVisible ||
+            _web.IsVisible || _wled.IsVisible || _goTo.IsVisible || _watch.IsVisible || _youtube.IsVisible || _audioSync.IsVisible || _trakt.IsVisible || _scrobble.IsVisible || _update.IsVisible ||
             _photoEdit.IsVisible || _photoViewer.IsVisible || _pairing.IsVisible || _splash.IsVisible || (_menu.IsOpen && !_menu.HasNativeGlass && _menu.PanelBounds.Any(p => p.Inflate(24).Intersects(rect)));
         _spotlight.QueueRequested += item => { if (_videoQueue.All(q => q.Path != item.Path)) _videoQueue.Add(item); };
         _spotlight.SourceRequested += network =>

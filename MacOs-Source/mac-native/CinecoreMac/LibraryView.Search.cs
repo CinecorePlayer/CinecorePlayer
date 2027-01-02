@@ -41,6 +41,15 @@ internal sealed partial class LibraryView
         DispatcherTimer.RunOnce(() => { if (_searchBox != null) { _searchBox.Text = text; _searchBox.Focus(); _searchBox.CaretIndex = text.Length; } InvalidateVisual(); }, TimeSpan.FromMilliseconds(400));
     }
 
+    /// <summary>Solo per le prove: Cancella sul campo vero, con o senza tutto il testo selezionato.</summary>
+    internal string TestSearchBackspace(bool all)
+    {
+        var box = EnsureSearchBox();
+        if (all) box.SelectAll();
+        else box.RaiseEvent(new Avalonia.Input.KeyEventArgs { Key = Avalonia.Input.Key.Back, RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent });
+        return $"\"{box.Text}\" selezione={box.SelectionStart}-{box.SelectionEnd}";
+    }
+
     internal string QaSearchState => $"\"{_query}\" sezione={_category} risultati={CollectionItems().Count} anche={string.Join(", ", _alsoIn.Select(m => $"{m.Category}:{m.Count}"))}";
 
     internal void ApplyRemoteSearch(string text)
@@ -98,6 +107,7 @@ internal sealed partial class LibraryView
                 e.Handled = true;
             }
         };
+        GlassSearchField.KeepCaret(box);
         InputLayer?.Children.Add(box);
         return _searchBox = box;
     }
@@ -119,7 +129,7 @@ internal sealed partial class LibraryView
             bool glass = _searchField?.On == true;
             _searchBox.Foreground = glass ? Brushes.Transparent : B(Text); _searchBox.CaretBrush = glass ? Brushes.Transparent : B(Text);
             _searchBox.Watermark = glass ? "" : YouTubeOpen ? "Cerca su YouTube" : "Cerca";
-            _searchBox.SelectionBrush = glass ? Brushes.Transparent : null;
+            _searchBox.SelectionBrush = glass ? Brushes.Transparent : GlassSearchField.Selection(Text); // con null la selezione non si vedeva e Cancella toglieva tutto
         }
         if (_searchBox.IsVisible != show) _searchBox.IsVisible = show;
     }
@@ -250,7 +260,7 @@ internal sealed partial class LibraryView
         if (_category is "Music" or "Movies" or "TV Series" or "Favourites" or "WatchHistory")
         {
             bool music = _category == "Music";
-            var people = music ? MusicArtists(titles).Where(a => !IsVariousArtists(a.Name)).Select(a => a.Name)
+            var people = music ? ListedArtists(titles).Where(a => !IsVariousArtists(a.Name)).Select(a => a.Name)
                 : titles.Select(i => i.Director).Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => d!.Trim());
             entries.Add(Sub(music ? "Filtra per artista…" : "Filtra per regista…", music ? "Artist:" : "Director:",
                 people.Distinct(StringComparer.CurrentCultureIgnoreCase).OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).Take(60).Select(n => (n, n))));
@@ -317,7 +327,8 @@ internal sealed partial class LibraryView
             _ when _filter.StartsWith("Year:", StringComparison.Ordinal) && int.TryParse(_filter[5..], out int y) => source.Where(i => i.Year == y),
             _ when _filter.StartsWith("Director:", StringComparison.Ordinal) => source.Where(i => string.Equals(i.Director?.Trim(), _filter[9..], StringComparison.CurrentCultureIgnoreCase)),
             _ when _filter.StartsWith("Artist:", StringComparison.Ordinal) => source.Where(i => MusicArtistArtworkService.Identity(AlbumArtist(i)) == MusicArtistArtworkService.Identity(_filter[7..])
-                || MusicArtistArtworkService.Identity(i.ArtistName) == MusicArtistArtworkService.Identity(_filter[7..])),
+                || MusicArtistArtworkService.Identity(i.ArtistName) == MusicArtistArtworkService.Identity(_filter[7..])
+                || MusicTextIdentity.ArtistKey(MusicArtistDirectory.ListedName(TrackArtist(i))) == MusicTextIdentity.ArtistKey(_filter[7..])),
             _ when _filter.StartsWith("Folder:", StringComparison.Ordinal) => source.Where(i => string.Equals(System.IO.Path.GetDirectoryName(i.Path), _filter[7..], StringComparison.OrdinalIgnoreCase)),
             _ => source,
         };

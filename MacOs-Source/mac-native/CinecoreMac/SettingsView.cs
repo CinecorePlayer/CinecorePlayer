@@ -60,7 +60,7 @@ internal sealed partial class SettingsView : Control
         Focusable = true;
         ClipToBounds = true;
         IsVisible = false;
-        _menuTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => StepMenu());
+        _menuTimer = new FrameTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => StepMenu());
         UiTheme.Changed += InvalidateVisual;
     }
 
@@ -1246,7 +1246,7 @@ internal sealed partial class SettingsView : Control
     private DateTime _menuOpenAt, _menuCloseAt;
     private Action? _menuAfter;
     private int _menuHover = -1, _menuKeyIndex = -1;
-    private readonly DispatcherTimer _menuTimer;
+    private readonly FrameTimer _menuTimer;
     private const double InMs = 190, OutMs = 150, Stagger = 25;
 
     private double PageScale => Math.Clamp(Math.Min(Bounds.Width / 1920, Bounds.Height / 1080), .45, 4);
@@ -1334,8 +1334,8 @@ internal sealed partial class SettingsView : Control
         if (_menuItems == null) return;
         double veil = _menuCloseAt != default ? MenuProgress(0) : Math.Clamp(Since(_menuOpenAt) / InMs, 0, 1);
         veil = 1 - (1 - veil) * (1 - veil);
-        ctx.FillRectangle(Brush(A(UiTheme.Panel, (UiTheme.IsLight ? 200 : 185) * veil)), page);
         int rows = MenuVisibleRows;
+        MenuShade.Draw(ctx, page, veil, themed: true);
         for (int i = (int)_menuScroll; i < Math.Min(_menuItems.Count, _menuScroll + rows); i++)
         {
             double p = MenuProgress(i - (int)_menuScroll);

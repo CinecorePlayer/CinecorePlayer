@@ -64,7 +64,7 @@ public sealed partial class MainWindow
         if (_placementRestored && MacSettings.Get("windowMaximized", false) && !OperatingSystem.IsMacOS()) WindowState = WindowState.Maximized;
     }
 
-    private bool PlacementTracked => WindowState == WindowState.Normal && _beforeMini == null && !_extendedFs && !_closing && IsVisible;
+    private bool PlacementTracked => WindowState == WindowState.Normal && _beforeMini == null && _beforePip == null && !_extendedFs && !_closing && IsVisible;
 
     /// <summary>Su ogni spostamento o cambio di misura: tiene l'ultima geometria della finestra normale.</summary>
     private void TrackWindowPlacement()

@@ -15,6 +15,8 @@ public sealed partial class MainWindow
     /// </summary>
     private static void ScheduleTraktDiarySync()
     {
+        // Le prove automatiche non sono visioni: niente invii all'account vero.
+        if (Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null) return;
         try
         {
             if (!TraktClient.IsConnected || !TraktClient.MarkWatched) return;

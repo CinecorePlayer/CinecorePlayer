@@ -91,6 +91,8 @@ The library does not contain any items yet.	La biblioteca todavía no tiene elem
 The one shown when the remote opens	La que se muestra al abrir el mando
 The player and this remote.	El reproductor y este mando.
 The player opens without a window, from the next start	El reproductor se abre sin ventana, desde el próximo inicio
+Nothing in the queue	Nada en la cola
+Movies and songs you add from the library play one after another.	Las películas y canciones que añades desde la biblioteca se reproducen una tras otra.
 The queue is empty.	La cola está vacía.
 This remote	Este mando
 Title, search, or text	Título, búsqueda o texto
@@ -130,7 +132,88 @@ Network	Red
 items	elementos
 Language	Idioma
 Appearance	Apariencia
-Reset	Restablecer"
+Align automatically	Alinear solo
+Amplifier, lights, Trakt, Last.fm	Amplificador, luces, Trakt, Last.fm
+Audio	Audio
+Back	Atrás
+Battery	Batería
+Blocks on the controls page	Bloques de la página de controles
+Charging	Cargando
+Computer status	Estado del ordenador
+Convert to SDR	Convertir a SDR
+Current film	Película en curso
+Default	Predeterminado
+Devices and services	Dispositivos y servicios
+Disks	Discos
+Download	Descarga
+Equaliser, volume, transitions between tracks	Ecualizador, volumen, transiciones entre canciones
+Extended full screen	Pantalla completa extendida
+For an external subtitle file	Para un archivo de subtítulos externo
+For this phone only.	Solo para este teléfono.
+Languages, video engine, discs, sizing	Idiomas, motor de vídeo, discos, tamaño
+Load	Uso
+Loading, text, position	Carga, texto, posición
+Look and language	Aspecto e idioma
+Memory	Memoria
+Monitoring not available on this system.	Monitorización no disponible en este sistema.
+More subtitles	Más subtítulos
+Move the player	Mover el reproductor
+No audio tracks.	No hay pistas de audio.
+No choices available.	No hay opciones disponibles.
+No settings found.	No se han encontrado ajustes.
+Not available on this computer	No disponible en este ordenador
+Not available on this computer.	No disponible en este ordenador.
+On battery	Con batería
+Passthrough	Original
+Plus delays the audio, minus advances it. Saved for this film.	Más retrasa el audio, menos lo adelanta. Se guarda para esta película.
+Point in the film	Punto de la película
+Power	Consumo
+Processor and memory	Procesador y memoria
+Processor, memory, graphics card, disks	Procesador, memoria, tarjeta gráfica, discos
+Reading the sensors…	Leyendo los sensores…
+Remote reset	Mando restablecido
+SDR with 3DLUT	SDR con 3DLUT
+Screen, Spotlight, default source	Pantalla, Spotlight, fuente predeterminada
+Search	Buscar
+Search settings	Buscar en los ajustes
+Sent to the player	Enviado al reproductor
+Setting not changed	Ajuste no modificado
+Show on the player	Mostrar en el reproductor
+Side by side	Lado a lado
+Start a film to choose subtitles.	Inicia una película para elegir los subtítulos.
+Start page, blocks, vibration	Página de inicio, bloques, vibración
+Startup and library	Inicio y biblioteca
+Sync with the video	Sincronía con el vídeo
+Temperature	Temperatura
+The film across all screens	La película en todas las pantallas
+The full-screen cinema	La sala a pantalla completa
+The player is not responding.	El reproductor no responde.
+The search opens on the player	La búsqueda se abre en el reproductor
+The text appears on the player as you type.	El texto aparece en el reproductor mientras escribes.
+Theme, colours, language	Tema, colores, idioma
+Title, search or text	Título, búsqueda o texto
+Top and bottom	Arriba y abajo
+Try again	Reintentar
+Type on the player	Escribir en el reproductor
+Updates and data	Actualizaciones y datos
+Upload	Subida
+Use	Uso
+Variable	Variable
+Versions and metadata sources	Versiones y fuentes de metadatos
+Video and audio engines	Motores de vídeo y audio
+Video memory	Memoria de vídeo
+Reset	Restablecer
+Fan 	Ventilador 
+Loading the menu…	Cargando el menú…
+Not available right now.	No disponible en este momento.
+On the screen	En la pantalla
+Opened on the player	Abierto en el reproductor
+Picture and sound	Imagen y sonido
+Start a film to see its information	Inicia una película para ver su información
+free	libres
+move down	bajar
+move up	subir
+on for 	encendido desde hace "
         };
     }
 }

@@ -16,14 +16,7 @@ using Avalonia.VisualTree;
 
 namespace CinecoreMac;
 
-/// <summary>
-/// Visualizzatore delle foto: la foto al centro su nero (zoom, spostamento, rotazione, riflesso e orientamento EXIF come
-/// trasformazioni dell'immagine) e i comandi su vetro vero di macOS (Liquid Glass da macOS 26, come la barra della
-/// musica): in alto a sinistra nome e data, in alto a destra preferito, informazioni e chiusura, in basso la capsula dei
-/// comandi e le miniature, frecce ai lati, il pannello Info a destra. I comandi sono controlli di Avalonia (clic,
-/// suggerimenti, stati) resi invisibili nella finestra e ridisegnati come immagine sopra il vetro (MacSurfaceGlass);
-/// senza il vetro nativo restano visibili su capsule scure. La cornice sparisce da sola quando il mouse sta fermo.
-/// </summary>
+/// <summary>Visore con barre fuori dalla foto e presentazione a tutta finestra.</summary>
 internal sealed class PhotoViewerView : Grid
 {
     public event Action? Closed;
@@ -31,6 +24,9 @@ internal sealed class PhotoViewerView : Grid
     public event Action<string>? Deleted;
     /// <summary>Menu di testo dell'app (Altro, conferma del Cestino); il punto e' il bordo destro dell'elenco.</summary>
     public event Action<IReadOnlyList<MenuEntry>, Point>? MenuRequested;
+
+    /// <summary>Tasto destro sulla foto: lo stesso menu, nel punto del clic.</summary>
+    public event Action<IReadOnlyList<MenuEntry>, Point>? PointMenuRequested;
 
     private List<LibraryItem> _items = new();
     private int _index;
@@ -42,211 +38,183 @@ internal sealed class PhotoViewerView : Grid
     private readonly DispatcherTimer _slideshow, _idle;
 
     private readonly Panel _stage = new() { ClipToBounds = true, Background = Brushes.Transparent };
-    private readonly Border _vignetteTop, _vignetteBottom, _vignetteSides;
     private readonly Image _image = new() { Stretch = Stretch.Uniform, RenderTransformOrigin = RelativePoint.Center };
-    private readonly TextBlock _title, _subtitle, _zoomText, _toast, _unreadable;
-    private readonly Border _titleHost, _actionsHost, _closeHost, _toolsHost, _thumbsHost, _prevHost, _nextHost, _toastHost, _infoHost;
-    private readonly Button _prev, _next, _playButton, _shareButton, _deleteButton, _moreButton, _favButton, _infoButton, _editButton, _closeButton;
-    private Control _thumbsDivider = null!;
-    private readonly StackPanel _thumbs = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
-    private readonly ScrollViewer _thumbScroll;
-    private readonly StackPanel _infoRows = new() { Spacing = 14 };
+    private readonly TextBlock _subtitle, _zoomText, _toast;
+    private readonly Border _header, _footer, _prevHost, _nextHost, _toastHost, _infoHost;
+    private readonly Button _playButton, _shareButton, _moreButton, _favButton, _infoButton, _editButton;
+    private readonly PhotoStrip _strip = new();
+    private TextBlock _unreadable = null!;
+    private readonly Border _playDivider;
+    private const double FooterTall = 138, FooterShort = 60;
+    private readonly PhotoHistogram _histogram = new();
+    private readonly StackPanel _infoRows = new() { Spacing = 17 };
     private readonly Dictionary<string, Bitmap> _cache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Bitmap> _thumbCache = new(StringComparer.Ordinal);
     private int _loadJob, _infoJob;
-    private bool _infoOpen;
+    private bool _infoOpen, _menuOpen, _immersive;
 
     public bool IsOpen => IsVisible;
     public string? CurrentPath => _items.Count > 0 ? _items[_index].Path : null;
 
-    // Vetro vero per le capsule (GlassChrome, lo stesso dell'editor).
-    private readonly GlassChrome _chrome;
-    private bool _glassOn => _chrome.On;
+    private readonly PhotoUi.Banner _banner = new() { IsHitTestVisible = false };
+    private readonly HashSet<string> _thumbLoads = new(StringComparer.Ordinal);
 
     public PhotoViewerView()
     {
         IsVisible = false; Focusable = true; ClipToBounds = true;
-        Background = Brushes.Black;
+        Background = PhotoUi.Canvas;
         Styles.Add(PhotoUi.Styles());
-
-        // Foto: occupa tutta la finestra, i comandi galleggiano sopra (come Foto di macOS).
         _stage.Children.Add(_image);
+        Children.Add(_banner);
         _unreadable = PhotoUi.Label("Non riesco ad aprire la foto", 15, FontWeight.SemiBold, PhotoUi.Soft);
         _unreadable.HorizontalAlignment = HorizontalAlignment.Center; _unreadable.VerticalAlignment = VerticalAlignment.Center;
         _unreadable.IsVisible = false;
         _stage.Children.Add(_unreadable);
-        _stage.Margin = new Thickness(0);
         Children.Add(_stage);
-        // Vignettatura sopra e sotto: stacca comandi e bordi della foto dal nero e dice dove finisce la foto.
-        _vignetteTop = new Border
-        {
-            Height = 150, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(Color.FromArgb(170, 0, 0, 0), 0), new GradientStop(Color.FromArgb(70, 0, 0, 0), 0.45), new GradientStop(Color.FromArgb(0, 0, 0, 0), 1) },
-            },
-        };
-        _vignetteBottom = new Border
-        {
-            Height = 230, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
-            Background = new LinearGradientBrush
-            {
-                StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(Color.FromArgb(0, 0, 0, 0), 0), new GradientStop(Color.FromArgb(90, 0, 0, 0), 0.5), new GradientStop(Color.FromArgb(190, 0, 0, 0), 1) },
-            },
-        };
-        // Bordi laterali appena scuriti: la foto non si confonde col nero ai lati.
-        _vignetteSides = new Border
-        {
-            IsHitTestVisible = false,
-            Background = new RadialGradientBrush
-            {
-                Center = new RelativePoint(0.5, 0.5, RelativeUnit.Relative), GradientOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
-                RadiusX = new RelativeScalar(0.75, RelativeUnit.Relative), RadiusY = new RelativeScalar(0.75, RelativeUnit.Relative),
-                GradientStops = { new GradientStop(Color.FromArgb(0, 0, 0, 0), 0.55), new GradientStop(Color.FromArgb(120, 0, 0, 0), 1) },
-            },
-        };
-        Children.Add(_vignetteSides); Children.Add(_vignetteTop); Children.Add(_vignetteBottom);
 
-        // In alto a sinistra, sulla vignettatura e senza riquadro: nome e data (dopo i semafori della finestra).
-        _title = PhotoUi.Label("", 15, FontWeight.SemiBold, PhotoUi.Ink);
-        _subtitle = PhotoUi.Label("", 12.5, FontWeight.Normal, PhotoUi.Soft);
-        _title.MaxWidth = 520; _subtitle.MaxWidth = 520;
-        _titleHost = new Border
-        {
-            Child = new StackPanel { Spacing = 2, Children = { _title, _subtitle } },
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(88, 13, 0, 0), IsHitTestVisible = false,
-        };
-
-        // In alto a destra una sola capsula di vetro: preferito, informazioni, presentazione, condividi, altro e
-        // il pulsante pieno Modifica. La X e' a parte, senza capsula, come le X del resto dell'app.
-        _favButton = PhotoUi.IconButton("heart", "Aggiungi ai preferiti (F)", ToggleFavorite, 18);
+        _subtitle = PhotoUi.Label("", 16, FontWeight.SemiBold, PhotoUi.Ink);
+        _subtitle.HorizontalAlignment = HorizontalAlignment.Center;
+        _subtitle.VerticalAlignment = VerticalAlignment.Center;
+        var back = PhotoUi.IconButton("arrow-left", "Torna alle foto (Esc)", Close);
+        _favButton = PhotoUi.IconButton("heart", "Aggiungi ai preferiti (F)", ToggleFavorite, 19);
         _infoButton = PhotoUi.IconButton("info", "Informazioni (I)", ToggleInfo, 19);
-        _playButton = PhotoUi.IconButton("play", "Presentazione (Spazio)", ToggleSlideshow, 18);
-        _shareButton = PhotoUi.IconButton("share", "Condividi", Share, 18);
-        _moreButton = PhotoUi.IconButton("ellipsis", "Altro", ShowMore, 20);
-        _deleteButton = PhotoUi.IconButton("trash-2", "Sposta nel Cestino (⌫)", ConfirmDelete, 18);
-        _editButton = PhotoUi.TextButton("Modifica", Edit, primary: true);
+        _shareButton = PhotoUi.IconButton("share", "Condividi", Share, 19);
+        _moreButton = PhotoUi.IconButton("ellipsis", "Altro", ShowMore);
+        _editButton = PhotoUi.ActionButton("sliders-horizontal", "Modifica", Edit, primary: true);
         ToolTip.SetTip(_editButton, L10n.T("Modifica (E)"));
-        _editButton.Height = 30; _editButton.Padding = new Thickness(15, 0); _editButton.CornerRadius = new CornerRadius(15);
-        _editButton.VerticalContentAlignment = VerticalAlignment.Center; _editButton.Margin = new Thickness(6, 0, 2, 0);
-        _actionsHost = Part(new StackPanel
+        // In alto: indietro a sinistra, data al centro, azioni sulla foto a destra.
+        back.HorizontalAlignment = HorizontalAlignment.Left;
+        var actions = PhotoUi.Row(_favButton, _shareButton, _infoButton, _moreButton, _editButton);
+        actions.Spacing = 6;
+        _editButton.Margin = new Thickness(10, 0, 0, 0);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        _header = new Border
         {
-            Orientation = Orientation.Horizontal, Spacing = 0, VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                _favButton, _infoButton, _playButton, _shareButton, PhotoUi.Divider(),
-                PhotoUi.IconButton("rotate-ccw", "Ruota a sinistra (⇧R)", () => Rotate(-1), 18),
-                PhotoUi.IconButton("rotate-cw", "Ruota a destra (R)", () => Rotate(1), 18),
-                PhotoUi.IconButton("flip-horizontal-2", "Rifletti (H)", Flip, 18),
-                _deleteButton, _moreButton, _editButton,
-            },
-        }, 22, new Thickness(6, 4, 6, 4));
-        _closeButton = PhotoUi.IconButton("x", "Chiudi (Esc)", Close, 20);
-        _closeButton.Classes.Remove("ph"); _closeButton.Classes.Add("phX");
-        var topRight = new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 12, 12, 0), Children = { _actionsHost, _closeButton },
+            Height = 64, VerticalAlignment = VerticalAlignment.Top,
+            Padding = new Thickness(OperatingSystem.IsMacOS() ? 88 : 22, 0, 22, 0),
+            Child = new Grid { Children = { back, _subtitle, actions } }
         };
-        _closeHost = new Border();
 
-        // Frecce ai lati come quelle delle file di Trakt: solo lo chevron, bianco tenue e pieno al passaggio (mai
-        // d'accento), niente cerchio. Compaiono vicino ai bordi.
-        _prev = ArrowButton("chevron-left", "Foto precedente (←)", () => Step(-1));
-        _next = ArrowButton("chevron-right", "Foto successiva (→)", () => Step(1));
-        _prevHost = new Border { Child = _prev, Opacity = 0, IsHitTestVisible = false };
-        _nextHost = new Border { Child = _next, Opacity = 0, IsHitTestVisible = false };
-        foreach (var h in new[] { _prevHost, _nextHost })
-            h.Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(160) } };
-        _prevHost.HorizontalAlignment = HorizontalAlignment.Left; _nextHost.HorizontalAlignment = HorizontalAlignment.Right;
-        _prevHost.VerticalAlignment = _nextHost.VerticalAlignment = VerticalAlignment.Center;
-        _prevHost.Margin = new Thickness(12, 0, 0, 0); _nextHost.Margin = new Thickness(0, 0, 12, 0);
-
-        // In basso soltanto le miniature su vetro; zoom, rotazione e Cestino stanno in tastiera, rotella e menu Altro.
-        _zoomText = PhotoUi.Label("100%", 12.5, FontWeight.SemiBold, PhotoUi.Ink);
-        _toolsHost = new Border();
-        _thumbScroll = new ScrollViewer
+        _playButton = PhotoUi.IconButton("play", "Presentazione (Spazio)", ToggleSlideshow, 18);
+        _strip.Picked += GoTo;
+        _strip.Picture = ThumbFor;
+        _strip.VerticalAlignment = VerticalAlignment.Top;
+        _zoomText = PhotoUi.Label("100%", 13, FontWeight.SemiBold, PhotoUi.Ink);
+        var reset = PhotoUi.TextButton("", ResetView);
+        reset.Content = _zoomText; reset.Width = 58; reset.Height = 36;
+        reset.HorizontalContentAlignment = HorizontalAlignment.Center; reset.Padding = new Thickness(0);
+        ToolTip.SetTip(reset, L10n.T("Adatta alla finestra (0)"));
+        // In basso due righe centrate: le miniature da sole e sotto un'unica barra di comandi.
+        var tools = PhotoUi.Row(
+            PhotoUi.IconButton("rotate-ccw", "Ruota a sinistra (⇧R)", () => Rotate(-1), 18),
+            PhotoUi.IconButton("rotate-cw", "Ruota a destra (R)", () => Rotate(1), 18),
+            PhotoUi.IconButton("flip-horizontal-2", "Rifletti (H)", Flip, 18),
+            PhotoUi.Divider(),
+            PhotoUi.IconButton("zoom-out", "Riduci (−)", () => Zoom(1 / 1.25), 18),
+            reset,
+            PhotoUi.IconButton("zoom-in", "Ingrandisci (+)", () => Zoom(1.25), 18),
+            _playDivider = PhotoUi.Divider(),
+            _playButton,
+            PhotoUi.IconButton("maximize", "Solo foto (Tab)", ToggleImmersive, 18));
+        tools.HorizontalAlignment = HorizontalAlignment.Center;
+        tools.VerticalAlignment = VerticalAlignment.Bottom;
+        tools.Margin = new Thickness(0, 0, 0, 12);
+        _footer = new Border
         {
-            Content = _thumbs, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            MaxWidth = 13 * 52 + 12 * 6 + 16,
+            Height = FooterTall, VerticalAlignment = VerticalAlignment.Bottom,
+            Child = new Grid { Children = { _strip, tools } }
         };
-        _thumbScroll.ScrollChanged += (_, _) => Dirty(_thumbsHost!);
-        // A sinistra delle miniature lo zoom: riduci, percentuale (clic = adatta), ingrandisci.
-        _zoomText.Width = 46; _zoomText.TextAlignment = TextAlignment.Center;
-        var zoomReset = new Button { Content = _zoomText, Width = 50, Height = 36 };
-        zoomReset.Classes.Add("phText"); zoomReset.Padding = new Thickness(0); zoomReset.Click += (_, _) => ResetView();
-        ToolTip.SetTip(zoomReset, L10n.T("Adatta alla finestra (0)"));
-        var zoomGroup = new StackPanel
+
+        _prevHost = Arrow("chevron-left", "Foto precedente (←)", -1);
+        _nextHost = Arrow("chevron-right", "Foto successiva (→)", 1);
+        var infoTitle = PhotoUi.Label("Istogramma", 23, FontWeight.SemiBold, PhotoUi.Ink);
+        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 13, Children = {
+            infoTitle, PhotoUi.Label("Luma   ·   0 – 255", 13, FontWeight.Medium, PhotoUi.Soft), _histogram, PhotoUi.Label("Informazioni", 19, FontWeight.SemiBold, PhotoUi.Ink), _infoRows } };
+        _infoHost = new Border
         {
-            Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
-            Children = { PhotoUi.IconButton("zoom-out", "Riduci (−)", () => Zoom(1 / 1.25), 18), zoomReset, PhotoUi.IconButton("zoom-in", "Ingrandisci (+)", () => Zoom(1.25), 18) },
+            Width = 326, IsVisible = false, HorizontalAlignment = HorizontalAlignment.Left,
+            Background = Brushes.Transparent,
+            Child = new ScrollViewer { VerticalAlignment = VerticalAlignment.Center, Content = info, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }
         };
-        _thumbsDivider = PhotoUi.Divider();
-        var strip = new StackPanel { Orientation = Orientation.Horizontal, Children = { zoomGroup, _thumbsDivider, _thumbScroll } };
-        _thumbsHost = Part(strip, 18, new Thickness(6, 7, 8, 7));
-        _thumbsHost.HorizontalAlignment = HorizontalAlignment.Center; _thumbsHost.VerticalAlignment = VerticalAlignment.Bottom;
-        _thumbsHost.Margin = new Thickness(0, 0, 0, 18);
-
-        // Pannello Info a destra, sotto la capsula.
-        _infoHost = Part(new StackPanel { Width = 272, Children = { _infoRows } }, 22, new Thickness(18, 16, 18, 16));
-        _infoHost.HorizontalAlignment = HorizontalAlignment.Right; _infoHost.VerticalAlignment = VerticalAlignment.Top;
-        _infoHost.Margin = new Thickness(0, 64, 12, 0);
-        _infoHost.IsVisible = false;
-
-        // Messaggio breve in basso al centro, sopra le miniature.
-        _toast = PhotoUi.Label("", 13, FontWeight.SemiBold, PhotoUi.Ink);
-        _toastHost = Part(_toast, 17, new Thickness(16, 8));
+        _toast = PhotoUi.Label("", 13, FontWeight.SemiBold, Brushes.White);
+        _toastHost = new Border { Child = _toast, Background = PhotoUi.MessageShade() };
+        _toastHost.Padding = new Thickness(108, 58);
         _toastHost.HorizontalAlignment = HorizontalAlignment.Center; _toastHost.VerticalAlignment = VerticalAlignment.Bottom;
-        _toastHost.Margin = new Thickness(0, 0, 0, 104);
+        _toastHost.Margin = new Thickness(0, 0, 0, 53);
         _toastHost.IsVisible = false; _toastHost.IsHitTestVisible = false;
 
         Children.Add(_prevHost); Children.Add(_nextHost);
-        Children.Add(_titleHost); Children.Add(topRight); Children.Add(_thumbsHost); Children.Add(_infoHost); Children.Add(_toastHost);
-        _chrome = new GlassChrome(this, () => new Visual[] { _stage, _vignetteTop, _vignetteBottom, _vignetteSides, _titleHost, _closeButton });
-        _chrome.Add(_actionsHost, 22); _chrome.Add(_thumbsHost, 18);
-        _chrome.Add(_infoHost, 22, () => _infoOpen, chrome: false); _chrome.Add(_toastHost, 17, () => _toastHost.IsVisible, chrome: false);
-        // Testi e X senza vetro seguono la cornice; la vignettatura resta un poco anche a cornice nascosta (bordi della foto).
-        _chrome.AlphaChanged += a =>
-        {
-            _vignetteTop.Opacity = _vignetteBottom.Opacity = a;
-            _vignetteSides.Opacity = 0.6 + 0.4 * a;
-            _titleHost.Opacity = _closeButton.Opacity = a;
-            _closeButton.IsHitTestVisible = a > 0.5;
-        };
-
+        Children.Add(_header); Children.Add(_footer); Children.Add(_infoHost); Children.Add(_toastHost);
         _slideshow = new DispatcherTimer(TimeSpan.FromSeconds(5), DispatcherPriority.Background, (_, _) =>
         {
             if (_index >= _items.Count - 1) { StopSlideshow(); return; }
             Step(1);
         });
-        _idle = new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Background, (_, _) => SetChrome(false));
-        // Questo costruttore di DispatcherTimer parte subito: la presentazione partiva da sola dopo 5 s.
+        _idle = new DispatcherTimer(TimeSpan.FromSeconds(3), DispatcherPriority.Background, (_, _) => { if (!_header.IsPointerOver && !_footer.IsPointerOver) SetChrome(false); });
         _slideshow.Stop(); _idle.Stop();
         _stage.SizeChanged += (_, _) => { ApplyTransform(); LoadCurrent(); };
+        SizeChanged += (_, _) => LayoutViewer();
     }
 
-    private static Button ArrowButton(string icon, string tip, Action click)
+    /// <summary>Freccia sopra la foto: solo il segno, con un'ombra morbida dietro che la stacca dalle foto chiare.</summary>
+    private Border Arrow(string icon, string tip, int delta)
     {
-        var button = PhotoUi.IconButton(icon, tip, click, 34);
-        button.Classes.Remove("ph"); button.Classes.Add("phX");
-        button.Width = 56; button.Height = 72;
-        return button;
+        var b = PhotoUi.IconButton(icon, tip, () => Step(delta), 30);
+        b.Width = b.Height = 64;
+        b.Foreground = Brushes.White;
+        b.Effect = new DropShadowEffect { BlurRadius = 10, OffsetX = 0, OffsetY = 0, Color = Colors.Black, Opacity = .8 };
+        b.HorizontalAlignment = HorizontalAlignment.Center; b.VerticalAlignment = VerticalAlignment.Center;
+        return new Border
+        {
+            Background = Brushes.Transparent, Child = b, Width = 104, Height = 150,
+            VerticalAlignment = VerticalAlignment.Center, Opacity = 0, IsHitTestVisible = false,
+            HorizontalAlignment = delta < 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+            Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(150) } }
+        };
     }
 
-    /// <summary>Una capsula: su vetro vero e' trasparente (il vetro sta nella finestra figlia), altrimenti scura.</summary>
-    private static Border Part(Control child, double radius, Thickness padding) => new GlassCapsule
+    private void LayoutViewer()
     {
-        Child = child, CornerRadius = new CornerRadius(radius), Padding = padding,
-        Background = PhotoUi.CapsuleFill, BorderBrush = PhotoUi.CapsuleEdge, BorderThickness = new Thickness(1),
-    };
+        double side = _infoOpen ? Math.Clamp(Bounds.Width * .38, 332, 720) : 0;
+        bool full = _immersive || _slideshow.IsEnabled;
+        _banner.IsVisible = !full;
+        _header.Background = _footer.Background = full ? PhotoUi.Canvas : Brushes.Transparent;
+        _infoHost.Background = full ? PhotoUi.Canvas : Brushes.Transparent;
+        _stage.Margin = full ? new Thickness(0, 0, side, 0) : new Thickness(28, 66, 28 + side, _footer.Height + 14);
+        PlaceInfo();
+        double middle = full ? 0 : 66 - _footer.Height - 14;
+        _prevHost.Margin = new Thickness(full ? 0 : 20, Math.Max(0, middle), 0, Math.Max(0, -middle));
+        _nextHost.Margin = new Thickness(0, Math.Max(0, middle), side + (full ? 0 : 20), Math.Max(0, -middle));
+        // Data, carosello e comandi: sull'asse della finestra, a tutta larghezza.
+        _subtitle.MaxWidth = Math.Clamp(Bounds.Width - 2 * 330, 110, 520);
+        _histogram.Height = Math.Clamp(Bounds.Height * .205, 112, 256);
+    }
 
-    private void Dirty(Border host) => _chrome.Dirty(host);
-    private void DirtyAll() => _chrome.DirtyAll();
-    private void StartGlass() => _chrome.Start();
-    private void StopGlass() => _chrome.Stop();
+    /// <summary>Istogramma e informazioni al centro esatto dello spazio fra il bordo destro della foto e quello della finestra.</summary>
+    private void PlaceInfo()
+    {
+        if (!_infoOpen || Bounds.Width < 10) return;
+        var m = _stage.Margin;
+        double w = Math.Max(1, Bounds.Width - m.Left - m.Right), h = Math.Max(1, Bounds.Height - m.Top - m.Bottom), right = m.Left + w;
+        if (_image.Source?.Size is { Width: > 0, Height: > 0 } size)
+        {
+            bool turned = ((_rotation + _exifTurns) & 1) == 1;
+            double iw = turned ? size.Height : size.Width, ih = turned ? size.Width : size.Height;
+            right = m.Left + (w + iw * Math.Min(w / iw, h / ih)) / 2;
+        }
+        double gap = Bounds.Width - right, panel = Math.Clamp(gap - 2 * 44, 280, 600);
+        _infoHost.Width = panel;
+        _infoHost.Margin = new Thickness(Math.Max(0, right + (gap - panel) / 2), m.Top, 0, m.Bottom);
+    }
+
+    private void ToggleImmersive()
+    {
+        if (_slideshow.IsEnabled) StopSlideshow();
+        _immersive = !_immersive;
+        if (_immersive && _infoOpen) ToggleInfo();
+        LayoutViewer();
+        SetChrome(!_immersive);
+    }
 
     // ------------------------------------------------------------------ apertura e navigazione
     public void Open(IReadOnlyList<LibraryItem> items, int index)
@@ -256,14 +224,26 @@ internal sealed class PhotoViewerView : Grid
         IsVisible = true;
         Opacity = 0;
         Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(200) } };
-        Opacity = 1;
+        // Il visore compare insieme alla prima immagine (miniatura o foto), non prima: si vedevano i comandi su un fondo
+        // nero e poi la foto di colpo (il "lampeggio" entrando in una foto). Al massimo si aspetta 350 ms.
+        _revealPending = true;
+        DispatcherTimer.RunOnce(Reveal, TimeSpan.FromMilliseconds(350));
         Focus();
-        // Il vetro dell'HUD (finestra nativa) compariva subito pieno mentre la foto entrava in 200 ms: lampeggiava.
-        _chrome.SnapAlpha(0);
-        _chrome.Target = 1;
+        _immersive = false; _menuOpen = false;
         ShowCurrent();
+        if (!_infoOpen && (TopLevel.GetTopLevel(this)?.ClientSize.Width ?? Bounds.Width) >= 1000) ToggleInfo();
         SetChrome(true);
-        StartGlass();
+    }
+
+    private bool _revealPending;
+    private void Reveal()
+    {
+        _banner.Show(_image.Source);
+        _histogram.Read(_image.Source as Bitmap);
+        PlaceInfo();
+        if (!_revealPending || !IsVisible) return;
+        _revealPending = false;
+        Opacity = 1;
     }
 
     public void Close()
@@ -271,16 +251,18 @@ internal sealed class PhotoViewerView : Grid
         if (!IsVisible) return;
         StopSlideshow();
         _idle.Stop();
-        StopGlass();
+        _infoButton.Classes.Remove("on");
         _infoOpen = false; _infoHost.IsVisible = false;
         IsVisible = false;
-        // Prima si staccano tutte le Image (foto e miniature), poi si liberano le bitmap.
+        _loadJob++;
+        _toastHost.IsVisible = false;
+        _banner.Show(null);
         _image.Source = null;
-        _thumbs.Children.Clear();
         foreach (var b in _cache.Values) b.Dispose();
         _cache.Clear();
         foreach (var b in _thumbCache.Values) b.Dispose();
         _thumbCache.Clear();
+        _stripItems = null;
         Closed?.Invoke();
     }
 
@@ -304,9 +286,11 @@ internal sealed class PhotoViewerView : Grid
     {
         if (_items.Count == 0) { Close(); return; }
         var item = _items[_index];
+        _image.Source = null;
+        _banner.Show(null);
         _zoom = 1; _rotation = 0; _flip = false; _pan = default;
         _exifTurns = ExifTurns(item.Path);
-        _title.Text = item.Title;
+
         string date = "";
         if (item.SortDateUtc > DateTime.MinValue.AddDays(1))
         {
@@ -315,17 +299,18 @@ internal sealed class PhotoViewerView : Grid
             string[] months = { "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre" };
             date = $"{d.Day} {L10n.T(months[d.Month - 1])} {d.Year}, {d.Hour:00}:{d.Minute:00}";
         }
-        string count = _items.Count > 1 ? L10n.T($"{_index + 1} di {_items.Count}") : "";
-        _subtitle.Text = date.Length > 0 && count.Length > 0 ? date + "      " + count : date + count;
+        _subtitle.Text = date.Length>0 ? date : L10n.T("Foto");
+        _playButton.IsVisible = _items.Count > 1;
+        _footer.Height = _items.Count > 1 ? FooterTall : FooterShort;
+        LayoutViewer();
         bool local = !item.Path.Contains("://", StringComparison.Ordinal);
-        _shareButton.IsEnabled = _deleteButton.IsEnabled = _moreButton.IsEnabled = _editButton.IsEnabled = local;
+        _shareButton.IsEnabled = _moreButton.IsEnabled = _editButton.IsEnabled = local;
         RefreshFavorite();
         RefreshArrows();
         ApplyTransform();
         BuildThumbs();
         LoadCurrent();
         if (_infoOpen) LoadInfo();
-        DirtyAll();
     }
 
     /// <summary>Quarti di giro dall'EXIF (le foto del telefono salvate di lato): letti dall'intestazione, senza decodificare.</summary>
@@ -334,6 +319,7 @@ internal sealed class PhotoViewerView : Grid
         try
         {
             if (path.Contains("://", StringComparison.Ordinal)) return 0;
+            if (HeicPhotos.Is(path)) return 0; // gia' girata nella copia
             using var codec = SkiaSharp.SKCodec.Create(path);
             return codec?.EncodedOrigin switch
             {
@@ -352,27 +338,31 @@ internal sealed class PhotoViewerView : Grid
         double scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 2;
         int width = (int)Math.Clamp(Math.Ceiling(Math.Max(_stage.Bounds.Width, _stage.Bounds.Height) * scaling * Math.Min(_zoom, 2.5) / 256) * 256, 512, 6144);
         string key = item.Path + "|" + width;
-        // Subito la miniatura (se c'e'), poi la foto alla misura giusta.
-        if (_cache.TryGetValue(key, out var ready)) { _image.Source = ready; PreloadNeighbours(width); return; }
-        if (_thumbCache.TryGetValue(item.ArtPath ?? item.Path, out var thumb)) _image.Source = thumb;
         int job = ++_loadJob;
+        // Subito la miniatura (se c'e'), poi la foto alla misura giusta.
+        if (_cache.TryGetValue(key, out var ready)) { _image.Source = ready; Reveal(); PreloadNeighbours(width); return; }
+        if (_thumbCache.TryGetValue(item.ArtPath ?? item.Path, out var thumb)) { _image.Source = thumb; Reveal(); }
         _ = Task.Run(() => Decode(item.Path, width)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             if (t.Result is not { } bmp)
             {
                 // File rovinato: lo si dice (prima restava il nero, o la foto di prima sotto al nome nuovo).
-                if (job == _loadJob && IsVisible) { _image.Source = null; _unreadable.IsVisible = true; }
+                if (job == _loadJob && IsVisible) { _image.Source = null; _unreadable.IsVisible = true; Reveal(); }
                 return;
             }
-            if (!IsVisible) { bmp.Dispose(); return; }
-            Remember(key, bmp);
-            if (job == _loadJob) _image.Source = bmp;
+            if (!IsVisible || job != _loadJob) { bmp.Dispose(); return; }
+            // Remember puo' restituire la copia gia' in cache (stessa foto decodificata anche dal precaricamento):
+            // si mostra sempre quella, mai una bitmap che e' appena stata liberata.
+            var kept = Remember(key, bmp);
+            _image.Source = kept;
+            Reveal();
             PreloadNeighbours(width);
         }));
     }
 
     private void PreloadNeighbours(int width)
     {
+        int job = _loadJob;
         foreach (int near in new[] { _index + 1, _index - 1 })
         {
             if (near < 0 || near >= _items.Count) continue;
@@ -380,36 +370,31 @@ internal sealed class PhotoViewerView : Grid
             if (_cache.ContainsKey(key)) continue;
             _ = Task.Run(() => Decode(path, width)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
             {
-                if (t.Result is { } bmp) { if (IsVisible) Remember(key, bmp); else bmp.Dispose(); }
+                if (t.Result is { } bmp) { if (IsVisible && job == _loadJob) Remember(key, bmp); else bmp.Dispose(); }
             }));
         }
     }
 
-    private void Remember(string key, Bitmap bmp)
+    private Bitmap Remember(string key, Bitmap bmp)
     {
-        if (_cache.Remove(key, out var old) && !ReferenceEquals(old, bmp)) Release(old);
+        // Scorrendo veloce con le frecce la stessa foto arriva due volte (foto corrente + precaricamento dei vicini).
+        // Prima si liberava quella vecchia, che poteva essere proprio quella a schermo: crash nel layout (Bitmap.Size).
+        if (_cache.TryGetValue(key, out var old))
+        {
+            if (!ReferenceEquals(old, bmp)) bmp.Dispose();
+            return old;
+        }
         _cache[key] = bmp;
         // Tre misure grandi al massimo (corrente e vicine): la memoria non cresce scorrendo centinaia di foto.
-        // Mai la foto appena arrivata (diventa la Source subito dopo) ne' quella a schermo: liberata, l'Image la
-        // misurava al layout seguente e l'app crashava (NullReference in Bitmap.Size) scorrendo con le frecce.
         while (_cache.Count > 4)
         {
-            var drop = _cache.FirstOrDefault(p => !ReferenceEquals(p.Value, bmp) && !ReferenceEquals(p.Value, _image.Source));
+            var drop = _cache.FirstOrDefault(p => !ReferenceEquals(p.Value, _image.Source) && !ReferenceEquals(p.Value, bmp));
             if (drop.Value == null) break;
             _cache.Remove(drop.Key);
-            Release(drop.Value);
+            drop.Value.Dispose();
         }
+        return bmp;
     }
-
-    /// <summary>
-    /// Libera una bitmap uscita dalla cache dopo il passaggio di layout, e solo se nessuno la mostra piu'
-    /// (foto grande o miniatura). Se e' ancora in uso la lascia al GC.
-    /// </summary>
-    private void Release(Bitmap bmp) => Dispatcher.UIThread.Post(() =>
-    {
-        if (ReferenceEquals(_image.Source, bmp) || _cache.ContainsValue(bmp) || _thumbCache.ContainsValue(bmp)) return;
-        bmp.Dispose();
-    }, DispatcherPriority.Background);
 
     private static Bitmap? Decode(string path, int width)
     {
@@ -421,6 +406,7 @@ internal sealed class PhotoViewerView : Grid
                 if (file == null) return null;
                 path = file;
             }
+            path = HeicPhotos.Readable(path);
             using var fs = File.OpenRead(path);
             return Bitmap.DecodeToWidth(fs, width, BitmapInterpolationMode.HighQuality);
         }
@@ -428,58 +414,38 @@ internal sealed class PhotoViewerView : Grid
     }
 
     // ------------------------------------------------------------------ miniature
-    private const int ThumbWindow = 15;
+    private List<LibraryItem>? _stripItems;
+    private int _stripCount;
 
     private void BuildThumbs()
     {
-        _thumbs.Children.Clear();
-        _thumbScroll.IsVisible = _thumbsDivider.IsVisible = _items.Count > 1;
-        if (_items.Count <= 1) return;
-        int first = Math.Max(0, _index - ThumbWindow), last = Math.Min(_items.Count - 1, _index + ThumbWindow);
-        Control? current = null;
-        for (int i = first; i <= last; i++)
-        {
-            int index = i;
-            var item = _items[i];
-            var picture = new Image { Stretch = Stretch.UniformToFill, Width = 52, Height = 40 };
-            var frame = new Border
-            {
-                Width = 52, Height = 40, CornerRadius = new CornerRadius(8), ClipToBounds = true, Child = picture,
-                Background = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
-                BorderThickness = new Thickness(index == _index ? 2 : 0), BorderBrush = Brushes.White,
-                Opacity = index == _index ? 1 : 0.6, Cursor = new Cursor(StandardCursorType.Hand),
-            };
-            frame.PointerEntered += (_, _) => { if (index != _index) frame.Opacity = 0.95; };
-            frame.PointerExited += (_, _) => { if (index != _index) frame.Opacity = 0.6; };
-            frame.PointerPressed += (_, e) => { e.Handled = true; GoTo(index); };
-            ToolTip.SetTip(frame, item.Title);
-            _thumbs.Children.Add(frame);
-            if (index == _index) current = frame;
-            LoadThumb(item, picture);
-        }
-        // La miniatura corrente al centro della fila.
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (current == null) return;
-            double x = current.Bounds.X + current.Bounds.Width / 2 - _thumbScroll.Viewport.Width / 2;
-            _thumbScroll.Offset = new Vector(Math.Max(0, x), 0);
-        }, DispatcherPriority.Loaded);
+        _strip.IsVisible = _items.Count > 1;
+        bool fresh = !ReferenceEquals(_stripItems, _items) || _stripCount != _items.Count;
+        _stripItems = _items; _stripCount = _items.Count;
+        _strip.Show(_items, _index, fresh);
     }
 
-    private void LoadThumb(LibraryItem item, Image target)
+    private Bitmap? ThumbFor(LibraryItem item)
     {
         string source = item.ArtPath ?? item.Path;
-        if (_thumbCache.TryGetValue(source, out var ready)) { target.Source = ready; return; }
+        if (_thumbCache.TryGetValue(source, out var ready)) return ready;
+        if (!_thumbLoads.Add(source)) return null;
         _ = Task.Run(() => Decode(source, 256)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
-            if (t.Result is not { } bmp) return;
-            if (!IsVisible) { bmp.Dispose(); return; }
-            if (_thumbCache.TryGetValue(source, out var other)) { bmp.Dispose(); target.Source = other; Dirty(_thumbsHost); return; }
+            if (t.Result is not { } bmp) return; // illeggibile: resta segnata, non si riprova a ogni disegno
+            _thumbLoads.Remove(source);
+            if (!IsVisible || _thumbCache.ContainsKey(source)) { bmp.Dispose(); return; }
             _thumbCache[source] = bmp;
-            target.Source = bmp;
-            Dirty(_thumbsHost);
-            if (_thumbCache.Count > 200) { var drop = _thumbCache.First(); _thumbCache.Remove(drop.Key); }
+            if (_thumbCache.Count > 160)
+            {
+                var (first, last) = _strip.Visible;
+                var keep = _items.Skip(first).Take(last - first + 1).Select(i => i.ArtPath ?? i.Path).ToHashSet(StringComparer.Ordinal);
+                var drop = _thumbCache.FirstOrDefault(p => !keep.Contains(p.Key) && p.Value != _image.Source && p.Value != _banner.Source);
+                if (drop.Value != null) { _thumbCache.Remove(drop.Key); drop.Value.Dispose(); }
+            }
+            _strip.InvalidateVisual();
         }));
+        return null;
     }
 
     // ------------------------------------------------------------------ zoom, rotazione, spostamento
@@ -512,7 +478,6 @@ internal sealed class PhotoViewerView : Grid
             Children = { new ScaleTransform(_flip ? -_zoom : _zoom, _zoom), new RotateTransform(90 * turns), new TranslateTransform(_pan.X, _pan.Y) },
         };
         _zoomText.Text = $"{Math.Round(_zoom * 100)}%";
-        Dirty(_thumbsHost);
         _stage.Cursor = _zoom > 1 ? new Cursor(StandardCursorType.SizeAll) : Cursor.Default;
         RefreshArrows();
     }
@@ -537,19 +502,17 @@ internal sealed class PhotoViewerView : Grid
     private void RefreshFavorite()
     {
         bool on = _items.Count > 0 && Favorites.Contains(_items[_index].Path);
-        if (on) _favButton.Classes.Add("on"); else _favButton.Classes.Remove("on");
+        _favButton.Classes.Set("love", on);
         ToolTip.SetTip(_favButton, L10n.T(on ? "Togli dai preferiti (F)" : "Aggiungi ai preferiti (F)"));
-        _favButton.Foreground = on ? new SolidColorBrush(Color.FromRgb(255, 94, 120)) : PhotoUi.Ink;
-        Dirty(_actionsHost);
     }
 
     private void ToggleInfo()
     {
         _infoOpen = !_infoOpen;
         _infoHost.IsVisible = _infoOpen;
+        LayoutViewer();
         if (_infoOpen) _infoButton.Classes.Add("on"); else _infoButton.Classes.Remove("on");
         if (_infoOpen) LoadInfo();
-        Dirty(_actionsHost);
     }
 
     private void LoadInfo()
@@ -559,7 +522,6 @@ internal sealed class PhotoViewerView : Grid
         int job = ++_infoJob;
         _infoRows.Children.Clear();
         _infoRows.Children.Add(InfoRow("image", item.Title, Path.GetFileName(item.Path)));
-        Dirty(_infoHost);
         if (item.Path.Contains("://", StringComparison.Ordinal)) return;
         _ = Task.Run(() => MacImageInfo.Read(item.Path)).ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
@@ -568,7 +530,21 @@ internal sealed class PhotoViewerView : Grid
             _infoRows.Children.Add(InfoRow("image", Path.GetFileName(item.Path), MacImageInfo.SizeLine(info)));
             if (MacImageInfo.TakenLine(info) is { } taken) _infoRows.Children.Add(InfoRow("calendar", L10n.T("Scattata il"), taken));
             if (MacImageInfo.CameraLine(info) is { } camera) _infoRows.Children.Add(InfoRow("camera", camera, info.Lens));
-            if (MacImageInfo.ExposureLine(info) is { } exposure) _infoRows.Children.Add(InfoRow("aperture", L10n.T("Esposizione"), exposure));
+            var metrics = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*") };
+            var count = 0;
+            void Metric(string value,string label)
+            {
+                var cell = new StackPanel { Spacing = 4, Children = {
+                    PhotoUi.Label(value,17,FontWeight.SemiBold,PhotoUi.Ink),
+                    PhotoUi.Label(label,12,FontWeight.Normal,PhotoUi.Soft) } };
+                Grid.SetColumn(cell,count++);
+                metrics.Children.Add(cell);
+            }
+            if (info.FocalLength is > 0) Metric($"{info.FocalLength:0.#}", "mm");
+            if (info.FNumber is > 0) Metric($"ƒ/{info.FNumber:0.#}", "Apertura");
+            if (info.Exposure is > 0) Metric(info.Exposure >= 1 ? $"{info.Exposure:0.#}" : $"1/{1/info.Exposure:0}", "Tempo (s)");
+            if (info.Iso is > 0) Metric($"{info.Iso:0}","ISO");
+            if (count>0) _infoRows.Children.Insert(0,metrics);
             if (MacImageInfo.PlaceLine(info) is { } place && info.Latitude is { } lat && info.Longitude is { } lon)
             {
                 var row = InfoRow("map-pin", place, L10n.T("Apri in Mappe"));
@@ -576,11 +552,10 @@ internal sealed class PhotoViewerView : Grid
                 row.PointerPressed += (_, e) => { e.Handled = true; MacImageInfo.OpenInMaps(lat, lon); };
                 _infoRows.Children.Add(row);
             }
-            var folder = InfoRow("folder-open", L10n.T("Mostra nel Finder"), Path.GetDirectoryName(item.Path));
+            var folder = InfoRow("folder-open", L10n.T(OperatingSystem.IsWindows() ? "Mostra in Esplora file" : "Mostra nel Finder"), Path.GetDirectoryName(item.Path));
             folder.Cursor = new Cursor(StandardCursorType.Hand);
             folder.PointerPressed += (_, e) => { e.Handled = true; MacFileActions.RevealInFinder(item.Path); };
             _infoRows.Children.Add(folder);
-            Dirty(_infoHost);
         }));
     }
 
@@ -603,19 +578,22 @@ internal sealed class PhotoViewerView : Grid
     private void ToggleSlideshow()
     {
         if (_slideshow.IsEnabled) { StopSlideshow(); return; }
+        if (_items.Count < 2) return;
+        if (_infoOpen) ToggleInfo();
+        if (_index == _items.Count - 1) GoTo(0);
         _slideshow.Start();
+        LayoutViewer();
         ((IconView)_playButton.Content!).Name2 = "pause";
         ToolTip.SetTip(_playButton, L10n.T("Ferma la presentazione (Spazio)"));
-        Dirty(_toolsHost);
         SetChrome(false);
     }
 
     private void StopSlideshow()
     {
         _slideshow.Stop();
+        if (IsVisible) { LayoutViewer(); SetChrome(true); }
         ((IconView)_playButton.Content!).Name2 = "play";
         ToolTip.SetTip(_playButton, L10n.T("Presentazione (Spazio)"));
-        Dirty(_toolsHost);
     }
 
     // ------------------------------------------------------------------ azioni
@@ -623,7 +601,7 @@ internal sealed class PhotoViewerView : Grid
     {
         if (_items.Count == 0) return null;
         string path = _items[_index].Path;
-        if (path.Contains("://", StringComparison.Ordinal) || !File.Exists(path)) { Toast("Disponibile solo per le foto salvate sul Mac"); return null; }
+        if (path.Contains("://", StringComparison.Ordinal) || !File.Exists(path)) { Toast("Disponibile solo per le foto salvate sul computer"); return null; }
         return path;
     }
 
@@ -631,10 +609,7 @@ internal sealed class PhotoViewerView : Grid
     {
         if (LocalPath() is not { } path) return;
         StopSlideshow();
-        // L'editor sta sopra: il vetro del visualizzatore (una finestra sopra l'app) lo coprirebbe.
-        StopGlass();
         EditRequested?.Invoke(path);
-        if (!_editing) StartGlass();
     }
 
     private void Share()
@@ -646,7 +621,9 @@ internal sealed class PhotoViewerView : Grid
     }
 
     /// <summary>Altro: il menu di testo dell'app, allineato a destra sopra il pulsante.</summary>
-    private void ShowMore()
+    private void ShowMore() => ShowMore(null);
+
+    private void ShowMore(Point? at)
     {
         if (LocalPath() is not { } path) return;
         StopSlideshow();
@@ -658,10 +635,20 @@ internal sealed class PhotoViewerView : Grid
             new("Copia", "copy", () => Toast(MacFileActions.CopyImage(path) ? "Foto copiata negli appunti" : "Copia non riuscita")),
             new("Imposta come sfondo della scrivania", "monitor", () => Toast(MacImageInfo.SetDesktopPicture(path) ? "Sfondo della scrivania cambiato" : "Non è stato possibile cambiare lo sfondo")),
             new("Stampa…", "printer", () => MacFileActions.Print(path)),
-            new("Mostra nel Finder", "folder", () => MacFileActions.RevealInFinder(path)),
+            new(OperatingSystem.IsWindows() ? "Mostra in Esplora file" : "Mostra nel Finder", "folder", () => MacFileActions.RevealInFinder(path)),
         };
         if (openWith.Children.Count > 0) entries.Insert(1, openWith);
-        OpenMenu(entries, _moreButton);
+        entries.Insert(1, new MenuEntry("Copia percorso", "copy", () => { _ = TopLevel.GetTopLevel(this)?.Clipboard?.SetTextAsync(path); Toast("Percorso copiato"); }));
+        entries.Add(new MenuEntry("Nascondi dalla libreria", "eye-off", () => Hide(path)));
+        entries.Add(new MenuEntry("Sposta nel Cestino", "trash-2", ConfirmDelete));
+        if (at is { } point)
+        {
+            entries.Insert(0, new MenuEntry(Favorites.Contains(path) ? "Togli dai preferiti" : "Aggiungi ai preferiti", "heart", ToggleFavorite));
+            entries.Insert(0, new MenuEntry("Modifica", "sliders-horizontal", Edit));
+            _menuOpen = true;
+            PointMenuRequested?.Invoke(entries, point);
+        }
+        else OpenMenu(entries, _moreButton);
     }
 
     /// <summary>Conferma prima del Cestino, con lo stesso menu di testo.</summary>
@@ -673,42 +660,51 @@ internal sealed class PhotoViewerView : Grid
         {
             new("Sposta nel Cestino “" + Path.GetFileName(path) + "”", "trash", () => Delete(path)),
             new("Annulla", null, () => { }),
-        }, _deleteButton);
+        }, _moreButton);
     }
 
     private void OpenMenu(List<MenuEntry> entries, Control anchor)
     {
         if (anchor.TranslatePoint(new Point(anchor.Bounds.Width, 0), this) is not { } at) return;
-        _chrome.MenuOpen = true;
+        _menuOpen = true;
         // Comandi in alto: l'elenco scende sotto la capsula; in basso sale sopra (altezza stimata).
         bool top = at.Y < Bounds.Height / 2;
         MenuRequested?.Invoke(entries, new Point(at.X, top ? at.Y + anchor.Bounds.Height + 14 : Math.Max(16, at.Y - 16 - entries.Count * 52)));
     }
 
-    /// <summary>Il menu di testo si e' chiuso: torna il vetro.</summary>
-    public void MenuClosed() { _chrome.MenuOpen = false; DirtyAll(); }
+    /// <summary>Alla chiusura del menu si possono nascondere di nuovo i controlli.</summary>
+    public void MenuClosed() { _menuOpen = false; }
 
     private void Delete(string path)
     {
         if (!MacFileActions.Trash(path)) { Toast("Non è stato possibile eliminarla"); return; }
+        Leave(path, "Foto spostata nel Cestino");
+    }
+
+    private void Hide(string path)
+    {
+        CinecorePlayer2025.Utilities.HiddenLibraryStore.Hide(new List<string> { path }, _items[_index].Title);
+        Leave(path, "Foto nascosta dalla libreria");
+    }
+
+    /// <summary>La foto esce dalla serie: si passa alla vicina, o si chiude se era l'ultima.</summary>
+    private void Leave(string path, string message)
+    {
         int index = _items.FindIndex(p => string.Equals(p.Path, path, StringComparison.OrdinalIgnoreCase));
         if (index >= 0) _items.RemoveAt(index);
         Deleted?.Invoke(path);
         if (_items.Count == 0) { Close(); return; }
         _index = Math.Clamp(_index, 0, _items.Count - 1);
         ShowCurrent();
-        Toast("Foto spostata nel Cestino");
+        Toast(message);
     }
 
-    /// <summary>La copia modificata entra subito dopo l'originale e si mostra.</summary>
-    private bool _editing;
     /// <summary>L'editor e' aperto sopra (MainWindow lo segnala quando parte).</summary>
-    public void EditorOpened() { _editing = true; StopGlass(); }
+    public void EditorOpened() => _idle.Stop();
 
     public void PhotoEdited(string? saved)
     {
-        _editing = false;
-        if (IsVisible) { DirtyAll(); StartGlass(); }
+        if (IsVisible) SetChrome(true);
         Focus();
         if (saved == null || _items.Count == 0) return;
         if (string.Equals(Path.GetDirectoryName(saved), Path.GetDirectoryName(_items[_index].Path), StringComparison.OrdinalIgnoreCase))
@@ -725,38 +721,20 @@ internal sealed class PhotoViewerView : Grid
     {
         _toast.Text = L10n.T(text);
         _toastHost.IsVisible = true;
-        Dirty(_toastHost);
         _toastTimer?.Stop();
         _toastTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(2400), DispatcherPriority.Background, (_, _) => { _toastHost.IsVisible = false; _toastTimer!.Stop(); });
         _toastTimer.Start();
     }
 
     // ------------------------------------------------------------------ cornice che si nasconde
-    private bool _chromeShown = true;
-
-    private bool PointerOverChrome => _chrome.PointerOver;
 
     private void SetChrome(bool show)
     {
-        if (show)
-        {
-            _idle.Stop(); _idle.Start();
-            if (_chromeShown) return;
-            _chromeShown = true;
-        }
-        else
-        {
-            // Resta se il mouse e' sopra comandi, miniature o il pannello Info.
-            if (PointerOverChrome || _chrome.MenuOpen) { _idle.Stop(); _idle.Start(); return; }
-            _idle.Stop();
-            if (!_chromeShown) return;
-            _chromeShown = false;
-        }
-        // Niente animazioni sulle capsule: con il vetro le loro opacita' vengono cambiate a ogni ridisegno e le
-        // transizioni le lasciavano visibili o trasparenti a meta' (tasti senza colore, vetro sparito).
-        _chrome.Target = show ? 1 : 0;
-        foreach (var h in _chrome.Hosts)
-            if (!ReferenceEquals(h, _infoHost) && !ReferenceEquals(h, _toastHost)) h.IsHitTestVisible = show;
+        _idle.Stop();
+        if (show && (_slideshow.IsEnabled || _immersive)) _idle.Start();
+        if (!show && (_menuOpen || _infoOpen)) return;
+        if (_header.IsVisible == show) return;
+        _header.IsVisible = _footer.IsVisible = show;
         Cursor = show ? Cursor.Default : new Cursor(StandardCursorType.None);
         if (!show) { _prevHost.Tag = _nextHost.Tag = false; ShowArrows(); }
     }
@@ -774,7 +752,9 @@ internal sealed class PhotoViewerView : Grid
             return;
         }
         // Le frecce compaiono vicino ai lati.
-        bool left = p.X < Bounds.Width * .2, right = p.X > Bounds.Width * .8;
+        bool overPhoto = !_header.IsPointerOver && !_footer.IsPointerOver && !_infoHost.IsPointerOver;
+        double span = Bounds.Width - (_infoOpen ? _infoHost.Width : 0);
+        bool left = overPhoto && p.X < span * .2, right = overPhoto && p.X > span * .8 && p.X < span;
         _prevHost.Tag = left; _nextHost.Tag = right;
         ShowArrows();
     }
@@ -800,7 +780,8 @@ internal sealed class PhotoViewerView : Grid
     {
         base.OnPointerPressed(e);
         Focus();
-        if (e.Handled || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (!e.Handled && e.GetCurrentPoint(this).Properties.IsRightButtonPressed && !_infoHost.IsPointerOver) { e.Handled = true; ShowMore(e.GetPosition(this)); return; }
+        if (!_stage.IsPointerOver || e.Handled || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         if (e.ClickCount == 2) { if (_zoom > 1) ResetView(); else { _zoom = 2; ApplyTransform(); LoadCurrent(); } e.Handled = true; return; }
         if (_zoom > 1) { _drag = e.GetPosition(this); e.Pointer.Capture(this); e.Handled = true; }
     }
@@ -814,7 +795,7 @@ internal sealed class PhotoViewerView : Grid
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
-        if (_thumbScroll.IsPointerOver) return;
+        if (_footer.IsPointerOver || _header.IsPointerOver || _infoHost.IsPointerOver) return;
         Zoom(e.Delta.Y > 0 ? 1.12 : 1 / 1.12);
         e.Handled = true;
     }
@@ -824,7 +805,11 @@ internal sealed class PhotoViewerView : Grid
         SetChrome(true);
         switch (e.Key)
         {
-            case Key.Escape when _zoom > 1 || _rotation != 0: ResetView(); break;
+            case Key.Tab: ToggleImmersive(); break;
+            case Key.Escape when _slideshow.IsEnabled: StopSlideshow(); break;
+            case Key.Escape when _infoOpen: ToggleInfo(); break;
+            case Key.Escape when _immersive: ToggleImmersive(); break;
+            case Key.Escape when _zoom > 1 || _rotation != 0 || _flip: ResetView(); break;
             case Key.Escape: case Key.Back: Close(); break;
             case Key.Left: Step(-1); break;
             case Key.Right: Step(1); break;
@@ -852,11 +837,11 @@ internal sealed class PhotoViewerView : Grid
     {
         switch (what)
         {
+            case "immersive": ToggleImmersive(); break;
             case "rotate": Rotate(1); break;
             case "flip": Flip(); break;
             case "info": ToggleInfo(); break;
             case "fav": ToggleFavorite(); break;
-            case "prev": Step(-1); break;
             default:
                 // "hit:x,y": quale controllo prende il clic in quel punto (prova dei comandi resi quasi invisibili).
                 if (what.StartsWith("hit:"))
@@ -872,6 +857,9 @@ internal sealed class PhotoViewerView : Grid
                 break;
             case "zoom": Zoom(2); break;
             case "next": Step(1); break;
+            case "prev": Step(-1); break;
+            case "page": _strip.QaPage(1); break;
+            case "arrows": _prevHost.Tag = _nextHost.Tag = true; ShowArrows(); break;
             case "edit": Edit(); break;
             case "more": ShowMore(); break;
             case "delete": ConfirmDelete(); break;
