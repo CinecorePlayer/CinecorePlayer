@@ -554,7 +554,7 @@ internal sealed class PhotoViewerView : Grid
         var t = PhotoUi.Label(title, 13, FontWeight.SemiBold, PhotoUi.Ink); t.TextWrapping = TextWrapping.Wrap; t.MaxLines = 2;
         text.Children.Add(t);
         if (!string.IsNullOrWhiteSpace(detail)) { var d = PhotoUi.Label(detail!, 12, FontWeight.Normal, PhotoUi.Soft); d.TextWrapping = TextWrapping.Wrap; d.MaxLines = 2; text.Children.Add(d); }
-        var glyph = new IconView(icon) { Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
+        var glyph = new IconView(icon) { Tint = PhotoUi.Soft, Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
         var row = new DockPanel { Background = Brushes.Transparent };
         var box = new Border { Width = 30, Child = glyph };
         DockPanel.SetDock(box, Dock.Left);

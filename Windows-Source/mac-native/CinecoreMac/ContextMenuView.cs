@@ -66,7 +66,12 @@ internal sealed class ContextMenuView : Control, Avalonia.Rendering.ICustomHitTe
 
     // Tema scuro (Theme.Default*): testo bianco, SubtleText (190,204,220), Muted (142,160,180).
     // Tema chiaro sul vetro vero di macOS: vetro chiaro e voci scure (prima restava un vetro grigio con testo bianco).
+#if CINECORE_WINDOWS
+    // Su Windows il vetro dal vivo nel tema chiaro e' chiaro: le voci devono essere scure. Sopra un film il fondo resta scuro.
+    private bool LightGlass => UiTheme.IsLight && _glass == null && _ambient == null;
+#else
     private bool LightGlass => UiTheme.IsLight && _nativeOn && Native?.HasLiquid == true;
+#endif
     private Color Text => LightGlass ? Color.FromRgb(18, 20, 24) : Colors.White;
     private Color PanelBack => LightGlass ? Color.FromRgb(246, 247, 249) : Color.FromRgb(27, 31, 38);
     private static readonly Color PanelBorder = Color.FromArgb(55, 190, 204, 220);

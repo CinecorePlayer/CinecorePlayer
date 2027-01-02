@@ -437,7 +437,10 @@ internal sealed partial class LibraryView
             }
         }
         // Velature di Windows: da sinistra (li' stanno copertina e testo) e verso il basso (le tracce).
-        ctx.FillRectangle(Horizontal(back, (0, 250), (.22, 238), (.43, 202), (.64, 132), (.83, 58), (1, 20)), panel);
+        // Nel tema chiaro la velatura resta piu' piena a destra: la X e i titoli scuri non si leggevano sulle copertine scure.
+        ctx.FillRectangle(UiTheme.IsLight
+            ? Horizontal(back, (0, 250), (.22, 240), (.43, 220), (.64, 196), (.83, 178), (1, 170))
+            : Horizontal(back, (0, 250), (.22, 238), (.43, 202), (.64, 132), (.83, 58), (1, 20)), panel);
         ctx.FillRectangle(Vertical(back, (0, 0), (.18, 5), (.38, 30), (.58, 88), (.78, 176), (1, 250)), panel);
     }
 

@@ -24,6 +24,9 @@ namespace CinecoreMac;
 /// </summary>
 internal sealed partial class AudioSyncView : Control
 {
+    /// <summary>Lo sfondo è sempre scuro, preso dai colori del film: le scritte restano chiare anche con il tema chiaro.</summary>
+    private static readonly Color Ink = Color.FromRgb(240, 242, 246);
+
     private static readonly FontFamily Inter = new(AppAssets.Root + "Assets/Fonts#Inter");
     private static readonly Typeface Regular = new(Inter), Semibold = new(Inter, FontStyle.Normal, FontWeight.SemiBold);
 
@@ -338,7 +341,7 @@ internal sealed partial class AudioSyncView : Control
     {
         double cy = r.Center.Y, x = r.X, arrow = enabled ? 34 * u : 0;
         double lw = Math.Min(r.Width * .5, UiText.Measure(L10n.T(label), Regular, 16 * u) + 2);
-        Px(ctx, label, 16 * u, Regular, UiTheme.WithAlpha(UiTheme.Text, 165), new Rect(x, r.Y, lw, r.Height));
+        Px(ctx, label, 16 * u, Regular, UiTheme.WithAlpha(Ink, 165), new Rect(x, r.Y, lw, r.Height));
         x += lw + 14 * u;
         double shown = Math.Max(10, Math.Min(r.Right - x - 2 * arrow - 8 * u, UiText.Measure(text, Semibold, 18 * u) + 2));
         Px(ctx, text, 18 * u, Semibold, wave, new Rect(x, r.Y, shown, r.Height));
@@ -348,7 +351,7 @@ internal sealed partial class AudioSyncView : Control
             double cx = side.Center.X, z = 6 * u;
             var pts = dir > 0 ? new[] { new Point(cx - z / 2, cy - z), new Point(cx + z / 2, cy), new Point(cx - z / 2, cy + z) }
                               : new[] { new Point(cx + z / 2, cy - z), new Point(cx - z / 2, cy), new Point(cx + z / 2, cy + z) };
-            ctx.DrawGeometry(null, new Pen(B(UiTheme.WithAlpha(UiTheme.Text, Hot(side) ? 255 : 160)), Math.Max(1.5, 1.9 * u), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), new PolylineGeometry(pts, false));
+            ctx.DrawGeometry(null, new Pen(B(UiTheme.WithAlpha(Ink, Hot(side) ? 255 : 160)), Math.Max(1.5, 1.9 * u), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), new PolylineGeometry(pts, false));
             _hits.Add((side, key + (dir < 0 ? "-prev" : "-next")));
         }
     }
@@ -356,9 +359,9 @@ internal sealed partial class AudioSyncView : Control
     private void Button(DrawingContext ctx, Rect r, string text, string kind, bool primary = false, bool enabled = true, double px = 14)
     {
         bool hot = enabled && Hot(r);
-        Color fill = primary ? UiTheme.PrimaryFill(hot) : UiTheme.WithAlpha(UiTheme.Text, hot ? 40 : 24);
-        ctx.DrawRectangle(B(enabled ? fill : UiTheme.WithAlpha(UiTheme.Text, 12)), null, r, r.Height / 2, r.Height / 2);
-        Px(ctx, text, px, Semibold, primary && enabled ? UiTheme.OnPrimary : UiTheme.WithAlpha(UiTheme.Text, enabled ? 255 : 110), r, TextAlignment.Center);
+        Color fill = primary ? Color.FromArgb((byte)(hot ? 228 : 255), 255, 255, 255) : UiTheme.WithAlpha(Ink, hot ? 40 : 24);
+        ctx.DrawRectangle(B(enabled ? fill : UiTheme.WithAlpha(Ink, 12)), null, r, r.Height / 2, r.Height / 2);
+        Px(ctx, text, px, Semibold, primary && enabled ? Colors.Black : UiTheme.WithAlpha(Ink, enabled ? 255 : 110), r, TextAlignment.Center);
         if (enabled) _hits.Add((r, kind));
     }
 
@@ -376,11 +379,11 @@ internal sealed partial class AudioSyncView : Control
         bool running = job is { Done: false };
         // A tutta pagina, come l'analisi del film: titolo e X in alto, tre colonne di scelte, il grafico, i comandi in basso.
         double u = WizardSheet.Scale(page.Size), m = 64 * u, wide = Math.Max(200, page.Width - 2 * m);
-        Color soft = UiTheme.WithAlpha(UiTheme.Text, 158);
-        Px(ctx, "Sincronizzazione audio", 30 * u, Semibold, UiTheme.Text, new Rect(m, 40 * u, wide - 80 * u, 44 * u));
+        Color soft = UiTheme.WithAlpha(Ink, 158);
+        Px(ctx, "Sincronizzazione audio", 30 * u, Semibold, Ink, new Rect(m, 40 * u, wide - 80 * u, 44 * u));
         var x = WizardSheet.CloseX(page.Size);
         x = new Rect(page.Width - m - x.Width + 8 * u, 40 * u + (44 * u - x.Height) / 2, x.Width, x.Height);
-        var cross = new Pen(B(UiTheme.WithAlpha(UiTheme.Text, Hot(x) ? 255 : 165)), Math.Max(1.5, 1.8 * u), lineCap: PenLineCap.Round);
+        var cross = new Pen(B(UiTheme.WithAlpha(Ink, Hot(x) ? 255 : 165)), Math.Max(1.5, 1.8 * u), lineCap: PenLineCap.Round);
         double d = 8 * u;
         ctx.DrawLine(cross, x.Center - new Point(d, d), x.Center + new Point(d, d));
         ctx.DrawLine(cross, x.Center + new Point(d, -d), x.Center + new Point(-d, d));
@@ -400,7 +403,7 @@ internal sealed partial class AudioSyncView : Control
             string text = _external != null ? "Usa una traccia del film" : "File audio esterno…";
             linkW = UiText.Measure(L10n.T(text), Semibold, 16 * u) + 4;
             var link = new Rect(under.Right - linkW, under.Y, linkW, row);
-            Px(ctx, text, 16 * u, Semibold, Hot(link) ? UiTheme.Text : soft, link);
+            Px(ctx, text, 16 * u, Semibold, Hot(link) ? Ink : soft, link);
             _hits.Add((link, _external != null ? "internal" : "external"));
         }
         // Con piu' tracce il selettore mostra la traccia e il nome del file sta nell'etichetta.
@@ -413,10 +416,10 @@ internal sealed partial class AudioSyncView : Control
             string left = fraction >= 0.1 && fraction < 1 ? $", circa {Minutes(elapsed * (1 - fraction) / fraction)} rimanenti" : "";
             _status = $"{fraction * 100:0}%{left}";
             double bar = Math.Min(420 * u, wide);
-            Px(ctx, job.Step.Text ?? "", 20 * u, Semibold, UiTheme.Text, new Rect(m, area.Center.Y - 52 * u, wide, 32 * u), TextAlignment.Center);
+            Px(ctx, job.Step.Text ?? "", 20 * u, Semibold, Ink, new Rect(m, area.Center.Y - 52 * u, wide, 32 * u), TextAlignment.Center);
             var rail = new Rect(page.Center.X - bar / 2, area.Center.Y, bar, Math.Max(3, 5 * u));
-            ctx.DrawRectangle(B(UiTheme.WithAlpha(UiTheme.Text, 45)), null, rail, rail.Height / 2, rail.Height / 2);
-            ctx.DrawRectangle(B(UiTheme.Text), null, rail.WithWidth(Math.Max(rail.Height, bar * fraction)), rail.Height / 2, rail.Height / 2);
+            ctx.DrawRectangle(B(UiTheme.WithAlpha(Ink, 45)), null, rail, rail.Height / 2, rail.Height / 2);
+            ctx.DrawRectangle(B(Ink), null, rail.WithWidth(Math.Max(rail.Height, bar * fraction)), rail.Height / 2, rail.Height / 2);
             Px(ctx, _status, 15 * u, Regular, soft, new Rect(m, rail.Bottom + 14 * u, wide, 26 * u), TextAlignment.Center);
         }
         else DrawWaves(ctx, area, u);
@@ -425,14 +428,14 @@ internal sealed partial class AudioSyncView : Control
         bool variable = HasCurve;
         string value = _typing.Length > 0 ? _typing : (variable ? DelayHere() : _delay).ToString("+0;−0;0", CultureInfo.InvariantCulture);
         double cy = buttonsTop + 25 * u, size = 32 * u, vw = UiText.Measure(value, Semibold, size), uw = UiText.Measure("ms", Regular, 16 * u) + 8 * u, cx = page.Center.X;
-        Px(ctx, value, size, Semibold, UiTheme.Text, new Rect(cx - (vw + uw) / 2, cy - 24 * u, vw + 4, 48 * u));
+        Px(ctx, value, size, Semibold, Ink, new Rect(cx - (vw + uw) / 2, cy - 24 * u, vw + 4, 48 * u));
         Px(ctx, "ms", 16 * u, Regular, soft, new Rect(cx - (vw + uw) / 2 + vw + 8 * u, cy - 15 * u, 40 * u, 40 * u));
-        if (_typing.Length > 0) ctx.FillRectangle(B(UiTheme.Text), new Rect(cx - (vw + uw) / 2, cy + 22 * u, vw, 2));
+        if (_typing.Length > 0) ctx.FillRectangle(B(Ink), new Rect(cx - (vw + uw) / 2, cy + 22 * u, vw, 2));
         if (!running)
             foreach (var (dir, kind) in new[] { (-1, "minus"), (1, "plus") })
             {
                 var spot = new Rect(cx + dir * 122 * u - 22 * u, cy - 22 * u, 44 * u, 44 * u);
-                var pen = new Pen(B(UiTheme.WithAlpha(UiTheme.Text, Hot(spot) ? 255 : 165)), Math.Max(1.5, 2 * u), lineCap: PenLineCap.Round);
+                var pen = new Pen(B(UiTheme.WithAlpha(Ink, Hot(spot) ? 255 : 165)), Math.Max(1.5, 2 * u), lineCap: PenLineCap.Round);
                 ctx.DrawLine(pen, spot.Center - new Point(8 * u, 0), spot.Center + new Point(8 * u, 0));
                 if (dir > 0) ctx.DrawLine(pen, spot.Center - new Point(0, 8 * u), spot.Center + new Point(0, 8 * u));
                 _hits.Add((spot, kind));

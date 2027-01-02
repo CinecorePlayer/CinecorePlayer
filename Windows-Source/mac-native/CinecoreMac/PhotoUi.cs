@@ -70,7 +70,7 @@ internal static class PhotoUi
             if (ambient != null)
                 context.DrawImage(ambient, new Rect(ambient.Size), bounds);
             else SettingsView.DrawBanner(context, bounds, Source);
-            context.FillRectangle(new SolidColorBrush(UiTheme.WithAlpha(UiTheme.Panel, 182)), bounds);
+            context.FillRectangle(new SolidColorBrush(UiTheme.WithAlpha(UiTheme.Panel, (byte)(UiTheme.IsLight ? 222 : 182))), bounds);
         }
     }
     /// <summary>Solo per i messaggi brevi sopra la foto.</summary>
@@ -183,13 +183,15 @@ internal static class PhotoUi
             new Style(x => x.OfType<Button>().Class("phText").Class("primary")) { Setters = { new Setter(TemplatedControl.BackgroundProperty, Primary), new Setter(TemplatedControl.ForegroundProperty, OnPrimary) } },
             new Style(x => Presenter(x.OfType<Button>().Class("phText").Class("primary").Class(":pointerover"))) { Setters = { new Setter(ContentPresenter.BackgroundProperty, PrimaryHover), new Setter(ContentPresenter.ForegroundProperty, OnPrimary) } },
             new Style(x => Presenter(x.OfType<Button>().Class("phText").Class("primary").Class(":pressed"))) { Setters = { new Setter(ContentPresenter.BackgroundProperty, new SolidColorBrush(Color.FromRgb(200, 203, 208))), new Setter(ContentPresenter.ForegroundProperty, OnPrimary) } },
+            // Spenti: il colore del tema, non il bianco predefinito (sul chiaro spariva).
+            new Style(x => Presenter(x.OfType<Button>().Class("phText").Class(":disabled"))) { Setters = { new Setter(ContentPresenter.ForegroundProperty, Muted) } },
             // Suggerimenti scuri e compatti.
             new Style(x => x.OfType<ToolTip>())
             {
                 Setters =
                 {
                     new Setter(TemplatedControl.BackgroundProperty, new SolidColorBrush(Color.FromArgb(236, 24, 26, 32))),
-                    new Setter(TemplatedControl.ForegroundProperty, Ink),
+                    new Setter(TemplatedControl.ForegroundProperty, new SolidColorBrush(Color.FromRgb(240, 242, 246))), // fondo sempre scuro
                     new Setter(TemplatedControl.BorderThicknessProperty, new Thickness(0)),
                     new Setter(TemplatedControl.CornerRadiusProperty, new CornerRadius(7)),
                     new Setter(TemplatedControl.FontFamilyProperty, Font),
@@ -247,6 +249,8 @@ internal sealed class IconView : Control
 {
     private string _name;
     public IconView(string name) { _name = name; IsHitTestVisible = false; }
+    /// <summary>Colore del tema per le icone fuori da un pulsante.</summary>
+    public SolidColorBrush? Tint { get; init; }
     public string Name2 { get => _name; set { _name = value; InvalidateVisual(); } }
     private ContentPresenter? _presenter;
 
@@ -273,7 +277,7 @@ internal sealed class IconView : Control
 
     public override void Render(DrawingContext ctx)
     {
-        var color = (this.FindAncestorOfType<ContentPresenter>()?.Foreground as ISolidColorBrush)?.Color ?? Colors.White;
+        var color = Tint?.Color ?? (this.FindAncestorOfType<ContentPresenter>()?.Foreground as ISolidColorBrush)?.Color ?? UiTheme.Text;
         var r = new Rect(Bounds.Size);
         if (SvgIcon.Get("Icons.Lucide/" + _name + ".svg") is { } icon) icon.Draw(ctx, r, color);
         else WinSymbol.Draw(ctx, r, _name, color);

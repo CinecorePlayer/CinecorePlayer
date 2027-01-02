@@ -1488,11 +1488,13 @@ internal sealed partial class LibraryView : Control
         ctx.DrawText(title, new Point(left, y));
         var body = Format(bodyText ?? "Aggiungi la cartella dove tieni film, serie TV o musica: Cinecore riconosce i file e li ordina da solo.",
             Math.Max(10.5, 13 * _s), DisplayRegular, A(Text, 185), width, 3, TextAlignment.Center);
-        ctx.DrawText(body, new Point(left, y + S(64)));
+        // Titolo su due righe: il testo sotto scende, prima si sovrapponevano.
+        double drop = Math.Max(0, title.Height + S(14) - S(64));
+        ctx.DrawText(body, new Point(left, y + S(64) + drop));
         if (actionKey == null) return;
         double pt = Math.Max(9.4, 11.8 * _s);
         double bw = Measure(actionLabel, pt, DisplaySemibold) + S(56);
-        var button = new Rect(area.X + (area.Width - bw) / 2, y + S(150), bw, S(48));
+        var button = new Rect(area.X + (area.Width - bw) / 2, y + S(150) + drop, bw, S(48));
         DrawHeroButtonShape(ctx, button, true, _menu == null && Hover(button));
         TextAt(ctx, actionLabel, pt, DisplaySemibold, UiTheme.IsLight ? Colors.White : Colors.Black, button, TextAlignment.Center);
         _hits.Add(new Hit(button, "action", actionKey));
