@@ -1,8 +1,8 @@
 # Cinecore Player: All Features
 
-Reference versions: **Windows Beta 4.2 (0.4.2)** and **macOS Beta 1.3 (0.1.3)** (Apple Silicon Mac, macOS 15 or later), January 2027.
+Reference versions: **Windows Beta 4.3 (0.4.3)** and **macOS Beta 1.4 (0.1.4)** (Apple Silicon Mac, macOS 15 or later), January 2027.
 
-Unless a line says otherwise, a feature is on both platforms. **Windows:** and **macOS:** mark what exists on one only or works differently. Features added in Windows Beta 4.1 are marked **(4.1)**, those added in Beta 4.2 **(4.2)**.
+Unless a line says otherwise, a feature is on both platforms. **Windows:** and **macOS:** mark what exists on one only or works differently. Features added in Windows Beta 4.1 are marked **(4.1)**, those added in Beta 4.2 **(4.2)**. These two marks give the Windows version that introduced a feature; macOS Beta 1.4 has them too unless the line says **Windows**.
 
 ## 1. What it plays
 
@@ -29,9 +29,9 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **macOS: madVR/MPC-VR engine.** **[CineMT](https://github.com/CinecorePlayer/CineMT)** (Direct3D on Metal, by Cinecore) and a reduced Wine for ARM64 are inside the app. On first launch the app downloads madVR, MPC Video Renderer, LAV Filters and XySubFilter from their official sites (about 55 MB), checks the SHA-256 of every archive and registers the filters. Progress and *Cancel* in Settings › Updates. Without the engine everything plays with mpv. Needs macOS 15.
 - **Exact presentation (macOS)** with madVR and MPC-VR: every frame leaves at the right vertical sync, on the screen where the film is, also on external screens and 23.976 / 24 Hz projectors.
 - **The engine never changes on its own.** On battery saver, or if madVR keeps dropping frames, the player warns and offers a lighter engine, resuming from the same point. The warning has *Don't show again* and does not appear when a preset is active. **(4.1)**
-- **0 dropped frames at startup and after seeking** with all engines; madVR starts with its render queue full **(4.1)** (macOS: Components › madVR › Performance).
+- **No dropped frames during playback** on the test PCs, at startup and after seeking too; **Windows:** madVR can drop a few in the first half second of a film. madVR starts with its render queue full **(4.1)** (macOS: Components › madVR › Performance).
 - **Renderer presets (4.1)** in the right-click menu, *Video › Presets*:
-  - **Automatic** (default): picks the renderer settings for each film from the engine, the graphics card or Mac (measured GPU power, Low Power Mode and heat on macOS), the file's resolution versus its size on screen, bitrate per pixel and codec, and frame rate. The chosen level is shown in grey next to the item. **macOS:** with madVR it calibrates itself on the Mac it runs on, with a short GPU test and then GPU use and dropped frames during the films, until it has enough samples; it always chooses for the full screen and steps down by itself if frames are dropped. When the film needs upscaling, power goes first to the upscaler (NGU Anti-Alias and clean-up for poor sources, NGU Sharp then NGU chroma and SuperChromaRes for good ones).
+  - **Automatic** (default): picks the renderer settings for each film from the engine, the graphics card or Mac (measured GPU power, Low Power Mode and heat on macOS), the file's resolution versus its size on screen, bitrate per pixel and codec, and frame rate. The chosen level is shown in grey next to the item. With madVR it is calibrated on your own computer (Windows 4.3, macOS 1.3), with a short GPU test before the first films and then samples from the films you watch, and it steps down by itself if frames are dropped; on laptops running on battery it picks a more careful level, and on macOS it always chooses for the full screen. When the film needs upscaling, power goes first to the upscaler (NGU Anti-Alias and clean-up for poor sources, NGU Sharp then NGU chroma and SuperChromaRes for good ones).
   - **Custom**: your own automations, like Shortcuts on the iPhone, e.g. "When the film is 4K and the PC is on battery → madVR: High", on resolution, HDR, frame rate, power source and screen.
   - **Turn off presets**: only your Settings apply.
   - Ready-made **Low, Medium, High, Ultra** and **DVD and low quality** presets for each renderer, editable from *Settings › Components › Presets*; new presets start every entry from "As in Settings". A preset never changes your saved Settings.
@@ -67,17 +67,18 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Right-click menu** in glass style with every video, audio, subtitle and extra option, translated down to the last level **(4.1)**; entries stay locked until they can be used.
 - **Low Power Mode / Battery Saver**: the player offers a lighter renderer for the session, with *Don't show again* **(4.1)**; with a preset active the presets handle it.
 - **Media keys** and system media controls (Windows SMTC, macOS *Now Playing*).
-- **Picture in Picture**: music mini player on both; **(4.2, Windows)** also for video, with mpv, MPC-VR and madVR.
-- **Watch together (4.2, Windows, experimental)**: two people with their own copy of the film play, pause and seek in sync over a direct connection.
+- **Picture in Picture**: music mini player on both; also for video, with mpv, MPC-VR and madVR (Windows 4.2, macOS 1.4).
+- **Watch together (Windows 4.2, macOS 1.4, experimental)**: two people with their own copy of the film play, pause and seek in sync over a direct connection.
 
 ## 5. Film audio
 
+- **Remembered audio track**: the track you pick is used again the next time you open that film.
 - **Audio output** and device, changeable mid-film without restarting the video (rebuilding only the audio on macOS).
 - **Bitstream**: **Windows:** chosen track by track, or *Auto* / *Force PCM*; Dolby Digital, DD+ (Atmos), DTS, TrueHD, DTS-HD MA, DTS:X; **MPC Audio Renderer** is used when installed, with automatic bitstreaming **(4.1)**. **macOS (HDMI):** Dolby Digital, Dolby Digital Plus (also Atmos) and DTS to the receiver, with *Auto (bitstream if worthwhile)* or *Force PCM*; DTS-HD and DTS:X are decoded; TrueHD is decoded except on adapters that carry HBR (experimental *TrueHD and Atmos* option).
 - **Audio tracks** from the menu and from the phone.
 - **Languages at opening (macOS)**: the audio track and subtitles chosen when a film or disc opens, the same for mpv, madVR and MPC-VR.
 - **Audio delay** on the fly in 10 and 100 ms steps, saved per film; automatic synchronization between internal tracks, also with drifting delay (fixed or **curved** delay for rips that drift).
-- **External audio**: a separate audio file (e.g. a dub) is aligned automatically by comparing the two tracks, with 24 / 23.976 / 25 fps speed conversion, and saved for that film. **(4.2, Windows)** Sync page with the two tracks as waves, delays over 10 seconds, points where the cut changes, network films.
+- **External audio**: a separate audio file (e.g. a dub) is aligned automatically by comparing the two tracks, with 24 / 23.976 / 25 fps speed conversion, and saved for that film. **(4.2)** Sync page with the two tracks as waves, delays over 10 seconds, points where the cut changes, network films.
 - **Amplification** up to +12 dB.
 - **macOS: spatial audio**: on headphones (AirPods with head tracking) and on the Mac speakers, 5.1 and 7.1 go through Apple's spatializer. DTS:X arrives as 7.1.4 with the height channels; TrueHD Atmos is decoded by LibTrueHD and rendered as 7.1.4. Works with all engines.
 - **Windows: real-time audio analysis**: levels, true peak, correlation, balance, stereo width, also with bitstream active.
@@ -131,23 +132,25 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Automix**: beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch; on macOS also inside albums, with style and intensity (three-band EQ, filters, echo, brake, loop). **Crossfade only** style, and no club effects on soundtracks, piano and non-dance music. *Sort queue for mix* by tempo, key and energy. **macOS (0.1.2):** half and double tempo mixed in time; when a tempo mix is not safe it loops, overlaps softly or crossfades instead of cutting.
 - **Manual mix editor**: both waveforms with beat markers, cue points, tempo and effects; **draw volume, filter and effect curves by hand** and the incoming track follows the outgoing tempo **(4.1)**. A saved transition is reused every time those two tracks play in that order. **macOS:** it shows the real Automix plan, explains every choice, and has undo and redo.
 - **Radio**: when the queue ends, similar tracks from your own library, offline.
-- **Lyrics**: LRCLIB, Genius, lyrics.ovh, synced when available; unsynced lyrics aligned to the vocals with faster-whisper (optional; the app downloads what it needs with one click, about 600 MB; on macOS from *Sync the lyrics* in the ••• menu of the bar). **(4.1)** *Tools › Genius: verify connection…* when the site asks for a check.
+- **Lyrics**: LRCLIB, Genius, lyrics.ovh, synced when available; unsynced lyrics aligned to the vocals with faster-whisper (optional; installed by the app with one click, from *Settings* or from the notice on the first unsynced song, about 600 MB; on macOS *Sync the lyrics* is in the ••• menu of the bar). **(4.1)** *Tools › Genius: verify connection…* when the site asks for a check.
 - **Artist photos and covers**: from the files, then Spotify, TIDAL (with your own keys) or Deezer (images and metadata only, no streaming).
+- **Audio enhancement**: dialogue, night mode, bass and brilliance.
 - **Music home**: rotating artist banner, *Continue listening* with album progress, favourites, `.wpl` playlists (cover from the first four albums on macOS).
 - **Meters**: spectrum, spectrogram, waveform, LUFS, stereo, levels and VU with PEAK/CLIP; **macOS** also dynamics, goniometer, phase correlation, live integrated LUFS, true peak, crest and PLR; true peak over the whole track and steadier readouts **(4.1, Windows)**.
-- Full-screen track view, **mini player** (always on top on Windows; on macOS on real glass, resizable, remembers size and position, with the queue), glass bar and queue (history, now playing, up next, drag to reorder), repeat, shuffle.
+- Full-screen track view, **mini player** with a horizontal layout and an animated transition (always on top on Windows; on macOS on real glass, resizable, remembers size and position, with the queue), glass bar and queue (history, now playing, up next, drag to reorder), repeat, shuffle.
 - **Scrobbling** to Last.fm and ListenBrainz, queued while offline.
 
 ## 11. Photos
 
-- **(4.2, Windows)** Redesigned viewer and editor: 12 drawing tools with thickness, opacity and colour; `.heic` and `.tif`; right-click menu and multiple selection in Photos and Videos.
+- **(4.2)** Redesigned viewer and editor: 12 drawing tools with thickness, opacity and colour; **Windows:** `.heic` and `.tif`; right-click menu and multiple selection in Photos and Videos.
 - **Viewer**: filmstrip, zoom, rotation, mirror, slideshow, first/last photo, favourites, Info panel (camera, exposure, place in Maps).
 - **Editor**: adjustments, filters, crop and drawing (macOS: capsule bar with pen, shapes, text, filters); always saves a copy, never changes the original.
 - **Actions**: share, copy, open with, print, set as desktop picture, move to the Recycle Bin (Windows) or Trash (macOS), *Show in Finder* (macOS).
 
 ## 12. HDR analysis
 
-- **(4.2, Windows)** RGB channels over the whole film; all values in one row under the chart.
+- **(4.2)** RGB channels over the whole film; all values in one row under the chart.
+- **Colours page (4.3):** a CIE diagram with the colours of the whole film; the point under the mouse is shown apart, without replacing the film's values.
 - **Declared metadata**: mastering display, MaxCLL, MaxFALL, Dolby Vision, HDR10+ (Dolby Vision values fixed in 4.1 on Windows).
 - **Full-film measurement**: peak and average nits, percentiles, brightness distribution, share outside Rec.709 and DCI-P3 / BT.2020.
 - **Live scopes**: RGB waveform, RGB parade (macOS), vectorscope, CIE 1931, false colour; up to 24 measurements per second.
@@ -158,8 +161,8 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Web page served by the player**: pair with a QR code and PIN, nothing to install; it can be added to the Home screen; on Windows it is reachable also through a `….local` name. **macOS:** if the phone cannot connect, change the address (the Mac's name is recommended).
 - **Controls**: play, pause, stop, skips, fast scan, chapters, volume (Windows: with the amplifier's dB), full screen, D-pad (also DVD menus), keyboard.
 - **Trackpad**: moves the pointer, clicks and scrolls (Windows: inertial two-finger scrolling; macOS: needs the Accessibility permission).
-- **Tracks**, **library**, **queue** and **playlists**, from the computer or a network server; on macOS also the full Spotlight.
-- **Settings** with the same menus as the player (*Player* and *Components*), only the options of that system, plus the *This computer* monitor (CPU, memory, GPU, disks, network, battery) **(4.1)**.
+- **Tracks**, **library** (with *Resume* at the top of Movies and TV Series), **queue** (now playing and next, remove and clear) and **playlists**, from the computer or a network server; on macOS also the full Spotlight.
+- **Settings** with the same menus as the player (*Player* and *Components*), only the options of that system, plus the *This computer* monitor (CPU, memory, GPU, disks, network, battery) **(4.1)**, with live charts **(4.2)**.
 
 ## 14. Home devices
 
@@ -195,6 +198,7 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 | Ctrl + / Ctrl − | Audio delay of 10 ms (with Shift: 100 ms) |
 | Ctrl 0 | Reset audio delay |
 | Ctrl+J | Renderer statistics |
+| Ctrl+P (macOS: Cmd+P) | Video Picture in Picture |
 | O / Ctrl+O (macOS: O / Cmd+O) | Open file |
 | S | Close and return to the library |
 | Cmd+W (macOS) | Close |
