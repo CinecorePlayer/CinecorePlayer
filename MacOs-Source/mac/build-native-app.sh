@@ -44,7 +44,7 @@ xcrun clang -arch arm64 -mmacosx-version-min=13.0 -fobjc-arc -dynamiclib -framew
 mv "$STAGE/Contents/MacOS/Assets" "$STAGE/Contents/Resources/Assets"
 # Script del riconoscimento dei testi (lo stesso di Windows): lo trova FasterWhisperLyricsRecognitionBackend accanto all'app.
 mkdir -p "$STAGE/Contents/MacOS/LyricsSynchronization"
-cp "$ROOT/LyricsSynchronization/music_lyrics_backend.py" "$STAGE/Contents/MacOS/LyricsSynchronization/"
+cp "$ROOT/LyricsSynchronization/music_lyrics_backend.py" "$ROOT/LyricsSynchronization/requirements-mac-arm64.txt" "$STAGE/Contents/MacOS/LyricsSynchronization/"
 # libmpv (+ librerie, MoltenVK) e ffmpeg/ffprobe dentro il pacchetto: l'app non dipende da Homebrew.
 BREW="${HOMEBREW_PREFIX:-/opt/homebrew}"
 MPV_PATCH="$ROOT/mac/mpv-patches/coreaudio-atmos-v0.42.0.patch"

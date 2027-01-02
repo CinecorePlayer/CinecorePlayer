@@ -249,7 +249,7 @@ internal sealed partial class SettingsView
             case "language" when L10n.Languages.Any(l => l.Code == value): L10n.Set(value); break;
             case "theme-mode" when value is "system" or "light" or "dark": SetThemeMode(value); break;
             case "header-size" when value is "auto" or "normal" or "large" or "xlarge": MacSettings.Set("headerSize", value); InterfaceChanged?.Invoke(); break;
-            case "update-app" or "update-components" or "engine-install" or "engine-cancel": DeviceServiceRequested?.Invoke(key); break;
+            case "update-app" or "update-components" or "engine-install" or "engine-cancel" or "lyrics-install" or "lyrics-cancel": DeviceServiceRequested?.Invoke(key); break;
             default: return (false, Current(), "Valore non accettato.");
         }
         InvalidateVisual();

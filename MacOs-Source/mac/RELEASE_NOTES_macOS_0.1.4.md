@@ -20,6 +20,7 @@ Download `CinecorePlayer2026-Mac-0.1.4-arm64.dmg` below, open it and drag **Cine
 - **Manual mix** and **audio synchroniser** redesigned.
 - **HDR/SDR analysis** with RGB channels and simpler charts.
 - The audio track you pick is remembered for each film.
+- **Lyrics in time with the music, no manual setup:** one click in *Settings › Updates* (or from the notice shown on the first song whose lyrics have no timing) downloads Python, faster-whisper and the speech model, about 600 MB, once.
 
 ## Fixed and changed
 
@@ -34,5 +35,5 @@ Download `CinecorePlayer2026-Mac-0.1.4-arm64.dmg` below, open it and drag **Cine
 
 | File | SHA-256 |
 |---|---|
-| `CinecorePlayer2026-Mac-0.1.4-arm64.dmg` | `c337b584a0fedc4e7576d99c2130af945c1f7cf72c2c20a504f541d9a10b2f36` |
-| `CinecorePlayer-Mac-0.1.4-arm64.zip` | `b36a99ee93fe34ed2c3d180861942aa76fe417f38e112c59713a786c310ff404` |
+| `CinecorePlayer2026-Mac-0.1.4-arm64.dmg` | `d2c973028786cc64b77f5b798e68726e66a93eac1e640c35287b5b2f7f4e63ee` |
+| `CinecorePlayer-Mac-0.1.4-arm64.zip` | `0be455fe7b8664bd4f3bb9d10abaa74bf36b537454c84f8cf87358e624951149` |

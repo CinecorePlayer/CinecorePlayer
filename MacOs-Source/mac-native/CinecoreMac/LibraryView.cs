@@ -465,6 +465,7 @@ internal sealed partial class LibraryView : Control
         DrawSignIn(ctx, page);
         DrawPlaylistCreate(ctx, page);
         DrawPhotoViewer(ctx, page);
+        DrawLyricsPrompt(ctx, page);
         Dispatcher.UIThread.Post(() => { PlaceSignInInputs(); PlacePlaylistInputs(); PlaceSearchBox(); }, DispatcherPriority.Render);
     }
 
@@ -1863,6 +1864,7 @@ internal sealed partial class LibraryView : Control
         }
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         var p = e.GetPosition(this);
+        if (LyricsPromptPressed(p)) return;
         if (_signIn != null) { SignInPressed(p); return; }
         if (PlaylistCreatePressed(p)) return;
         if (_menu != null)
@@ -1941,6 +1943,7 @@ internal sealed partial class LibraryView : Control
 
     public void HandleKey(KeyEventArgs e)
     {
+        if (LyricsPromptKey(e.Key)) { e.Handled = true; return; }
         if (_signIn != null && e.Key == Key.Escape) { CloseSignIn(null); e.Handled = true; return; }
         if (HandlePhotoKey(e)) return;
         if (PickKey(e)) { e.Handled = true; return; }
