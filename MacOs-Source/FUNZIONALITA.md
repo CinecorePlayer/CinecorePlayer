@@ -1,6 +1,6 @@
 ﻿# Cinecore Player per macOS: tutte le funzioni
 
-Versione di riferimento: Beta 1.3 per macOS (0.1.3), 28 dicembre 2026. Mac con Apple Silicon, macOS 15 o successivo (madVR e MPC Video Renderer lo richiedono).
+Versione di riferimento: Beta 1.4 per macOS (0.1.4), 2 gennaio 2027. Mac con Apple Silicon, macOS 15 o successivo (madVR e MPC Video Renderer lo richiedono).
 Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voce.
 
 ## 1. Cosa riproduce
@@ -60,6 +60,9 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **Volume ricordato per ogni film** e volume oltre il 100% con tutti i motori.
 - **Intro e titoli di coda**: rilevamento automatico per le serie, con *Salta intro* e *Prossimo episodio*.
 - **Cast** durante il film, con fotografie e personaggi.
+- **Picture in Picture** (⌘P o menu Video) con mpv, madVR e MPC Video Renderer, con passaggio animato.
+- **Guarda insieme** (sperimentale): lo stesso film in sincronia in due case, con un codice di invito.
+- **Traccia audio ricordata** per ogni film.
 - **Pannello Info**: prima il film (locandina, anno, durata, voto, trama, cast), poi i dati tecnici con il bitrate video e audio dal vivo, anche per YouTube e DLNA.
 - **Cambio di qualità** di uno streaming YouTube, DLNA, Jellyfin o Emby sul posto, dallo stesso punto.
 - **Menu del tasto destro** su vetro, con Apri, Capitoli, Audio, Sottotitoli, Video, Preset, Dispositivi, Strumenti e Impostazioni; le voci restano bloccate finché non si possono usare.
@@ -128,13 +131,16 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **Brano a schermo intero** con copertina e grafici, **mini player** su vetro vero (copertina, comandi e coda; si ridimensiona, ricorda misura e posizione, si apre anche dallo schermo intero), **barra e coda su vetro** (cronologia, brano in corso, in arrivo; riordino trascinando, durata di ogni brano), volume a scomparsa.
 - **Testi**: LRCLIB, Genius e lyrics.ovh, sincronizzati quando disponibili e allineati alla voce dal player (*Sincronizza il testo* nel menu ••• della barra).
 - **Album, artisti con foto** (dal disco, poi Spotify o TIDAL con le proprie chiavi), playlist (copertina dai primi quattro album), preferiti, **radio** con brani simili a fine coda, **Continua ad ascoltare** con avanzamento dell'album, loop del brano.
+- **Miglioramento del suono**: dialoghi, modalità notte, bassi e brillantezza.
+- **Testi a tempo senza configurare nulla**: un clic in *Impostazioni* (o dall'avviso al primo testo senza tempi) scarica Python, faster-whisper e il modello vocale, circa 600 MB.
 - **Ascolti verso Last.fm e ListenBrainz**, con coda per quando manca la rete.
 
 ## 11. Foto
 
 - **Foto aperte dal Finder**: arrivano con le altre della stessa cartella, in ordine di nome, a partire da quella scelta.
 - **Visualizzatore**: striscia delle miniature, zoom, rotazione, specchio, presentazione, preferiti, info, prima e ultima foto.
-- **Editor a capsula** in basso su vetro: luce e colore, filtri, ritaglio, penna, forme, testo; salva sempre una copia.
+- **Editor a capsula** in basso su vetro: luce e colore, filtri, ritaglio e 12 strumenti di disegno con spessore, opacità e colore; salva sempre una copia.
+- **Selezione multipla** in Foto e Video con ⌘-clic e ⇧-clic.
 - **Azioni del Mac**: condividi, copia, stampa, *Apri con*, *Mostra nel Finder*, imposta come sfondo della scrivania, luoghi in Mappe, sposta nel Cestino.
 
 ## 12. Analisi HDR e SDR
@@ -142,6 +148,7 @@ Elenco ricavato dal codice dell'app Mac (`mac-native/CinecoreMac`), voce per voc
 - **Metadati dichiarati**: schermo di mastering, MaxCLL, MaxFALL, Dolby Vision, HDR10+.
 - **Misura reale sul film**: picco e media in nit, percentili, distribuzione della luminosità, gamut oltre Rec.709 e DCI-P3.
 - **Tempo reale**, muto, da 1 a 24 misure al secondo: forma d'onda RGB, Parade RGB (i tre canali affiancati), vettorscopio, cromaticità CIE 1931, falsi colori. Anche sui Blu-ray in chiaro (si analizza il flusso del film).
+- **Canali RGB** su tutto il film.
 - **Fine del film** con l'analisi aperta: resta l'ultimo fotogramma, play riparte dall'inizio.
 - **Esportazione** in HTML, PNG, CSV e JSON.
 

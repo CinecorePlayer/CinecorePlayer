@@ -2,7 +2,7 @@
 
 Reference versions: **Windows Beta 4.3 (0.4.3)** and **macOS Beta 1.4 (0.1.4)** (Apple Silicon Mac, macOS 15 or later), January 2027.
 
-Unless a line says otherwise, a feature is on both platforms. **Windows:** and **macOS:** mark what exists on one only or works differently. Features added in Windows Beta 4.1 are marked **(4.1)**, those added in Beta 4.2 **(4.2)**.
+Unless a line says otherwise, a feature is on both platforms. **Windows:** and **macOS:** mark what exists on one only or works differently. Features added in Windows Beta 4.1 are marked **(4.1)**, those added in Beta 4.2 **(4.2)**. These two marks give the Windows version that introduced a feature; macOS Beta 1.4 has them too unless the line says **Windows**.
 
 ## 1. What it plays
 
@@ -72,12 +72,13 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 
 ## 5. Film audio
 
+- **Remembered audio track**: the track you pick is used again the next time you open that film.
 - **Audio output** and device, changeable mid-film without restarting the video (rebuilding only the audio on macOS).
 - **Bitstream**: **Windows:** chosen track by track, or *Auto* / *Force PCM*; Dolby Digital, DD+ (Atmos), DTS, TrueHD, DTS-HD MA, DTS:X; **MPC Audio Renderer** is used when installed, with automatic bitstreaming **(4.1)**. **macOS (HDMI):** Dolby Digital, Dolby Digital Plus (also Atmos) and DTS to the receiver, with *Auto (bitstream if worthwhile)* or *Force PCM*; DTS-HD and DTS:X are decoded; TrueHD is decoded except on adapters that carry HBR (experimental *TrueHD and Atmos* option).
 - **Audio tracks** from the menu and from the phone.
 - **Languages at opening (macOS)**: the audio track and subtitles chosen when a film or disc opens, the same for mpv, madVR and MPC-VR.
 - **Audio delay** on the fly in 10 and 100 ms steps, saved per film; automatic synchronization between internal tracks, also with drifting delay (fixed or **curved** delay for rips that drift).
-- **External audio**: a separate audio file (e.g. a dub) is aligned automatically by comparing the two tracks, with 24 / 23.976 / 25 fps speed conversion, and saved for that film. **(4.2, Windows)** Sync page with the two tracks as waves, delays over 10 seconds, points where the cut changes, network films.
+- **External audio**: a separate audio file (e.g. a dub) is aligned automatically by comparing the two tracks, with 24 / 23.976 / 25 fps speed conversion, and saved for that film. **(4.2)** Sync page with the two tracks as waves, delays over 10 seconds, points where the cut changes, network films.
 - **Amplification** up to +12 dB.
 - **macOS: spatial audio**: on headphones (AirPods with head tracking) and on the Mac speakers, 5.1 and 7.1 go through Apple's spatializer. DTS:X arrives as 7.1.4 with the height channels; TrueHD Atmos is decoded by LibTrueHD and rendered as 7.1.4. Works with all engines.
 - **Windows: real-time audio analysis**: levels, true peak, correlation, balance, stereo width, also with bitstream active.
@@ -131,8 +132,9 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Automix**: beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch; on macOS also inside albums, with style and intensity (three-band EQ, filters, echo, brake, loop). **Crossfade only** style, and no club effects on soundtracks, piano and non-dance music. *Sort queue for mix* by tempo, key and energy. **macOS (0.1.2):** half and double tempo mixed in time; when a tempo mix is not safe it loops, overlaps softly or crossfades instead of cutting.
 - **Manual mix editor**: both waveforms with beat markers, cue points, tempo and effects; **draw volume, filter and effect curves by hand** and the incoming track follows the outgoing tempo **(4.1)**. A saved transition is reused every time those two tracks play in that order. **macOS:** it shows the real Automix plan, explains every choice, and has undo and redo.
 - **Radio**: when the queue ends, similar tracks from your own library, offline.
-- **Lyrics**: LRCLIB, Genius, lyrics.ovh, synced when available; unsynced lyrics aligned to the vocals with faster-whisper (optional; on macOS from *Sync the lyrics* in the ••• menu of the bar). **(4.1)** *Tools › Genius: verify connection…* when the site asks for a check.
+- **Lyrics**: LRCLIB, Genius, lyrics.ovh, synced when available; unsynced lyrics aligned to the vocals with faster-whisper (optional; **macOS:** installed by the app with one click, from *Settings* or from the notice on the first unsynced song, about 600 MB; *Sync the lyrics* is in the ••• menu of the bar). **(4.1)** *Tools › Genius: verify connection…* when the site asks for a check.
 - **Artist photos and covers**: from the files, then Spotify, TIDAL (with your own keys) or Deezer (images and metadata only, no streaming).
+- **Audio enhancement**: dialogue, night mode, bass and brilliance.
 - **Music home**: rotating artist banner, *Continue listening* with album progress, favourites, `.wpl` playlists (cover from the first four albums on macOS).
 - **Meters**: spectrum, spectrogram, waveform, LUFS, stereo, levels and VU with PEAK/CLIP; **macOS** also dynamics, goniometer, phase correlation, live integrated LUFS, true peak, crest and PLR; true peak over the whole track and steadier readouts **(4.1, Windows)**.
 - Full-screen track view, **mini player** (always on top on Windows; on macOS on real glass, resizable, remembers size and position, with the queue), glass bar and queue (history, now playing, up next, drag to reorder), repeat, shuffle.
@@ -140,14 +142,14 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 
 ## 11. Photos
 
-- **(4.2, Windows)** Redesigned viewer and editor: 12 drawing tools with thickness, opacity and colour; `.heic` and `.tif`; right-click menu and multiple selection in Photos and Videos.
+- **(4.2)** Redesigned viewer and editor: 12 drawing tools with thickness, opacity and colour; **Windows:** `.heic` and `.tif`; right-click menu and multiple selection in Photos and Videos.
 - **Viewer**: filmstrip, zoom, rotation, mirror, slideshow, first/last photo, favourites, Info panel (camera, exposure, place in Maps).
 - **Editor**: adjustments, filters, crop and drawing (macOS: capsule bar with pen, shapes, text, filters); always saves a copy, never changes the original.
 - **Actions**: share, copy, open with, print, set as desktop picture, move to the Recycle Bin (Windows) or Trash (macOS), *Show in Finder* (macOS).
 
 ## 12. HDR analysis
 
-- **(4.2, Windows)** RGB channels over the whole film; all values in one row under the chart.
+- **(4.2)** RGB channels over the whole film; all values in one row under the chart.
 - **Declared metadata**: mastering display, MaxCLL, MaxFALL, Dolby Vision, HDR10+ (Dolby Vision values fixed in 4.1 on Windows).
 - **Full-film measurement**: peak and average nits, percentiles, brightness distribution, share outside Rec.709 and DCI-P3 / BT.2020.
 - **Live scopes**: RGB waveform, RGB parade (macOS), vectorscope, CIE 1931, false colour; up to 24 measurements per second.

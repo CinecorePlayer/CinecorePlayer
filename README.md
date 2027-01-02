@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.4.3-Avalonia-Windows"><img src="https://img.shields.io/badge/Windows-Beta%204.3%20(0.4.3)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows Beta 4.3"></a>
-  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.4-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.4%20(0.1.4)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.3"></a>
+  <a href="https://github.com/CinecorePlayer/CinecorePlayer/releases/tag/beta-v0.1.4-Avalonia-MacOs"><img src="https://img.shields.io/badge/macOS-Beta%201.4%20(0.1.4)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="macOS Beta 1.4"></a>
 </p>
 
 <p align="center">
@@ -170,7 +170,7 @@ Each engine has its own settings pages inside Cinecore (madVR, including *Perfor
 - **Renderer statistics** on screen (`Ctrl+J`), for all three engines
 - **On macOS:** choose which screen films open on, and the languages for audio and subtitles used when any film or disc opens, with every engine
 - **Info panel:** plot, bitrate of the last two minutes, and tabs for video, audio, renderer and file (also YouTube and DLNA)
-- **HDR analysis:** declared metadata (mastering, MaxCLL/MaxFALL, Dolby Vision, HDR10+), full-film measurement (peak/average nits, percentiles, Rec.709/P3/BT.2020 gamut), live scopes at 24 measurements/s on Windows (waveform, vectorscope, CIE 1931, false colour, RGB parade); **on Windows** also the three RGB channels over the whole film; export to HTML, PNG, CSV, JSON
+- **HDR analysis:** declared metadata (mastering, MaxCLL/MaxFALL, Dolby Vision, HDR10+), full-film measurement (peak/average nits, percentiles, Rec.709/P3/BT.2020 gamut), live scopes at 24 measurements/s on Windows (waveform, vectorscope, CIE 1931, false colour, RGB parade); also the three RGB channels over the whole film; export to HTML, PNG, CSV, JSON
 
 <table>
 <tr>
@@ -193,18 +193,19 @@ Each engine has its own settings pages inside Cinecore (madVR, including *Perfor
 - **Automatic alignment** of an external audio track (e.g. a dub from another source), with 24 / 23.976 / 25 fps speed conversion
 - **macOS spatial audio for headphones and Mac speakers:** 5.1 and 7.1 film tracks go through Apple's spatializer instead of being downmixed to stereo. Supported AirPods can use head tracking. Works with all three video engines; madVR and MPC-VR send audio through native mpv. DTS:X is rendered in 7.1.4, and TrueHD Atmos objects are positioned in 7.1.4. This applies to headphone and Mac-speaker playback; audio through an AV receiver is unchanged.
 - **Network AV receiver control:** Denon/Marantz, Yamaha MusicCast, Onkyo/Integra/Pioneer, NAD, Anthem, UPnP. Hard-coded safety rules: reads the volume before each change, max +3 dB per step, ceiling at −20 dB, a film can only *lower* the volume at start
+- The audio track you pick is remembered for each film
 - **Subtitles:** internal and external, forced-only, full ASS/SSA through XySubFilter; text style and position; search and download (OpenSubtitles, Subdl, YIFY, Addic7ed; 34 languages); **automatic re-timing** by listening to the film's audio
 
 ### 🎵 Music
 
 The **Cinecore Audio Engine**: FFmpeg decoding, double-precision DSP, output through WASAPI (Windows) or Core Audio (Mac), shared, **exclusive or bit-perfect**.
 
-- **DSP:** 10/31-band or parametric EQ with a graph editor, ReplayGain (track/album), crossfeed, stereo width, balance, mono, loudness compensation / dynamic AutoEQ, true-peak limiter
+- **DSP:** 10/31-band or parametric EQ with a graph editor, ReplayGain (track/album), crossfeed, stereo width, balance, mono, loudness compensation / dynamic AutoEQ, true-peak limiter; *audio enhancement* (dialogue, night mode, bass, brilliance)
 - **Gapless** (also in exclusive mode) and **crossfade** (3/6/10 s, skipped between tracks of the same album); on macOS also silence skipping between tracks
 - **Automix:** beat grids, phrase boundaries, key and vocal activity pick the cue points and the transition; tempo matched with Rubber Band without changing pitch, then eased back. A **Crossfade only** style, and no club effects (echo, tape stop) on soundtracks, piano and music that isn't for dancing. *Sort queue for mix* by tempo, key and energy. **On macOS (0.1.2)** half and double tempo are mixed in time, and when a tempo mix isn't safe it loops, overlaps softly or crossfades instead of cutting
 - **Manual mix editor:** both waveforms with beat markers, cue points, tempo and effects; **draw the volume, filter and effect curves by hand**; the incoming track follows the outgoing tempo so beats stay locked. A saved transition is reused every time those two tracks play in that order. **On macOS (0.1.2)** it shows the real Automix plan and explains every choice, with undo and redo
 - **Radio:** when the queue ends, it continues with similar tracks from *your* library — offline, no external service
-- **Lyrics:** LRCLIB, Genius, lyrics.ovh; unsynced lyrics aligned to the vocals with faster-whisper. If Genius asks for a check, *Tools › Genius: verify connection…* opens a window for it, and it stays valid across restarts
+- **Lyrics:** LRCLIB, Genius, lyrics.ovh; unsynced lyrics aligned to the vocals with faster-whisper (**on macOS** the app installs it with one click, about 600 MB). If Genius asks for a check, *Tools › Genius: verify connection…* opens a window for it, and it stays valid across restarts
 - **Library:** rotating artist banner, Continue listening, artist photos and covers (Spotify, TIDAL, Deezer), `.wpl` playlists, audio CDs via MusicBrainz
 - **Meters:** spectrum, spectrogram, waveform, LUFS, stereo, levels and VU with PEAK/CLIP; true peak measured over the whole track, with steadier readouts. On macOS also dynamics, goniometer and phase correlation
 - Full-screen track view, editable queue with history and drag to reorder, **mini player** with artwork, controls and queue (on real glass on the Mac), Last.fm and ListenBrainz scrobbling (queued offline)
@@ -282,6 +283,7 @@ Viewer with filmstrip, zoom, rotation, mirror, favourites, Info panel (camera, e
 - Media keys and system *Now Playing* / SMTC, Share sheet, *Open with* (files open straight away, without the startup screen), drag and drop, single instance
 - **Updates** of the app from GitHub and of third-party components, with a page showing the installed versions; optional start with the computer
 - **Power saving:** in Low Power Mode / Battery Saver the player offers a lighter renderer than madVR for the session (or *Don't show again*) — it never switches on its own; with a preset active, the presets handle it
+- **Picture in Picture** (`⌘P` on the Mac) with all three engines, and **Watch together** (experimental): the same film in sync in two homes
 - **Light on resources:** about 2.4% CPU at idle on Windows; the interface only redraws what changes
 - **Shortcuts:** `Space` play/pause · `←` `→` ±10 s · `,` `.` frame step · `↑` `↓` volume · `F` fullscreen · `Shift+F` across two screens · `PgUp` `PgDn` chapters · `M` mute or DVD menu · `Z` sizing · `Ctrl ±` audio delay · `Ctrl+J` statistics · `O` open file · `S` back to library · `Esc` back
 
