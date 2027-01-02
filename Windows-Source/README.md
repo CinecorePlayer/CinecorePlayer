@@ -160,7 +160,7 @@ Each engine has its own settings pages inside Cinecore (madVR, including *Perfor
 - **Cast during the film:** photos and characters, without leaving it
 - **Renderer statistics** on screen (`Ctrl+J`), for all three engines
 - **On macOS:** choose which screen films open on, and the languages for audio and subtitles used when any film or disc opens, with every engine
-- **Info panel:** plot and cast, source, decoder, live video/audio bitrate (also YouTube and DLNA), dropped frames
+- **Info panel:** plot, bitrate of the last two minutes, and tabs for video, audio, renderer and file (also YouTube and DLNA)
 - **HDR analysis:** declared metadata (mastering, MaxCLL/MaxFALL, Dolby Vision, HDR10+), full-film measurement (peak/average nits, percentiles, Rec.709/P3/BT.2020 gamut), live scopes at 24 measurements/s on Windows (waveform, vectorscope, CIE 1931, false colour, RGB parade); **on Windows** also the three RGB channels over the whole film; export to HTML, PNG, CSV, JSON
 
 <table>

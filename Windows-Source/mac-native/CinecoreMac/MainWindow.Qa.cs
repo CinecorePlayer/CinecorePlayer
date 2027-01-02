@@ -198,6 +198,7 @@ public sealed partial class MainWindow
                         case "text-menu": Console.Error.WriteLine("[qa] testo " + _library.TestTextMenu(argument)); break;
                         case "closemenu": _menu.Close(); break;
                         case "info": _hud.OpenInfo(); break;
+                        case "info-tab": _hud.SelectInfoTab(argument); break;
                         case "renderer-stats": ToggleRendererStats(); break;
                         case "info-close": _hud.CloseInfo(); break;
                         case "cast-close": _hud.CloseCast(); break;

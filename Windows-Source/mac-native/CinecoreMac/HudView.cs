@@ -263,7 +263,7 @@ public sealed partial class HudView : Control
         // A comandi scomparsi resta solo il controllo di riserva del mouse sulla finestra video.
         SetTickInterval(_opacity == 0 && target == 0 && !animating ? IdleInterval : ActiveInterval);
         // Senza HUD si nasconde anche il puntatore, come su Windows: lo fa CursorTick, mai un cursore "nessuno" di Avalonia.
-        var cursor = _infoCloseHover ? HandCursor : Cursor.Default;
+        var cursor = _infoCloseHover || _infoTabHover >= 0 ? HandCursor : Cursor.Default;
         if (!ReferenceEquals(Cursor, cursor)) Cursor = cursor;
     }
 
@@ -434,7 +434,7 @@ public sealed partial class HudView : Control
         if (!VideoVisible) return; // fondo gia' nero
         // La vignettatura è una sfumatura: la stessa mappa va bene in finestra e a schermo intero.
         var px = new PixelSize(640, 360);
-        var kind = CastVisible || InfoVisible ? Vignette.Kind.Cast : Vignette.Kind.Normal;
+        var kind = CastVisible ? Vignette.Kind.Cast : InfoVisible ? Vignette.Kind.Info : Vignette.Kind.Normal;
         var bitmap = Vignette.Get(kind, px, InvalidateVisual)
                      ?? (kind != Vignette.Kind.Normal ? Vignette.Get(Vignette.Kind.Normal, px, InvalidateVisual) : null);
         if (bitmap == null) return;
@@ -716,7 +716,7 @@ public sealed partial class HudView : Control
         bool wasHidden = _opacity <= 0.01f;
         var p = Base(e);
         if (!_infoOpen && !_castOpen && PromptMouseDown(p)) return;
-        if (_infoOpen && InfoSheetBounds.Contains(p)) { if (_infoCloseRect.Contains(p)) InfoCloseRequested?.Invoke(); return; }
+        if (_infoOpen && InfoSheetBounds.Contains(p)) { if (_infoCloseRect.Contains(p)) InfoCloseRequested?.Invoke(); else InfoMouseDown(p); return; }
         if (_rcTopCast.Width > 0 && _rcTopCast.Contains(p)) { CastClicked?.Invoke(); return; }
         if (_rcTopQuality.Width > 0 && _rcTopQuality.Contains(p)) { QualityClicked?.Invoke(new Point(_rcTopQuality.Right * _scale, _rcTopQuality.Bottom * _scale + 8)); return; }
         if (CastMouseDown(p)) return;

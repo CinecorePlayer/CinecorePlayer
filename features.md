@@ -60,7 +60,7 @@ Unless a line says otherwise, a feature is on both platforms. **Windows:** and *
 - **Go to…** a precise time (macOS); chapters from the menu and with PgUp / PgDn.
 - **Resume where you left off**, with *Continue watching* in the library.
 - **Per-film volume**, amplification above 100% up to +12 dB with all engines.
-- **Info panel**: the film first (poster, year, duration, rating, plot, cast), then source, decoder, output, live video/audio bitrate (also YouTube, DLNA, Jellyfin), dropped frames.
+- **Info panel**: title, year, duration, rating, plot and the video bitrate of the last two minutes, then four tabs: Video, Audio, Renderer and File (formats, live bitrates, decoder, output, screen, dropped frames). Also for YouTube, DLNA and Jellyfin.
 - **Cast during the film**: photos and characters.
 - **Skip Intro / Next episode**: detected automatically for series, offline, by comparing audio fingerprints across a season's episodes.
 - **Stream quality switch** for YouTube, DLNA and Jellyfin/Emby, reloaded in place from the same point.

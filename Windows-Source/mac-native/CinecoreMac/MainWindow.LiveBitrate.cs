@@ -8,9 +8,9 @@ using Avalonia.Threading;
 namespace CinecoreMac;
 
 /// <summary>
-/// Pannello Info aggiornato in riproduzione: ogni 2 secondi bitrate attuale di video e audio (<see cref="LiveBitrate"/>),
+/// Pannello Info aggiornato in riproduzione: ogni secondo bitrate di video e audio (<see cref="LiveBitrate"/>),
 /// fotogrammi persi e uscita. Solo a pannello aperto: chiuso, non si legge nulla (niente banda in piu' sui flussi di rete).
-/// Video e audio si misurano ognuno per conto suo: su YouTube 4K il video impiega ~15 s, l'audio meno di un secondo.
+/// Video e audio hanno ognuno il suo lettore: su YouTube stanno in due flussi, e il video impiega ~15 s.
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -18,14 +18,14 @@ public sealed partial class MainWindow
     /// <summary>Ultima misura per traccia (numero della traccia nel file) e quella dell'audio che sta in un flusso a parte.</summary>
     private Dictionary<int, int> _liveKbps = new();
     private int _liveSeparateAudioKbps, _livePeakKbps, _liveLowKbps;
-    private bool _liveVideoBusy, _liveAudioBusy;
+    private LiveBitrate? _liveMain, _liveAudio;
     private CancellationTokenSource _liveCts = new();
 
     /// <summary>Il pannello Info chiede i dati: parte il giro di aggiornamento (si ferma da solo a pannello chiuso).</summary>
     private void EnsureLiveInfo()
     {
         // Priorita' normale: in Background, con il video che ridisegna di continuo, il timer non scattava piu'.
-        _liveInfoTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Normal, (_, _) => LiveInfoTick());
+        _liveInfoTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Normal, (_, _) => LiveInfoTick());
         if (!_liveInfoTimer.IsEnabled) { _liveInfoTimer.Start(); LiveInfoTick(); }
     }
 
@@ -33,48 +33,54 @@ public sealed partial class MainWindow
     private void ResetLiveInfo()
     {
         _liveCts.Cancel(); _liveCts = new CancellationTokenSource();
-        _liveKbps = new(); _liveSeparateAudioKbps = _livePeakKbps = _liveLowKbps = 0; _hud.ClearInfoRates();
+        _liveKbps = new(); _liveSeparateAudioKbps = _livePeakKbps = _liveLowKbps = 0; _liveMain = _liveAudio = null; _hud.SetInfoRates(Array.Empty<double>());
     }
 
     private void LiveInfoTick()
     {
         if (!_hud.InfoOpen) { _liveInfoTimer?.Stop(); _liveCts.Cancel(); _liveCts = new CancellationTokenSource(); return; }
         if (_closing || _file == null || !_video.IsRunning) return;
-        if (!_hud.IsPlaying && _liveKbps.Count > 0) return;
         string file = _file;
-        long session = _video.SessionId;
-        double position = _hud.Position;
         var (main, separate, ordinal) = LiveSources(file);
-        if (!_liveVideoBusy && main != null) Measure(main, position, file, session, separate: false, 0);
-        if (!_liveAudioBusy && separate != null) Measure(separate, position, file, session, separate: true, ordinal);
+        int video = _probe is { HasVideo: true } probe ? probe.VideoIndex : -1;
+        if (_probe == null) return; // prima bisogna sapere qual e' la traccia video
+        if (main != _liveMain?.Source) _liveMain = main == null ? null : new LiveBitrate(main, video);
+        if (separate != _liveAudio?.Source) { _liveAudio = separate == null ? null : new LiveBitrate(separate, -1); _liveSeparateAudioKbps = 0; }
+        if (_liveMain != null) Measure(_liveMain, file, 0);
+        if (_liveAudio != null) Measure(_liveAudio, file, ordinal);
     }
 
-    private async void Measure(string source, double position, string file, long session, bool separate, int ordinal)
+    private async void Measure(LiveBitrate reader, string file, int ordinal)
     {
+        ShowMeasure(reader, ordinal);
+        if (reader.Busy) return;
         var token = _liveCts.Token;
-        if (separate) _liveAudioBusy = true; else _liveVideoBusy = true;
+        long session = _video.SessionId;
         try
         {
-            var kbps = await LiveBitrate.SampleAsync(source, position, token);
-            if (token.IsCancellationRequested || session != _video.SessionId || file != _file) return;
-            if (Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null)
-                Console.Error.WriteLine($"[info] bitrate a {position:0.0} s{(separate ? " (audio separato)" : "")}: {string.Join(", ", kbps.Select(k => $"traccia {k.Key} {k.Value} kbps"))}");
-            // Una misura fallita non cancella l'ultima buona: il numero non lampeggia.
-            if (kbps.Count == 0) return;
-            if (separate) _liveSeparateAudioKbps = kbps.OrderBy(k => k.Key).Select(k => k.Value).ElementAtOrDefault(Math.Min(ordinal, kbps.Count - 1));
-            else
-            {
-                _liveKbps = kbps;
-                if (kbps.TryGetValue(_probe?.VideoIndex ?? 0, out int video) && video > 0)
-                {
-                    _hud.InfoRate(video);
-                    _livePeakKbps = Math.Max(_livePeakKbps, video);
-                    _liveLowKbps = _liveLowKbps == 0 ? video : Math.Min(_liveLowKbps, video);
-                }
-            }
+            bool changed = await reader.AdvanceAsync(_hud.Position, token);
+            if (!changed || token.IsCancellationRequested || session != _video.SessionId || file != _file) return;
+            ShowMeasure(reader, ordinal);
             RefreshInfoAsync();
         }
-        finally { if (separate) _liveAudioBusy = false; else _liveVideoBusy = false; }
+        catch (Exception ex) { Console.Error.WriteLine("bitrate: " + ex.Message); }
+    }
+
+    /// <summary>Porta nel pannello i valori del punto che si sta guardando. Senza dati (salto appena fatto) resta l'ultimo valore.</summary>
+    private void ShowMeasure(LiveBitrate reader, int ordinal)
+    {
+        double position = _hud.Position;
+        var kbps = reader.At(position);
+        if (kbps.Count == 0) return;
+        if (Environment.GetEnvironmentVariable("CINECORE_QA_SCRIPT") != null)
+            Console.Error.WriteLine($"[info] bitrate a {position:0.0} s{(reader == _liveAudio ? " (audio separato)" : "")}: {string.Join(", ", kbps.OrderBy(k => k.Key).Select(k => $"traccia {k.Key} {k.Value} kbps"))}");
+        if (reader == _liveAudio) { _liveSeparateAudioKbps = kbps.OrderBy(k => k.Key).Select(k => k.Value).ElementAtOrDefault(Math.Min(ordinal, kbps.Count - 1)); return; }
+        if (reader != _liveMain) return;
+        _liveKbps = kbps;
+        var curve = reader.Curve(position);
+        if (curve.Length == 0) return;
+        _hud.SetInfoRates(curve);
+        _liveLowKbps = (int)Math.Round(curve.Min()); _livePeakKbps = (int)Math.Round(curve.Max());
     }
 
     /// <summary>
@@ -123,7 +129,7 @@ public sealed partial class MainWindow
         _tracks.Count(t => t.Group == 1), _tracks.Count(t => t.Group == 2 && t.Name != "No subtitles"),
         _tracks.FirstOrDefault(t => t.Group == 1 && t.Selected).Name ?? "",
         new(_liveKbps), _liveSeparateAudioKbps, _liveLowKbps, _livePeakKbps,
-        _audioOffsetMs, _volumeBoostFile == file ? _volumeBoostDb : 0, PictureState(), StreamOrigin(file), _netSeconds, _netKbps);
+        _audioOffsetMs, _volumeBoostFile == file ? _volumeBoostDb : 0, PictureState(), StreamOrigin(file), _netSeconds, _netKbps, LiveSources(file).Main != null, _liveMain?.Estimated == true);
 
     private double _netSeconds = -1;
     private int _netKbps;
