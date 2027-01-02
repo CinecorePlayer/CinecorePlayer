@@ -36,6 +36,7 @@
 
 ### 🆕 New on Windows: Beta 4.3 (hotfix)
 
+- **Info panel** redesigned: shorter, with tabs and the video bitrate of the last two minutes. Video and audio bitrates are now read without gaps, so they no longer jump.
 - **Live HDR/SDR analysis** keeps 24 measurements per second on the test PC, with values that stay in place and a colour diagram for the whole film.
 - **madVR *Automatic* preset** now measures your own graphics card and adjusts from the films you watch.
 
